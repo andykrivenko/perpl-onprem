@@ -1,0 +1,21 @@
+{
+  // Template for laptop_2 OpenCode config (rename to opencode.jsonc at install time).
+  // NO secrets here. The owner sets the DeepSeek key as a Windows environment variable
+  // (name below is a placeholder — owner may rename it); OpenCode reads it via
+  // providers.deepseek.env.
+  "$schema": "https://opencode.ai/config.json",
+  "model": "deepseek/deepseek-v4-pro",
+  "automations": false,
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "*prefect-run.cmd*", "effect": "allow" },
+    { "action": "execute", "resource": "*", "effect": "deny" },
+    { "action": "edit", "resource": "*prefect-run.cmd", "effect": "deny" },
+    { "action": "edit", "resource": "*opencode.jsonc*", "effect": "deny" }
+  ],
+  "providers": {
+    "deepseek": {
+      "env": ["DEEPSEEK_API_KEY"]
+    }
+  }
+}

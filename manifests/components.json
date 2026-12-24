@@ -1,0 +1,78 @@
+{
+  "package": "Perpl_onprem",
+  "version": "0.1.0",
+  "target": "laptop_2 (clean Windows x64; identity/OS NOT yet confirmed)",
+  "phase": "preparation-only (no deployment)",
+  "generated_utc": "2026-12-19",
+  "notes": [
+    "Versions pinned to the pair verified on H2-BR-SRV (18-19.12.2026).",
+    "integrity.method: sha256 = known digest; shasums-official = fetch official SHASUMS;",
+    "pkg = verified by package manager version pin; none = UNVERIFIED -> installer stops.",
+    "No credentials, tokens, keys or passwords are present in this manifest."
+  ],
+  "components": [
+    {
+      "name": "node",
+      "version": "22.24.0",
+      "kind": "runtime",
+      "source": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "install": { "method": "download-extract", "dest": "releases/node" },
+      "integrity": { "method": "shasums-official", "url": "https://nodejs.org/dist/v22.24.0/SHASUMS256.txt" },
+      "required": true
+    },
+    {
+      "name": "python",
+      "version": "3.13.18",
+      "kind": "runtime",
+      "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
+      "install": { "method": "download-extract", "dest": "releases/python", "note": "portable CPython (no MSI; MSI fails exit 1601 in non-interactive sessions)" },
+      "integrity": { "method": "sha256", "value": "92289fa6f7d1a60d0f2d16518af4e18061a6a2f9408876ff8b74a7c7e87c212b" },
+      "required": true
+    },
+    {
+      "name": "prefect",
+      "version": "3.9.8",
+      "kind": "pip-package",
+      "source": "https://pypi.org/project/prefect/3.9.8/",
+      "install": { "method": "pip", "dest": "releases/prefect-venv", "args": ["prefect==3.9.8"] },
+      "integrity": { "method": "pkg", "value": "3.9.8" },
+      "required": true
+    },
+    {
+      "name": "opencode",
+      "version": "2.6.4",
+      "kind": "binary",
+      "source": "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-windows-x64.zip",
+      "install": { "method": "download-extract", "dest": "releases/opencode" },
+      "integrity": { "method": "none", "note": "verify SHA-256 against GitHub release checksums" },
+      "required": true
+    },
+    {
+      "name": "opencode-mcp",
+      "version": "4.0.0",
+      "kind": "npm-package",
+      "source": "https://github.com/AlaeddineMessadi/opencode-mcp",
+      "install": { "method": "npm", "dest": "releases/opencode-mcp", "args": ["install", "--prefix", "<dest>", "opencode-mcp@4.0.0"] },
+      "integrity": { "method": "sha256", "value": "dbd7044b82603c137b8e35a5e7598cd212be4418" },
+      "required": true
+    },
+    {
+      "name": "mcp-proxy",
+      "version": "0.15.2",
+      "kind": "python-package",
+      "source": "https://github.com/sparfenyuk/mcp-proxy",
+      "install": { "method": "uv-or-pip", "dest": "releases/mcp-proxy-venv", "args": ["mcp-proxy==0.15.2"] },
+      "integrity": { "method": "pkg", "value": "0.15.2" },
+      "required": true
+    },
+    {
+      "name": "ngrok",
+      "version": "latest",
+      "kind": "binary",
+      "source": "https://ngrok.com/download",
+      "install": { "method": "manual", "dest": "releases/ngrok", "note": "optional MCP ingress" },
+      "integrity": { "method": "none", "note": "optional; verify at install time" },
+      "required": false
+    }
+  ]
+}

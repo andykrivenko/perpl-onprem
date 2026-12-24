@@ -1,0 +1,4 @@
+ .[3;13HPerplexity to OpenCode stack.[3;41H.[3;41H
+
+.[?25l.[?2004h. Creating project....[K. Creating project....[K.[2K.[?2004l.[?25h.[?1002l.[?1003l.[?1006l
+* Project 'perpl-onprem' created and selected!

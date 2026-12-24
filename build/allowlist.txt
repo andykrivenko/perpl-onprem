@@ -1,0 +1,18 @@
+# Perpl_onprem ZIP build — allowlist
+
+# Only these paths are packaged. Everything else (reports/, dist/, state/,
+# secrets, __pycache__, *.pyc, *.zip, *.bin, *.tmp, *.log) is always excluded.
+installer/
+catalog/
+tests/
+manifests/
+bootstrap/
+docs/
+plans/
+roles/
+instructions/
+server/
+build/build.py
+build/allowlist.txt
+build/README.md
+README.md

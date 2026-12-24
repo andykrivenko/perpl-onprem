@@ -1,0 +1,1 @@
+{"cmd":["cmd.exe","/c","C:\\Perpl_onprem\\releases\\agentsecrets-cli\\agentsecrets.cmd","create-project"],"steps":[["Project Name","perpl-onprem"],["Description","Perplexity to OpenCode stack"]],"wait":20}

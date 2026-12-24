@@ -1,0 +1,14 @@
+# ngrok Traffic Policy TEMPLATE — bearer-only MCP ingress.
+# No secret lives here. The installer renders the real policy from the
+# DPAPI-protected MCP Bearer at apply time (installer.ngrok.render_ngrok_policy)
+# and writes it to <root>/config/ngrok-policy.yml with owner-only ACL.
+# The placeholder {{MCP_BEARER}} is substituted in memory only; the filled file
+# is never shipped, never logged, never placed in an editable template.
+# Applied with: ngrok http 8080 --traffic-policy-file <root>\config\ngrok-policy.yml
+on_http_request:
+  - expressions:
+      - "!hasReqHeader('Authorization') || getReqHeader('Authorization')[0] != 'Bearer {{MCP_BEARER}}'"
+    actions:
+      - type: deny
+        config:
+          status_code: 401
