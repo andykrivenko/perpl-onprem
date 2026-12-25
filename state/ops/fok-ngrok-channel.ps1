@@ -6,8 +6,10 @@ Purpose: publish WinRM (TCP 5985) of THIS server through an ngrok TCP tunnel, so
 operator laptop can reach it from outside the hosting NAT.
 
 Owner action: one only. Run this file in an elevated PowerShell console on this server.
-It asks for two values: the ngrok authtoken and a GitHub token with contents write on
-andykrivenko repo perpl-onprem. It reports RESULT OK or RESULT FAIL at the end.
+It asks for the ngrok authtoken, and for a GitHub token with contents write on the
+andykrivenko repo perpl-onprem unless one was passed as -GitHubToken. The ngrok binary
+is fetched from equinox, or from the stack repository copy if equinox is unreachable.
+It reports RESULT OK or RESULT FAIL at the end.
 
 Security note: the tunnel endpoint is reachable from the internet. The only protection
 is WinRM authentication of the account the client uses. Nothing else guards the port.
@@ -15,6 +17,10 @@ is WinRM authentication of the account the client uses. Nothing else guards the 
 Secrets: tokens are never written to files and never printed. The ngrok authtoken is
 kept in the machine environment so the agent can start after reboot.
 #>
+
+param(
+    [string]$GitHubToken
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -46,7 +52,18 @@ if (-not (Test-Path -LiteralPath $base)) { New-Item -ItemType Directory -Path $b
 if (-not (Test-Path -LiteralPath $exe)) {
     $zip = Join-Path $env:TEMP 'ngrok-v3-stable-windows-amd64.zip'
     Say 'downloading ngrok'
-    Invoke-WebRequest -Uri 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip' -OutFile $zip -UseBasicParsing
+    $dlOk = $false
+    try {
+        Invoke-WebRequest -Uri 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip' -OutFile $zip -UseBasicParsing -TimeoutSec 60
+        $dlOk = $true
+    } catch {
+        Say ('equinox download failed: ' + $_.Exception.Message)
+    }
+    if (-not $dlOk) {
+        Say 'falling back to the stack repository copy'
+        if ([string]::IsNullOrWhiteSpace($GitHubToken)) { Fail 'direct download failed and no GitHub token was given: rerun the command with -GitHubToken' }
+        Invoke-WebRequest -Uri 'https://api.github.com/repos/andykrivenko/perpl-onprem/contents/ngrok/ngrok-v3-stable-windows-amd64.zip' -Headers @{Authorization=('Bearer ' + $GitHubToken); Accept='application/vnd.github.raw'} -OutFile $zip -UseBasicParsing
+    }
     Expand-Archive -LiteralPath $zip -DestinationPath $base -Force
     if (-not (Test-Path -LiteralPath $exe)) { Fail 'ngrok.exe missing after unpack' }
 }
@@ -106,10 +123,13 @@ if (-not $endpoint) { Fail 'no tcp tunnel on 127.0.0.1:4040, check ngrok authtok
 Say ('public endpoint ' + $endpoint)
 
 # --- 7. publish the endpoint into the private stack repository --------------
-$ghSecure = Read-Host -AsSecureString 'GitHub token (contents write)'
-$ghBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($ghSecure)
-$gh = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ghBstr)
-[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ghBstr)
+$gh = $GitHubToken
+if ([string]::IsNullOrWhiteSpace($gh)) {
+    $ghSecure = Read-Host -AsSecureString 'GitHub token (contents write)'
+    $ghBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($ghSecure)
+    $gh = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ghBstr)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ghBstr)
+}
 if ([string]::IsNullOrWhiteSpace($gh)) { Fail 'empty GitHub token' }
 
 $path = 'state/ops/fok-ngrok-endpoint.txt'
