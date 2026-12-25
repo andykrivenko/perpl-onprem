@@ -1,6 +1,6 @@
 # Карта работ стека Perpl_onprem на laptop_2
 
-Версия 1.4.0. Дата 2026-12-25. Владелец: архитектор стека.
+Версия 1.4.1. Дата 2026-12-26. Владелец: архитектор стека.
 
 Назначение: один контролируемый список всех линий работ, чтобы чек по заголовкам этапов не терял пункты. Источники: (а) нумерованные этапы плана perpl-plan-dovodki-laptop2.md, (б) все пункты раздела «Долги и открытые пункты» того же плана, (в) все документы реестра perpl-docs-registry.json. Плюс разделы живых работ за 24.12.2026 и 25.12.2026.
 
@@ -112,9 +112,10 @@
 - L17 / каноническая версия сторожа движка / сделано / - / state\ops\watchdog-engine.b64 10284 символа, декодируется в 7713 байт, sha256 CC4A7CE95920922C7837D0AF295D9ABEA9E7AA9EAAD9C4C6270045107F8C9004 совпал с state\ops\push-work\set\tools\watchdog-engine.ps1 и state\ops\scan-stage\tools\watchdog-engine.ps1; в тексте 147 строк, метки NUL-защиты и окна отказа на месте
 - L18 / дельта сторожа движка / разобрана архитектором, shadow-версия каноническая / - / state\ops\engine-delta-20261225.txt 2325 байт, sha256 138378F5745FA330DD6C7C85F0A64ED2FC8683907FDB965FBAF1B2DD1B76B4F4; прежняя версия state\ops\watchdog-engine.bak4.b64 оставлена для отката
 - L19 / канал WinRM до площадки FOK / проверен частично / ждёт восстановления хранилища на узле, долг D24 / state\ops\fok-ngrok-endpoint.txt, адрес 7.tcp.eu.ngrok.io:14332; TCP-проверка дала True, wsman вернул Stack: 3.0, остановка на строке credentials are not in the environment
-- L20 / окно стабильности сторожей на исполнении в памяти / идёт с 23:45 / включение perpl-watchdog-engine и perpl-watchdog-ngrok после 00:15 при зелёных проверках / проверки каждые 5 минут: rc=0 у api, bridge и keychain, событий 4663 от QHActiveDefense после 23:26:58 нет
+- L20 / окно стабильности сторожей на исполнении в памяти / закрыто 26.12.2026, задачи включены / наблюдать первый час работы сторожей / проверки каждые 5 минут были зелёными: rc=0 у api, bridge и keychain, событий 4663 от QHActiveDefense после 23:26:58 нет; в 00:15:47 включены perpl-watchdog-engine и perpl-watchdog-ngrok, оба state=Ready rc=0, первые прогоны 00:16:47 и 00:16:50, следующее срабатывание 00:20:45 и 00:20:49; в журналах logs\watchdog-perpl-engine.log и logs\watchdog-perpl-ngrok.log строки CYCLE service=perpl-engine alive=True action=none в 00:16:09 и 00:17:06 и service=ngrok alive=True action=none в 00:16:12 и 00:17:10, вхождений Stop-Service ноль, службы perpl-engine и ngrok остаются в состоянии Running; строк SNAPSHOT в журналах пока нет, потому что оба сервиса живы и решение завершается на alive=True
 
 ## Е. Причина удаления скриптов сторожей, 25.12.2026
+
 - Причина установлена аудитом объектного доступа: файлы tools\watchdog*.ps1 удаляет активная защита 360 Total Security 12.0.0.1252, процесс C:\Program Files (x86)\360\Total Security\safemon\QHActiveDefense.exe, субъект LOCAL SYSTEM (S-1-5-18, LAPTOP_02$, логон 0x3E7). Журнал безопасности, события 4663 с Accesses DELETE по объекту C:\Perpl_onprem\tools\watchdog-service.ps1: 23:05:07 и 23:06:58.
 - Аудит включён 25.12.2026 около 22:39: подкатегория «Файловая система» (GUID 0CCE921D-69AE-11D9-BED3-505054503030) в режиме успех и сбой, SACL на C:\Perpl_onprem\tools с наследованием на файлы. Удаления 21:50 и 22:24 прошли до включения аудита и в журнал не попали.
 - Следствие для механизма: пересобранный tools\watchdog-service.ps1 (12955 байт, sha256 3EC63B1B8991D58007EFD62ECA3C28C69FFDC9D1951498B77EE060336DC05BEB) удаляется защитой в течение минуты после постановки, поэтому изолированный прогон docs\perpl-wdtest-isolated.ps1 даёт RESULT FAIL mechanism_missing. Защитная копия скрипта: state\ops\svc-stash.b64.

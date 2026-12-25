@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.0",
-  "generated": "2026-12-25T21:05:00Z",
+  "registry_version": "2.25.1",
+  "generated": "2026-12-25T21:25:00Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -359,11 +359,11 @@
       "id": "perpl-karta-rabot",
       "file": "perpl-karta-rabot.md",
       "title": "Карта работ стека Perpl_onprem на laptop_2",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "registered": "2026-12-24",
-      "revised": "2026-12-25",
-      "size": 24599,
-      "sha256": "09DD44027B1A4ADC26B63D9559F7F74948D37ED00173515C4ECE20A99ABC5FD3"
+      "revised": "2026-12-26",
+      "size": 25355,
+      "sha256": "8D7DA5B448C9A31F2450C79852343831292F298DEAFE1FEF051F6912B60D6207"
     },
     {
       "id": "perpl-matrica-zavisimostei-sluzhb",
