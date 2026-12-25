@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.24.7",
-  "generated": "2026-12-24T11:16:01Z",
+  "registry_version": "2.25.0",
+  "generated": "2026-12-25T21:05:00Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -314,11 +314,11 @@
       "id": "perpl-plan-dovodki-laptop2",
       "file": "perpl-plan-dovodki-laptop2.md",
       "title": "План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "registered": "2026-12-22",
-      "revised": "2026-12-24",
-      "size": 367440,
-      "sha256": "4123D75DECC19859DB869B0F590B4E9C45E8274838CEBD80C2D097D86E12210C",
+      "revised": "2026-12-25",
+      "size": 369924,
+      "sha256": "74E6F4018C9D869CE7FE6872547857CC02D838EA6EBFB0D36641C88DEB45943B",
       "owner": null,
       "access": null,
       "retention": null,
@@ -359,21 +359,21 @@
       "id": "perpl-karta-rabot",
       "file": "perpl-karta-rabot.md",
       "title": "Карта работ стека Perpl_onprem на laptop_2",
-      "version": "1.3.1",
+      "version": "1.4.0",
       "registered": "2026-12-24",
-      "revised": "2026-12-24",
-      "size": 15241,
-      "sha256": "B563E6760019A4A468AAD5984059D3A71AB7882CFDA7166BD3C584A9E2F0ECA1"
+      "revised": "2026-12-25",
+      "size": 24599,
+      "sha256": "09DD44027B1A4ADC26B63D9559F7F74948D37ED00173515C4ECE20A99ABC5FD3"
     },
     {
       "id": "perpl-matrica-zavisimostei-sluzhb",
       "file": "perpl-matrica-zavisimostei-sluzhb.md",
       "title": "Матрица зависимостей критичных служб стека Perpl_onprem",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "registered": "2026-12-24",
-      "revised": "2026-12-24",
-      "size": 10542,
-      "sha256": "E416B0520DCCBFD89B71BD475D34303A56B9E7F313575F4BFBE0977665D502A8"
+      "revised": "2026-12-25",
+      "size": 11064,
+      "sha256": "60C2CB2F886646E635AC89172C67A5B9B87D7FB72417240297DEA8C71445EC73"
     },
     {
       "id": "perpl-paket-repozitoriya-6-1",
@@ -384,6 +384,21 @@
       "revised": "2026-12-24",
       "size": 14380,
       "sha256": "92A4B32E9958586ED6D83BF7AF89B42C39F2C0C61CF5D24579FC037EB583C0D7"
+    },
+    {
+      "id": "perpl-fok-pervaya-ploshadka",
+      "file": "perpl-fok-pervaya-ploshadka.md",
+      "title": "FOK: первая площадка Perpl_onprem",
+      "version": "1.0.0",
+      "registered": "2026-12-25",
+      "revised": null,
+      "size": 7293,
+      "sha256": "104C9C506AC1E56616E029A0CE3B036B8E676A2BA126D91602DBB2FEC84D111B",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
