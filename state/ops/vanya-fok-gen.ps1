@@ -26,8 +26,8 @@ Write-Output '=== splitTunnel.json ==='
 Get-Content (Join-Path $src 'splitTunnel.json') -Raw
 Write-Output '=== reconnectPolicy.json ==='
 Get-Content (Join-Path $src 'reconnectPolicy.json') -Raw
-Write-Output '=== vv-profile.json ==='
-Get-Content (Join-Path $src 'vv-profile.json') -Raw
+Write-Output '=== .vv-profile.json ==='
+Get-Content (Join-Path $src '.vv-profile.json') -Raw
 Write-Output '=== Preferences ==='
 Get-Content (Join-Path $src 'Preferences') -Raw
 Write-Output 'GEN DONE'
