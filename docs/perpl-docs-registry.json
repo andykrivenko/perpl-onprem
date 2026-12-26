@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.3",
-  "generated": "2026-12-26T07:05:00Z",
+  "registry_version": "2.25.4",
+  "generated": "2026-12-26T07:15:00Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -409,6 +409,21 @@
       "revised": "2026-12-26",
       "size": 31059,
       "sha256": "0E7B055B645C6BAC6451E264CC7347C75168E4162E3153B588CAD583C0DA2721"
+    },
+    {
+      "id": "perpl-paket-4200-auth",
+      "file": "perpl-paket-4200-auth-plan.md",
+      "title": "Пакет закрытия безымянного доступа к API диспетчера на 4200",
+      "version": "1.0.0",
+      "registered": "2026-12-26",
+      "revised": null,
+      "size": 9662,
+      "sha256": "6BA8E86F4ED59ACB261895C843CA4D3A5DECA00293399E1DFE4782894FC3EA63",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
