@@ -29,17 +29,20 @@ Invoke-PerplStep -Name 'acceptance' -Body {
     }
 
     # 3. Компоненты окна 8.1 живым ответом, версия сверяется с манифестом.
+    #    check_version = $false: сверка версии не предусмотрена окном (ngrok —
+    #    только непустой ответ по документу 1.0.1, пункт 3) — note не пишем.
     $checks = @(
         @{ name = 'python'; exe = Join-Path $script:Root 'releases\python\python.exe'; args = '-c "import sys; print(sys.version.split()[0])"'; expect = $m.manifest.entries.python.version },
         @{ name = 'node';   exe = Join-Path $script:Root ('releases\node\' + $m.manifest.entries.node.dist + '\node.exe'); args = '--version'; expect = ('v' + $m.manifest.entries.node.version) },
         @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version'; expect = $m.manifest.entries.nssm.version },
-        @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version'; expect = $null }
+        @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version'; expect = $null; check_version = $false }
     )
     foreach ($c in $checks) {
         if (-not (Test-Path $c.exe)) { $fails += "component_absent:$($c.name)"; continue }
         $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
         $live = $r.stdout.Trim()
         if ($live.Length -eq 0) { $fails += "component_no_answer:$($c.name)"; continue }
+        if ($c.check_version -eq $false) { continue }
         if (-not $c.expect) { $notes += "component_version_unchecked:$($c.name) (версия в манифесте не заполнена)"; continue }
         # Правило то же, что в модуле 04: вхождение версии в ответ, не точное
         # равенство строки — вывод nssm/ngrok может содержать больше номера.
