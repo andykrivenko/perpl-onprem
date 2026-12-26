@@ -33,7 +33,7 @@
 | perpl-params-safe-edit | Безопасная правка параметров стека Perpl_onprem | 1.0.0 | 2026-12-23 | 13071 | 0A38956ED388AE75 |
 | perpl-params-schema | Параметры стека Perpl_onprem на laptop_2 | 1.1.0 | 2026-12-23 | 17287 | 8C7B9F2680E40463 |
 | perpl-plaginy-dokumenty-tokeny | Плагины, документы и токены: практика и место в плане | 1.0.0 | 2026-12-23 | 20564 | DBDE1D0549B8D3A0 |
-| perpl-plan-dovodki-laptop2 | План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub | 1.3.4 | 2026-12-25 | 369924 | 74E6F4018C9D869C |
+| perpl-plan-dovodki-laptop2 | План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub | 1.3.5 | 2026-12-26 | 374417 | bb6bf62c549517e2 |
 | perpl-razvorachivanie-servera | Разворачивание стека Perpl_onprem на новом сервере | 1.0.10 | 2026-12-26 | 31059 | 0E7B055B645C6BAC |
 | perpl-sessiya-i-urovni-parametrov | Сессия как продолжение беседы и раскладка параметров по уровням доступа | 1.0.0 | 2026-12-23 | 18866 | 625DEEEB827C0741 |
 | perplexity-requirements | Официальные требования Perplexity (MCP-коннектор) | 1.0.0 | 2026-12-22 | 3121 | 4BE0459E8888BC86 |
