@@ -40,7 +40,7 @@ foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'bin') -Recurse -File) {
 }
 
 # Рантайм-инструменты, которые нужны узлу сразу после установки.
-foreach ($t in @('watchdog-fok.ps1', 'collect-versions-laptop2.ps1')) {
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'collect-versions-laptop2.ps1')) {
     $p = Join-Path $RepoRoot "tools\$t"
     if (Test-Path $p) { $items += @{ src = "tools\$t"; dst = "tools\$t" } }
 }
