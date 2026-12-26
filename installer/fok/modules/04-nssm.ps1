@@ -1,4 +1,4 @@
-# 04-nssm.ps1 — releases\nssm\nssm.exe. Все службы стека создаются только через
+﻿# 04-nssm.ps1 — releases\nssm\nssm.exe. Все службы стека создаются только через
 # NSSM и только под служебными учётками (правило: ни одной задачи от SYSTEM).
 
 Invoke-PerplStep -Name 'nssm' -Body {

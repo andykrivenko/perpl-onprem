@@ -1,4 +1,4 @@
-# common.psm1 — общий слой установщика FOK. PowerShell 5.1.
+﻿# common.psm1 — общий слой установщика FOK. PowerShell 5.1.
 # Правила (уроки laptop_2 + ревью 26.12):
 #   - никаких EAP=Stop вокруг нативных вызовов: только коды возврата и флаги;
 #   - stop -> ждать Stopped -> start -> ждать Running -> контрольный read-back;

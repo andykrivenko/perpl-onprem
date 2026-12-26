@@ -1,4 +1,4 @@
-# 05-ngrok.ps1 — ngrok уже стоит на FOK: C:\Perpl_onprem\ngrok\ngrok.exe.
+﻿# 05-ngrok.ps1 — ngrok уже стоит на FOK: C:\Perpl_onprem\ngrok\ngrok.exe.
 # Модуль сверяет размер+sha256 с манифестом; при совпадении НЕ трогает файл.
 # Defender помечает ngrok как PUA: осознанное исключение, факт пишется в журнал
 # и в журнал установки (полевая ошибка №1). NGROK_AUTHTOKEN в машинное окружение

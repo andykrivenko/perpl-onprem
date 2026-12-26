@@ -1,4 +1,4 @@
-# collect-versions-laptop2.ps1 — read-only съём версий прод-стека laptop_2 для
+﻿# collect-versions-laptop2.ps1 — read-only съём версий прод-стека laptop_2 для
 # лока манифеста установщика FOK (releases/manifest.json). Запускается на
 # laptop_2, ничего не меняет. Результат: state\ops\versions-lock.json.
 #

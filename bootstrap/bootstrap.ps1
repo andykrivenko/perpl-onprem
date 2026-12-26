@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Perpl_onprem bootstrap — Windows PowerShell entry (no Python required yet).
 .DESCRIPTION

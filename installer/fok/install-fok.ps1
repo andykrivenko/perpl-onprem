@@ -1,4 +1,4 @@
-# install-fok.ps1 — оркестратор установки стека Perpl_onprem на FOK.
+﻿# install-fok.ps1 — оркестратор установки стека Perpl_onprem на FOK.
 # Запуск из каталога установщика: powershell -ExecutionPolicy Bypass -File install-fok.ps1
 # Дизайн: docs/perpl-etap8-ustanovshchik-fok.md. Секреты приходят переменными окружения
 # WinRM-процесса и не печатаются и не пишутся в файлы.

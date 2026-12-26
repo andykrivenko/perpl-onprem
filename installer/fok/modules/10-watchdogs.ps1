@@ -1,4 +1,4 @@
-# 10-watchdogs.ps1 — сторож стека FOK: служба perpl-watchdog-fok (NSSM, от perpl_svc),
+﻿# 10-watchdogs.ps1 — сторож стека FOK: служба perpl-watchdog-fok (NSSM, от perpl_svc),
 # крутит tools\watchdog-fok.ps1. Никаких задач планировщика и ничего от SYSTEM.
 # Сердцебиение (perpl-heartbeat) регистрируется модулем 08 вместе с prefect-деплоями —
 # с самого старта, долг laptop_2 не переносится.

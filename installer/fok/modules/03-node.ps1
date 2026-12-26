@@ -1,4 +1,4 @@
-# 03-node.ps1 — Node.js v22.24.0-win-x64, распаковка в releases\node (паритет с
+﻿# 03-node.ps1 — Node.js v22.24.0-win-x64, распаковка в releases\node (паритет с
 # laptop_2: releases\node\node-v22.24.0-win-x64\node.exe). Без инсталлятора,
 # только распаковка zip и живая проверка версии. Замена: прежняя версия
 # уходит в state\backup и ВОССТАНАВЛИВАЕТСЯ откатом при красном пути.

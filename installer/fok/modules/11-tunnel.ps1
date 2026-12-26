@@ -1,4 +1,4 @@
-# 11-tunnel.ps1 — служба туннеля perpl-ngrok-fok (NSSM, от perpl_svc).
+﻿# 11-tunnel.ps1 — служба туннеля perpl-ngrok-fok (NSSM, от perpl_svc).
 # NGROK_AUTHTOKEN кладётся в МАШИННОЕ окружение (по дизайну) и читается
 # обёрткой tools\start-ngrok-fok.ps1 в рантайме (службы не видят машинные
 # переменные, выставленные после загрузки, без перезагрузки).
