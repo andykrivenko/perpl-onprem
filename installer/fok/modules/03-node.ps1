@@ -4,6 +4,7 @@
 
 Invoke-PerplStep -Name 'node' -Body {
     $e = $m.manifest.entries.node
+    Assert-PerplManifestEntry -Entry $e -Name 'node' -NeedUrl
     $nodeDir = Join-Path (Join-Path $script:Root 'releases\node') $e.dist
     $nodeExe = Join-Path $nodeDir 'node.exe'
     if (Test-Path $nodeExe) {

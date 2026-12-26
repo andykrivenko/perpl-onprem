@@ -27,7 +27,8 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wrap + '"') `
         -AppDirectory (Join-Path $script:Root 'tools') `
         -AppExit 'Restart' `
-        -ObjectName '.\perpl_svc'
+        -ObjectName '.\perpl_svc' `
+        -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
 
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
 

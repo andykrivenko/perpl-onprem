@@ -5,10 +5,21 @@
 
 Invoke-PerplStep -Name 'python' -Body {
     $e = $m.manifest.entries.python   # $m из install-fok.ps1
+    Assert-PerplManifestEntry -Entry $e -Name 'python' -NeedUrl
     $pyDir = Join-Path $script:Root 'releases\python'
+    $pyExe = Join-Path $pyDir 'python.exe'
     $marker = Join-Path $pyDir '.installed'
     if (Test-Path $marker) {
-        return @{ skipped = $true; reason = 'marker-present' }
+        # Маркер есть — всё равно проверяем живым ответом: маркер без python.exe
+        # или с чужой версией не считается готовым.
+        if (Test-Path $pyExe) {
+            $r0 = Invoke-PerplProcess -FilePath $pyExe -Arguments '-c "import sys; print(sys.version.split()[0])"' -WorkingDirectory $pyDir -TimeoutSec 60
+            if ($r0.stdout.Trim() -eq $e.version) {
+                return @{ skipped = $true; reason = 'marker-present-version-ok'; version = $r0.stdout.Trim() }
+            }
+        }
+        # Маркер врёт: убираем и ставим заново.
+        Remove-Item $marker -Force
     }
     $exe = Join-Path $env:TEMP ('perpl-python-' + $e.version + '.exe')
     Invoke-PerplDownload -Url $e.source_url -OutFile $exe -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256

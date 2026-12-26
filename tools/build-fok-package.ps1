@@ -58,7 +58,10 @@ foreach ($it in $items) {
 $m = Get-Content (Join-Path $staging 'releases\manifest.json') -Raw | ConvertFrom-Json
 $pending = @()
 foreach ($name in $m.entries.PSObject.Properties.Name) {
-    if ($m.entries.$name.version_status -ne 'locked') { $pending += $name }
+    $e = $m.entries.$name
+    $st = $null
+    if ($e.PSObject.Properties['version_status']) { $st = $e.version_status }
+    if ($st -ne 'locked') { $pending += "$name(status=$st)" }
 }
 if ($pending.Count -gt 0) { throw "манифест не залочен: $($pending -join ', ')" }
 

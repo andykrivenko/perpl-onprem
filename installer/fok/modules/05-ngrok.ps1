@@ -6,6 +6,7 @@
 
 Invoke-PerplStep -Name 'ngrok' -Body {
     $e = $m.manifest.entries.ngrok
+    Assert-PerplManifestEntry -Entry $e -Name 'ngrok'
     $ngrokPath = Join-Path $script:Root 'ngrok\ngrok.exe'
     if (-not (Test-Path $ngrokPath)) {
         if (-not $e.source_url) { throw 'ngrok отсутствует на площадке, а источник в манифесте не заполнен' }
@@ -29,13 +30,20 @@ Invoke-PerplStep -Name 'ngrok' -Body {
     $r = Invoke-PerplProcess -FilePath $ngrokPath -Arguments 'version' -WorkingDirectory (Split-Path $ngrokPath) -TimeoutSec 60
     if ($r.exit -ne 0) { throw "ngrok version вернул $($r.exit)" }
 
-    # Исключение Defender (PUA): только каталог стека, точечно.
-    $excl = (Get-MpPreference).ExclusionPath
-    if (@($excl) -notcontains $script:Root) {
-        Add-MpPreference -ExclusionPath $script:Root
-        Register-PerplRollback -Undo { Remove-MpPreference -ExclusionPath $script:Root }
-        $excluded = $true
-    } else { $excluded = $false }
+    # Исключение Defender (PUA): только каталог стека, точечно. Недоступность
+    # Defender не роняет шаг — фиксируется маркером и решается отдельно.
+    $excluded = $false
+    try {
+        $excl = (Get-MpPreference -ErrorAction Stop).ExclusionPath
+        if (@($excl) -notcontains $script:Root) {
+            Add-MpPreference -ExclusionPath $script:Root -ErrorAction Stop
+            $rootLocal = $script:Root
+            Register-PerplRollback -Undo { Remove-MpPreference -ExclusionPath $rootLocal -ErrorAction SilentlyContinue }
+            $excluded = $true
+        }
+    } catch {
+        $excluded = 'defender-unavailable'
+    }
 
     return @{
         path = $ngrokPath

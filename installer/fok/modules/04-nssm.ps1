@@ -3,6 +3,7 @@
 
 Invoke-PerplStep -Name 'nssm' -Body {
     $e = $m.manifest.entries.nssm
+    Assert-PerplManifestEntry -Entry $e -Name 'nssm' -NeedUrl
     $nssmDir = Join-Path $script:Root 'releases\nssm'
     $nssmPath = Join-Path $nssmDir 'nssm.exe'
     if (Test-Path $nssmPath) {

@@ -1,17 +1,24 @@
 # common.psm1 — общий слой установщика FOK. PowerShell 5.1.
-# Правила (уроки laptop_2):
+# Правила (уроки laptop_2 + ревью 26.12):
 #   - никаких EAP=Stop вокруг нативных вызовов: только коды возврата и флаги;
 #   - stop -> ждать Stopped -> start -> ждать Running -> контрольный read-back;
 #   - каждый шаг пишет журнал; красный шаг гоняет откат в обратном порядке и стоп;
+#   - откатные скриптблоки ЗАМЫКАЮТСЯ (GetNewClosure): без замыкания переменные
+#     функции-регистратора к моменту отката уже мертвы и откат молча падает;
+#   - nssm set ObjectName для служебных учёток требует пароль;
+#   - TLS 1.2 выставляется явно: PS 5.1 без него не говорит с api.github.com;
 #   - имена функций с префиксом Perpl (нет коллизий с алиасами и глаголами PS).
 
 Set-StrictMode -Version 2.0
+
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $script:Root = 'C:\Perpl_onprem'
 $script:JournalDir = $null
 $script:JournalPath = $null
 $script:RollbackStack = @()
 $script:FailFast = $true
+$script:PerplAccounts = @{}
 
 function Initialize-PerplInstaller {
     param(
@@ -43,7 +50,7 @@ function Write-PerplJournal {
 }
 
 function Get-PerplStepStatus {
-    # Последний статус шага по журналу: ok | fail | $null
+    # Последний статус шага по журналу: ok | $null
     param([Parameter(Mandatory=$true)][string]$Step)
     if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $null }
     $last = $null
@@ -59,8 +66,14 @@ function Get-PerplStepStatus {
 }
 
 function Register-PerplRollback {
+    # Замыкание обязательно: скриптблок без GetNewClosure разрешает переменные
+    # в области ВЫЗОВА отката, где локальных переменных регистратора уже нет.
     param([Parameter(Mandatory=$true)][scriptblock]$Undo)
-    $script:RollbackStack += ,$Undo
+    $script:RollbackStack += ,$Undo.GetNewClosure()
+}
+
+function Get-PerplPendingRollbackCount {
+    return $script:RollbackStack.Count
 }
 
 function Invoke-PerplRollbackAll {
@@ -99,6 +112,22 @@ function Invoke-PerplStep {
     }
 }
 
+function Get-PerplAccountPassword {
+    # Пароль служебной учётки для установки служб. Если прогона-родителя уже нет
+    # (возобновление после падения между 01 и 07), пароль неизвестен: генерируем
+    # новый и ставим учётке через Set-LocalUser — учётка существует, пароль
+    # ротируется в момент установки службы. Значение не печатается и в файлы не пишется.
+    param([Parameter(Mandatory=$true)][string]$Name)
+    if ($script:PerplAccounts.ContainsKey($Name)) { return $script:PerplAccounts[$Name] }
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $pw = [Convert]::ToBase64String($bytes)
+    $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+    Set-LocalUser -Name $Name -Password $sec -ErrorAction Stop
+    $script:PerplAccounts[$Name] = $pw
+    return $pw
+}
+
 function Get-PerplFileHash {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
@@ -109,7 +138,7 @@ function Get-PerplFileHash {
 }
 
 function Invoke-PerplDownload {
-    # Скачивание с обязательной сверкой size + sha256. Большие файлы — частями по 8 МБ,
+    # Скачивание с обязательной сверкой size + sha256. Большие файлы — частями,
     # т.к. GitHub API отдаёт их усечёнными (полевая ошибка №2).
     param(
         [Parameter(Mandatory=$true)][string]$Url,
@@ -188,7 +217,9 @@ function Get-PerplNssm {
 }
 
 function Install-PerplNssmService {
-    # Создание службы NSSM с read-back. НЕ ставит задачи от SYSTEM: аккаунт обязателен.
+    # Создание службы NSSM с проверкой кодов возврата каждого set и read-back.
+    # НЕ ставит задачи от SYSTEM: аккаунт и пароль служебной учётки обязательны.
+    # Пароль уходит в командной строке nssm на секунды установки — принято.
     param(
         [Parameter(Mandatory=$true)][string]$NssmPath,
         [Parameter(Mandatory=$true)][string]$ServiceName,
@@ -196,20 +227,43 @@ function Install-PerplNssmService {
         [string]$Arguments,
         [Parameter(Mandatory=$true)][string]$AppDirectory,
         [Parameter(Mandatory=$true)][string]$AppExit,
-        [Parameter(Mandatory=$true)][string]$ObjectName
+        [Parameter(Mandatory=$true)][string]$ObjectName,
+        [Parameter(Mandatory=$true)][string]$ObjectPassword
     )
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        # Служба есть: сверяем ключевое (учётка и каталог), расхождение правим.
+        $curObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+        $curDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
+        if ($curObj -notmatch [regex]::Escape($ObjectName) -or $curDir.Trim() -ne $AppDirectory) {
+            & $NssmPath set $ServiceName AppDirectory $AppDirectory | Out-Null
+            & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
+        }
         return @{ created = $false; reason = 'already-exists' }
     }
     & $NssmPath install $ServiceName $Program $Arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "nssm install $ServiceName вернул $LASTEXITCODE" }
-    & $NssmPath set $ServiceName AppDirectory $AppDirectory | Out-Null
-    & $NssmPath set $ServiceName AppExit Default $AppExit | Out-Null
-    & $NssmPath set $ServiceName ObjectName $ObjectName | Out-Null
-    & $NssmPath set $ServiceName Start SERVICE_AUTO_START | Out-Null
-    Register-PerplRollback -Undo { & $NssmPath remove $ServiceName confirm | Out-Null }
+    $sets = @(
+        @('AppDirectory', $AppDirectory),
+        @('AppExit', 'Default ' + $AppExit),
+        @('ObjectName', ($ObjectName + ' ' + $ObjectPassword)),
+        @('Start', 'SERVICE_AUTO_START')
+    )
+    foreach ($s in $sets) {
+        & $NssmPath set $ServiceName $s[0] $s[1] | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set $($s[0]) для $ServiceName вернул $LASTEXITCODE" }
+    }
+    $nssmPathLocal = $NssmPath
+    $svcNameLocal = $ServiceName
+    Register-PerplRollback -Undo { & $nssmPathLocal remove $svcNameLocal confirm | Out-Null }
+    # Read-back: служба существует, каталог и учётка легли, автозапуск стоит.
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "служба $ServiceName не создана (read-back пуст)" }
+    $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
+    $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+    $rbStart = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartMode
+    if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' вместо '$AppDirectory'" }
+    if ($rbObj -notmatch [regex]::Escape($ObjectName)) { throw "read-back ObjectName не совпал: '$rbObj'" }
+    if ($rbStart -ne 'Auto') { throw "read-back StartMode: $rbStart вместо Auto" }
     return @{ created = $true; status = $svc.Status.ToString() }
 }
 
@@ -250,6 +304,8 @@ function Stop-PerplService {
 
 function Invoke-PerplProcess {
     # Нативный вызов с таймаутом и кодом возврата; вывод НЕ считается ошибкой PowerShell.
+    # Stdin перенаправляется и сразу закрывается (неинтерактивность), на таймауте
+    # убивается дерево через taskkill /T /F — Kill() не трогает потомков.
     param(
         [Parameter(Mandatory=$true)][string]$FilePath,
         [string]$Arguments,
@@ -264,39 +320,66 @@ function Invoke-PerplProcess {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     $out = New-Object System.Text.StringBuilder
     $err = New-Object System.Text.StringBuilder
     $null = $p.Start()
+    $p.StandardInput.Close()
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-        try { $p.Kill() } catch {}
+        $null = & taskkill /PID $p.Id /T /F 2>$null
+        try { $p.Kill() } catch { }
         throw "таймаут ${TimeoutSec}s: $FilePath $Arguments"
     }
     $stdout = $outTask.Result
     $stderr = $errTask.Result
     if ($p.ExitCode -ne $ExpectedExitCode) {
-        throw "$FilePath вернул $($p.ExitCode), ожидался $ExpectedExitCode. stderr: $($stderr.Trim().Substring(0, [Math]::Min(500, $stderr.Trim().Length)))"
+        $errTrim = $stderr.Trim()
+        throw "$FilePath вернул $($p.ExitCode), ожидался $ExpectedExitCode. stderr: $($errTrim.Substring(0, [Math]::Min(500, $errTrim.Length)))"
     }
     return @{ exit = $p.ExitCode; stdout = $stdout; stderr = $stderr }
 }
 
 function Read-PerplManifest {
+    # Читает манифест и возвращает список незалоченных записей с причинами.
     param([Parameter(Mandatory=$true)][string]$Path)
     $m = Get-Content -Path $Path -Raw | ConvertFrom-Json
     $pending = @()
     foreach ($name in $m.entries.PSObject.Properties.Name) {
         $e = $m.entries.$name
-        if ($e.version_status -ne 'locked') { $pending += $name }
+        $st = $null
+        if ($e.PSObject.Properties['version_status']) { $st = $e.version_status }
+        if ($st -ne 'locked') { $pending += "$name(status=$st)" }
     }
     return @{ manifest = $m; pending = $pending }
 }
 
+function Assert-PerplManifestEntry {
+    # Проверка записи манифеста перед использованием: все обязательные поля.
+    param(
+        [Parameter(Mandatory=$true)][object]$Entry,
+        [Parameter(Mandatory=$true)][string]$Name,
+        [switch]$NeedUrl
+    )
+    if (-not $Entry) { throw "в манифесте нет записи '$Name'" }
+    foreach ($f in @('version', 'sha256', 'size_bytes')) {
+        $v = $null
+        if ($Entry.PSObject.Properties[$f]) { $v = $Entry.$f }
+        if ([string]::IsNullOrWhiteSpace([string]$v)) { throw "манифест '$Name': поле $f не заполнено" }
+    }
+    if ($NeedUrl) {
+        $u = $null
+        if ($Entry.PSObject.Properties['source_url']) { $u = $Entry.source_url }
+        if ([string]::IsNullOrWhiteSpace($u)) { throw "манифест '$Name': source_url не заполнен" }
+    }
+}
+
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
-    Register-PerplRollback, Invoke-PerplRollbackAll, Invoke-PerplStep, `
-    Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
+    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
+    Get-PerplAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Start-PerplService, Stop-PerplService, `
-    Invoke-PerplProcess, Read-PerplManifest
+    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry

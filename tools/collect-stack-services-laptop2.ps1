@@ -1,14 +1,17 @@
 # collect-stack-services-laptop2.ps1 — read-only съём конфигураций всех служб
 # стека Perpl_onprem с laptop_2. Нужен для модулей 06-09 установщика FOK:
 # AgentSecrets (Postgres/API/Opaque/Keychain), prefect, bridge, engine, worker.
-# Ничего не меняет, секретные значения в AppEnvironmentExtra НЕ выгружаются
-# (пишутся только имена переменных, без '=' и значений).
+# Ничего не меняет. Секретные значения не выгружаются: AppEnvironmentExtra —
+# только имена переменных; AppParameters — имена ключей с маскировкой значений
+# у ключей с token/password/secret/key/auth в имени.
 # powershell -ExecutionPolicy Bypass -File tools\collect-stack-services-laptop2.ps1
 
 $ErrorActionPreference = 'Continue'
 $root = 'C:\Perpl_onprem'
 $nssm = Join-Path $root 'tools\nssm.exe'
-$outPath = Join-Path $root 'state\ops\stack-services-lock.json'
+$opsDir = Join-Path $root 'state\ops'
+if (-not (Test-Path $opsDir)) { New-Item -ItemType Directory -Path $opsDir -Force | Out-Null }
+$outPath = Join-Path $opsDir 'stack-services-lock.json'
 $services = @(
     'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain',
     'perpl-prefect', 'perpl-bridge', 'perpl-engine', 'perpl-worker',
@@ -23,6 +26,26 @@ function Get-EnvNames([string]$svc) {
     $names = @()
     foreach ($m in [regex]::Matches($raw, '([A-Za-z_][A-Za-z0-9_]*)=')) { $names += $m.Groups[1].Value }
     return $names
+}
+
+function Get-MaskedParams([string]$svc) {
+    # AppParameters с маскировкой: значения ключей с token/password/secret/key/auth
+    # в имени заменяются на <masked>. Остальное — как есть (там пути и флаги).
+    if (-not (Test-Path $nssm)) { return $null }
+    $raw = (& $nssm get $svc AppParameters 2>$null) -join ''
+    if (-not $raw) { return '<empty>' }
+    $masked = $raw
+    foreach ($m in [regex]::Matches($raw, '(?i)([A-Za-z_][A-Za-z0-9_\-]*(?:token|password|secret|key|auth)[A-Za-z0-9_\-]*)=("[^"]*"|\S+)')) {
+        $masked = $masked.Replace($m.Value, ($m.Groups[1].Value + '=<masked>'))
+    }
+    return $masked
+}
+
+function Get-NssmValue([string]$svc, [string]$key) {
+    if (-not (Test-Path $nssm)) { return '<no-nssm>' }
+    $v = (& $nssm get $svc $key 2>$null) -join ''
+    if ([string]::IsNullOrWhiteSpace($v)) { return '<empty>' }
+    return $v
 }
 
 $result = [ordered]@{
@@ -47,19 +70,23 @@ foreach ($s in $services) {
         processid = $svcObj.ProcessId
     }
     if (Test-Path $nssm) {
-        foreach ($key in @('Application', 'AppDirectory', 'AppParameters', 'AppExit', 'AppStdout', 'AppStderr', 'AppRotateFiles')) {
-            $v = (& $nssm get $s $key 2>$null) -join ''
-            if ($v) { $entry[($key.ToLower())] = $v }
+        foreach ($key in @('Application', 'AppDirectory', 'AppExit', 'AppStdout', 'AppStderr', 'AppRotateFiles')) {
+            $entry[($key.ToLower())] = Get-NssmValue -svc $s -key $key
         }
+        $entry['appparameters_masked'] = Get-MaskedParams -svc $s
         $entry['env_var_names'] = @(Get-EnvNames $s)
-    }
-    # Отпечаток исполняемого файла службы.
-    if ($svcObj.PathName) {
-        $exe = ($svcObj.PathName -replace '^"([^"]+)".*$','$1') -replace '^(\S+\.exe).*','$1'
-        if (Test-Path $exe) {
-            $f = Get-Item $exe
-            $entry['exe_size'] = $f.Length
-            $entry['exe_sha256'] = (Get-FileHash $exe -Algorithm SHA256).Hash
+        # Отпечаток берём из nssm get Application: PathName у NSSM-служб — это
+        # сам nssm.exe, он одинаков у всех и приложения не описывает.
+        $appExe = $entry['application']
+        if ($appExe -and $appExe -ne '<empty>' -and $appExe -ne '<no-nssm>') {
+            $exePath = ($appExe -replace '^"([^"]+)".*$','$1') -replace '^(\S+\.exe).*','$1'
+            if (Test-Path $exePath) {
+                $f = Get-Item $exePath
+                $entry['app_exe_size'] = $f.Length
+                $entry['app_exe_sha256'] = (Get-FileHash $exePath -Algorithm SHA256).Hash
+            } else {
+                $entry['app_exe_missing'] = $exePath
+            }
         }
     }
     $result.services += $entry

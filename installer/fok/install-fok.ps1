@@ -22,6 +22,12 @@ Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
 $script:Root = $Root
 $script:JournalDir = $JournalDir
 
+function Fail-BeforeStart {
+    param([Parameter(Mandatory=$true)][string]$Reason)
+    Write-PerplJournal -Event fail -Step 'preconditions' -Data @{ error = $Reason }
+    throw $Reason
+}
+
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
     root = $Root
     psversion = $PSVersionTable.PSVersion.ToString()
@@ -38,23 +44,31 @@ Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
 # 1) Права администратора (службы, учётки, Defender).
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'нужен запуск от администратора'
+    Fail-BeforeStart 'нужен запуск от администратора'
 }
 
 # 2) Манифест залочен: незалоченные версии ставят неизвестный прод-стеку софт.
-$manifestPath = Join-Path $installerDir '..\..\releases\manifest.json'
-$manifestPath = [System.IO.Path]::GetFullPath($manifestPath)
+# Пакет кладёт манифест в <installerDir>\releases\manifest.json (build-fok-package.ps1).
+$manifestPath = Join-Path $installerDir 'releases\manifest.json'
+if (-not (Test-Path $manifestPath)) {
+    Fail-BeforeStart "манифест не найден: $manifestPath"
+}
 $m = Read-PerplManifest -Path $manifestPath
 if ($m.pending.Count -gt 0) {
-    throw "манифест не залочен: $($m.pending -join ', '). Снять версии с laptop_2 и заполнить releases/manifest.json"
+    Fail-BeforeStart ("манифест не залочен: " + ($m.pending -join ', ') + ". Снять версии с laptop_2 и заполнить releases/manifest.json")
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ manifest = 'locked' }
 
-# 3) Порты из манифеста свободны (полевая ошибка №6: на FOK 80/443 заняты IIS).
+# 3) Порты стека свободны до старта (полевая ошибка №6: на FOK 80/443 заняты IIS,
+#    стек их не занимает; список портов фиксирован дизайном, не манифестом).
 #    8099 мост, 4200 prefect, 4096 opencode, 4040 локальный API ngrok.
-$ports = @{ bridge = 8099; prefect = 4200; opencode = 4096; ngrok_api = 4040 }
-foreach ($k in $ports.Keys) {
-    Assert-PerplPortFree -Port $ports[$k] -What $k
+foreach ($k in @('bridge','prefect','opencode','ngrok_api')) {
+    $portMap = @{ bridge = 8099; prefect = 4200; opencode = 4096; ngrok_api = 4040 }
+    try {
+        Assert-PerplPortFree -Port $portMap[$k] -What $k
+    } catch {
+        Fail-BeforeStart $_.Exception.Message
+    }
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ ports_free = $true }
 
@@ -79,8 +93,18 @@ $modules = @(
 
 foreach ($mod in $modules) {
     $path = Join-Path $installerDir $mod
-    if (-not (Test-Path $path)) { throw "модуль не найден: $mod" }
-    . $path
+    if (-not (Test-Path $path)) {
+        Fail-BeforeStart "модуль не найден: $mod"
+    }
+    try {
+        . $path
+    } catch {
+        # Ошибка до/внутри Invoke-PerplStep: журнал уже мог получить fail от обёртки.
+        # Если нет — пишем сами и откатываем то, что зарегистрировано.
+        Write-PerplJournal -Event fail -Step $mod -Data @{ error = $_.Exception.Message }
+        if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
+        throw "модуль $mod упал: $($_.Exception.Message)"
+    }
 }
 
 Write-PerplJournal -Event ok -Step 'install-fok.complete' -Data @{ modules = $modules.Count }
