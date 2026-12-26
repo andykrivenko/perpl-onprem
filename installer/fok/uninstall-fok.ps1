@@ -84,10 +84,7 @@ if (-not $KeepState) {
 # 3. Учётки: только созданные установщиком (в журнале есть шаг accounts).
 #    pplx_svc несёт профиль хранилища — удаляется только с -ForceAccounts.
 if (-not $KeepAccounts) {
-    $accountsOk = $false
-    foreach ($line in [System.IO.File]::ReadLines($journal)) {
-        if ($line -match '"step":"accounts"' -and $line -match '"event":"ok"') { $accountsOk = $true; break }
-    }
+    # $accountsOk вычислен в предусловиях ДО удаления state\install (шаг 2).
     if (-not $accountsOk) {
         Write-Warning 'шаг accounts в журнале не зелёный — учётки установщиком не создавались, не удаляю'
     } else {
@@ -108,6 +105,7 @@ if (-not $KeepAccounts) {
             }
         }
     }
+}
 
 # 4. Исключение Defender и машинная переменная.
 try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } catch { }

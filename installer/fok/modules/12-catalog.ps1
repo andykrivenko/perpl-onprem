@@ -50,15 +50,16 @@ Invoke-PerplStep -Name 'catalog' -Body {
     }
     # Откат скопированного — регистрируется ДО возможного конфликта: красный
     # шаг погонит откат, и смешанного состояния не останется. Откат убирает
-    # и созданные каталоги (сначала файлы, потом пустые каталоги).
+    # и созданные каталоги (сначала файлы, потом пустые каталоги). Списки
+    # идут одним объектом-хэшем — без унарных запятых в UndoArgs.
     $copiedLocal = @($copied)
     $dirsLocal = @($madeDirs | Sort-Object { $_.Length } -Descending)
     if ($copiedLocal.Count -gt 0 -or $dirsLocal.Count -gt 0) {
         Register-PerplRollback -Undo {
-            param($files, $dirs)
-            foreach ($f in $files) { if (Test-Path $f) { Remove-Item $f -Force } }
-            foreach ($d in $dirs) { if ((Test-Path $d) -and -not (Get-ChildItem $d -Recurse -File)) { Remove-Item $d -Force } }
-        } -UndoArgs @(,$copiedLocal, $dirsLocal)
+            param($payload)
+            foreach ($f in $payload.files) { if (Test-Path $f) { Remove-Item $f -Force } }
+            foreach ($d in $payload.dirs) { if ((Test-Path $d) -and -not (Get-ChildItem $d -Recurse -File)) { Remove-Item $d -Force } }
+        } -UndoArgs @(@{ files = $copiedLocal; dirs = $dirsLocal })
     }
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"

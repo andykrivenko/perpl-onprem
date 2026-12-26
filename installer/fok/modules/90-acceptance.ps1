@@ -8,6 +8,7 @@
 
 Invoke-PerplStep -Name 'acceptance' -Body {
     $fails = @()
+    $notes = @()
     $deferred = [ordered]@{}
 
     # --- Окно 8.1: обязательные проверки ---
@@ -39,7 +40,10 @@ Invoke-PerplStep -Name 'acceptance' -Body {
         $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
         $live = $r.stdout.Trim()
         if ($live.Length -eq 0) { $fails += "component_no_answer:$($c.name)"; continue }
-        if ($c.expect -and $live -ne $c.expect) { $fails += "component_version:$($c.name)=$live (манифест $($c.expect))" }
+        if (-not $c.expect) { $notes += "component_version_unchecked:$($c.name) (версия в манифесте не заполнена)"; continue }
+        # Правило то же, что в модуле 04: вхождение версии в ответ, не точное
+        # равенство строки — вывод nssm/ngrok может содержать больше номера.
+        if ($live -notmatch [regex]::Escape($c.expect)) { $fails += "component_version:$($c.name)=$live (манифест $($c.expect))" }
     }
 
     # 4. Туннель поднят, адрес записан.
@@ -79,6 +83,7 @@ Invoke-PerplStep -Name 'acceptance' -Body {
         ts = (Get-Date).ToUniversalTime().ToString('o')
         window = '8.1'
         fails = $fails
+        notes = $notes
         green = ($fails.Count -eq 0)
         deferred = $deferred
     }

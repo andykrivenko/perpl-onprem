@@ -256,7 +256,9 @@ function Install-PerplNssmService {
         }
         & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "nssm set ObjectName (ремонт) для $ServiceName вернул $LASTEXITCODE" }
+        # Запись была всегда (пароль несверяем); в журнал — что именно менялось.
         if ($curObj -notmatch [regex]::Escape($ObjectName)) { $repaired += 'ObjectName' }
+        else { $repaired += 'ObjectName+Password' }
         # Read-back ремонта.
         $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
         $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
