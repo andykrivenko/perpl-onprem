@@ -1,0 +1,76 @@
+{
+  "install_root": "C:\\Perpl_onprem",
+  "accounts": {
+    "agentsecrets": "pplx_svc",
+    "engine": "perpl_eng",
+    "stack": "perpl_svc"
+  },
+  "services": [
+    {
+      "name": "AgentSecretsPostgres",
+      "account": "pplx_svc"
+    },
+    {
+      "name": "AgentSecretsApi",
+      "account": "pplx_svc"
+    },
+    {
+      "name": "AgentSecretsOpaque",
+      "account": "pplx_svc"
+    },
+    {
+      "name": "AgentSecretsKeychain",
+      "account": "pplx_svc"
+    },
+    {
+      "name": "perpl-engine",
+      "account": "perpl_eng",
+      "port": 4096,
+      "bind": "127.0.0.1"
+    },
+    {
+      "name": "perpl-bridge",
+      "account": "perpl_svc",
+      "port": 8099,
+      "bind": "127.0.0.1",
+      "proxy_port_env": "PERPL_MCP_PROXY_PORT"
+    },
+    {
+      "name": "perpl-prefect",
+      "account": "perpl_svc",
+      "port": 4200,
+      "bind": "127.0.0.1"
+    },
+    {
+      "name": "perpl-worker",
+      "account": "perpl_svc"
+    },
+    {
+      "name": "perpl-heartbeat",
+      "account": "perpl_svc"
+    }
+  ],
+  "ports_check": [
+    8099,
+    4200,
+    4096,
+    4040
+  ],
+  "artifacts": {
+    "ngrok_endpoint": "state\\ops\\fok-ngrok-endpoint.txt",
+    "public_endpoint": "state\\ops\\fok-public-endpoint.txt",
+    "essential_tools": "state\\ops\\fok-essential-tools.json"
+  },
+  "prefect": {
+    "requirements_path": "requirements\\prefect.txt",
+    "venv_dir": "releases\\prefect-venv"
+  },
+  "package": {
+    "agentsecrets_svc_dir": "agentsecrets-svc"
+  },
+  "secrets": {
+    "deepseek_api_key": "DEEPSEEK_API_KEY",
+    "ngrok_authtoken": "NGROK_AUTHTOKEN",
+    "bridge_token": "MCP_BEARER"
+  }
+}

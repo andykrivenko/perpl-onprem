@@ -17,11 +17,15 @@ $dist = Join-Path $RepoRoot 'dist'
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
-# Состав пакета: оркестратор, общий слой, модули, манифест версий.
+# Состав пакета: оркестратор, валидатор конфигурации, общий слой, модули, манифест
+# версий и целевая конфигурация: без неё установщик не пройдёт проверку до первого шага.
 $items = @(
     @{ src = 'installer\fok\install-fok.ps1';   dst = 'install-fok.ps1' },
     @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
-    @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' }
+    @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
+    @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
+    @{ src = 'config\schema.json';  dst = 'config\schema.json' },
+    @{ src = 'config\example.json'; dst = 'config\example.json' }
 )
 $modulesDir = Join-Path $RepoRoot 'installer\fok\modules'
 if (Test-Path $modulesDir) {

@@ -8,7 +8,8 @@
 
 param(
     [string]$Root = 'C:\Perpl_onprem',
-    [string]$JournalDir
+    [string]$JournalDir,
+    [string]$ConfigPath
 )
 
 $ErrorActionPreference = 'Continue'   # урока ради: ошибки ловим сами, не глобальным Stop
@@ -16,6 +17,9 @@ $installerDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $JournalDir) { $JournalDir = Join-Path $Root 'state\install' }
 # Прямой запуск без bootstrap: каталог пакета определяем сами.
 if ([string]::IsNullOrWhiteSpace($env:PERPL_INSTALLER_DIR)) { $env:PERPL_INSTALLER_DIR = $installerDir }
+# Конфигурация установщика: целевая картина узла. По умолчанию — пример из пакета,
+# путь можно задать параметром -ConfigPath.
+if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Join-Path $installerDir 'config\example.json' }
 
 Import-Module (Join-Path $installerDir 'common.psm1') -Force
 Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
@@ -43,6 +47,35 @@ Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
 
 # --- Предусловия ---------------------------------------------------------
 
+# 0) Конфигурация установщика: грузится и проверяется до первого шага. Ноль умолчаний:
+#    отсутствующий файл, битый JSON, пустое обязательное поле — красное с перечнем,
+#    установка не начинается. Схема и валидатор лежат в пакете рядом с оркестратором.
+$configValidator = Join-Path $installerDir 'config-validate.ps1'
+if (-not (Test-Path $configValidator)) {
+    Fail-BeforeStart "валидатор конфигурации не найден: $configValidator"
+}
+. $configValidator
+$configSchema = Join-Path $installerDir 'config\schema.json'
+try {
+    $configRead = Read-PerplFokConfig -Path $ConfigPath -SchemaPath $configSchema
+} catch {
+    Fail-BeforeStart $_.Exception.Message
+}
+$cfg = $configRead.doc
+foreach ($cw in $configRead.warnings) {
+    Write-PerplJournal -Event info -Step 'config' -Data @{ warning = $cw }
+}
+Write-PerplJournal -Event info -Step 'config' -Data @{
+    config = $ConfigPath
+    services = @($cfg.services).Count
+    warnings = $configRead.warnings.Count
+}
+# Корень установки задаёт загрузчик, но целевая конфигурация фиксирует его же:
+# расхождение — красное, иначе конфиг и установка описывали бы разные узлы.
+if ([string]$cfg.install_root -ne $Root) {
+    Fail-BeforeStart ("корень установки расходится с конфигурацией: " + $Root + " против " + [string]$cfg.install_root)
+}
+
 # 1) Права администратора (службы, учётки, Defender).
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -62,17 +95,16 @@ if ($m.pending.Count -gt 0) {
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ manifest = 'locked' }
 
 # 3) Порты стека свободны до старта (полевая ошибка №6: на FOK 80/443 заняты IIS,
-#    стек их не занимает; список портов фиксирован дизайном, не манифестом).
-#    8099 мост, 4200 prefect, 4096 opencode, 4040 локальный API ngrok.
-$portMap = @{ bridge = 8099; prefect = 4200; opencode = 4096; ngrok_api = 4040 }
-foreach ($k in $portMap.Keys) {
+#    стек их не занимает). Список портов берётся из конфигурации установщика:
+#    8099 мост, 4200 prefect, 4096 движок, 4040 локальный API ngrok.
+foreach ($cp in @($cfg.ports_check)) {
     try {
-        Assert-PerplPortFree -Port $portMap[$k] -What $k
+        Assert-PerplPortFree -Port ([int]$cp) -What ('port ' + $cp)
     } catch {
         Fail-BeforeStart $_.Exception.Message
     }
 }
-Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ ports_free = $true }
+Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ ports_free = $true; ports = @($cfg.ports_check) }
 
 # --- Шаги ----------------------------------------------------------------
 
