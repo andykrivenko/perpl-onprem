@@ -1,4 +1,4 @@
-# build-fok-package.ps1 — сборка пакета установщика FOK (dist/fok-installer-<ts>.zip
+﻿# build-fok-package.ps1 — сборка пакета установщика FOK (dist/fok-installer-<ts>.zip
 # + dist/bundle.lock.json). Запускается на машине сборки (laptop_2 или сессия
 # сборки), результат коммитится в репозиторий. Бинарники вендоров в пакет не
 # входят: установщик тянет их по releases/manifest.json со сверкой size+sha256.
@@ -6,7 +6,8 @@
 # powershell -ExecutionPolicy Bypass -File tools\build-fok-package.ps1
 
 param(
-    [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
+    [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)),
+    [string]$VaultBin = 'C:\Users\pplx_svc\.agentsecrets\bin'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,8 +47,31 @@ foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'collect-versions-la
     if (Test-Path $p) { $items += @{ src = "tools\$t"; dst = "tools\$t" } }
 }
 
+# Бинарники хранилища: на FOK они ставятся из пакета, а не тянутся по манифесту
+# версий. Состав и отпечатки тот же каталог снимает коллектор (agentsecrets-svc_files),
+# поэтому пакет несёт их плоско: agentsecrets-svc\<имя файла>.
+# Отсутствие каталога источника — не тихий пропуск, а явная пометка в протоколе:
+# пакет без бинарников хранилища должен быть виден сборщику, а не потерян.
+$vaultStatus = 'source-missing'
+$vaultFiles = @()
+if (Test-Path $VaultBin) {
+    $vaultFound = @(Get-ChildItem $VaultBin -File -ErrorAction SilentlyContinue)
+    if ($vaultFound.Count -eq 0) {
+        $vaultStatus = 'source-empty'
+        Write-Host ("ВНИМАНИЕ: каталог бинарников хранилища пуст: " + $VaultBin + " - пакет собран БЕЗ бинарников хранилища")
+    } else {
+        $vaultStatus = 'included'
+        foreach ($vf in $vaultFound) {
+            $vaultFiles += @{ name = $vf.Name; size = $vf.Length; sha256 = (Get-FileHash $vf.FullName -Algorithm SHA256).Hash }
+            $items += @{ src = ("agentsecrets-svc\" + $vf.Name); dst = ("agentsecrets-svc\" + $vf.Name); from = $vf.FullName }
+        }
+    }
+} else {
+    Write-Host ("ВНИМАНИЕ: каталог бинарников хранилища не найден: " + $VaultBin + " - пакет собран БЕЗ бинарников хранилища, модулю 06 ставить нечего")
+}
+
 foreach ($it in $items) {
-    $srcPath = Join-Path $RepoRoot $it.src
+    if ($it.from) { $srcPath = $it.from } else { $srcPath = Join-Path $RepoRoot $it.src }
     if (-not (Test-Path $srcPath)) { throw "нет исходника: $($it.src)" }
     $dstPath = Join-Path $staging $it.dst
     New-Item -ItemType Directory -Path (Split-Path $dstPath) -Force | Out-Null
@@ -77,9 +101,14 @@ $lock = [ordered]@{
     size_bytes = (Get-Item $bundlePath).Length
     sha256 = (Get-FileHash -Path $bundlePath -Algorithm SHA256).Hash
     manifest_locked = $true
+    agentsecrets_svc_status = $vaultStatus
+    agentsecrets_svc_source = $VaultBin
+    agentsecrets_svc_files = @($vaultFiles)
 }
 $lock | ConvertTo-Json | Set-Content -Path (Join-Path $dist 'bundle.lock.json') -Encoding UTF8
 
 Remove-Item $staging -Recurse -Force
 Write-Host "пакет собран: $bundlePath"
+Write-Host ("бинарники хранилища: " + $vaultStatus + ", файлов " + $vaultFiles.Count)
+foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"
