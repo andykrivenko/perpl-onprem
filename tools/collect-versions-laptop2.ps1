@@ -7,7 +7,7 @@
 $ErrorActionPreference = 'Continue'
 
 function Get-CmdVersion {
-    param([string]$Exe, [string]$Args, [string]$WorkingDir)
+    param([string]$Exe, [string]$Args, [string]$WorkingDirectory)
     if (-not (Test-Path $Exe)) { return $null }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
@@ -37,11 +37,11 @@ $out = [ordered]@{
 }
 
 $nodeExe = Join-Path $root 'releases\node\node-v22.24.0-win-x64\node.exe'
-$nodeV = Get-CmdVersion -Exe $nodeExe -Args '--version' -WorkingDir (Split-Path $nodeExe)
+$nodeV = Get-CmdVersion -Exe $nodeExe -Args '--version' -WorkingDirectory (Split-Path $nodeExe)
 $out.node = @{ path = $nodeExe; version = $nodeV.stdout }
 
 $pyExe = Join-Path $root 'releases\prefect-venv\Scripts\python.exe'
-$pyV = Get-CmdVersion -Exe $pyExe -Args '--version' -WorkingDir (Split-Path $pyExe)
+$pyV = Get-CmdVersion -Exe $pyExe -Args '--version' -WorkingDirectory (Split-Path $pyExe)
 $out.python = @{ path = $pyExe; version = $pyV.stdout }
 
 # Базовый интерпретатор venv: pyvenv.cfg -> home
@@ -50,7 +50,7 @@ if (Test-Path $cfg) {
     $home = (Get-Content $cfg | Where-Object { $_ -match '^home\s*=' }) -replace 'home\s*=\s*',''
     $basePy = Join-Path $home.Trim() 'python.exe'
     if (Test-Path $basePy) {
-        $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDir $home.Trim()
+        $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $home.Trim()
         $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg' }
     }
 }
@@ -64,7 +64,7 @@ if (-not (Test-Path $nssmExe)) {
     if ($found) { $nssmExe = $found.FullName }
 }
 if (Test-Path $nssmExe) {
-    $nssmV = Get-CmdVersion -Exe $nssmExe -Args 'version' -WorkingDir (Split-Path $nssmExe)
+    $nssmV = Get-CmdVersion -Exe $nssmExe -Args 'version' -WorkingDirectory (Split-Path $nssmExe)
     $f = Get-Item $nssmExe
     $out.nssm = @{ path = $nssmExe; version = $nssmV.stdout; size = $f.Length; sha256 = (Get-FileHash $nssmExe -Algorithm SHA256).Hash }
 }
@@ -88,7 +88,7 @@ $out.opencode = $ocList
 $asPath = 'C:\Users\pplx_svc\.agentsecrets\bin\agentsecrets.exe_3.4.0'
 if (Test-Path $asPath) {
     $f = Get-Item $asPath
-    $asV = Get-CmdVersion -Exe $asPath -Args '--version' -WorkingDir (Split-Path $asPath)
+    $asV = Get-CmdVersion -Exe $asPath -Args '--version' -WorkingDirectory (Split-Path $asPath)
     $out.agentsecrets_cli = @{ path = $asPath; version = $asV.stdout; size = $f.Length; sha256 = (Get-FileHash $asPath -Algorithm SHA256).Hash }
 }
 $kcaPath = 'C:\Users\pplx_svc\.agentsecrets\bin\keychain-auth.exe'
