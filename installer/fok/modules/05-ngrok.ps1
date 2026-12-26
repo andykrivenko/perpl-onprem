@@ -12,7 +12,7 @@ Invoke-PerplStep -Name 'ngrok' -Body {
         if (-not $e.source_url) { throw 'ngrok отсутствует на площадке, а источник в манифесте не заполнен' }
         New-Item -ItemType Directory -Path (Split-Path $ngrokPath) -Force | Out-Null
         Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
-        Register-PerplRollback -Undo { if (Test-Path $ngrokPath) { Remove-Item $ngrokPath -Force } }
+        Register-PerplRollback -Undo { param($p) if (Test-Path $p) { Remove-Item $p -Force } } -UndoArgs @($ngrokPath)
     } else {
         $f = Get-Item $ngrokPath
         $liveHash = Get-PerplFileHash -Path $ngrokPath

@@ -27,17 +27,19 @@ Invoke-PerplStep -Name 'acceptance' -Body {
         if (-not (Get-LocalUser -Name $n -ErrorAction SilentlyContinue)) { $fails += "account_absent:$n" }
     }
 
-    # 3. Компоненты окна 8.1 живым ответом.
+    # 3. Компоненты окна 8.1 живым ответом, версия сверяется с манифестом.
     $checks = @(
-        @{ name = 'python'; exe = Join-Path $script:Root 'releases\python\python.exe'; args = '--version' },
-        @{ name = 'node';   exe = Join-Path $script:Root ('releases\node\' + $m.manifest.entries.node.dist + '\node.exe'); args = '--version' },
-        @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version' },
-        @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version' }
+        @{ name = 'python'; exe = Join-Path $script:Root 'releases\python\python.exe'; args = '-c "import sys; print(sys.version.split()[0])"'; expect = $m.manifest.entries.python.version },
+        @{ name = 'node';   exe = Join-Path $script:Root ('releases\node\' + $m.manifest.entries.node.dist + '\node.exe'); args = '--version'; expect = ('v' + $m.manifest.entries.node.version) },
+        @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version'; expect = $m.manifest.entries.nssm.version },
+        @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version'; expect = $null }
     )
     foreach ($c in $checks) {
         if (-not (Test-Path $c.exe)) { $fails += "component_absent:$($c.name)"; continue }
         $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
-        if ($r.stdout.Trim().Length -eq 0) { $fails += "component_no_answer:$($c.name)" }
+        $live = $r.stdout.Trim()
+        if ($live.Length -eq 0) { $fails += "component_no_answer:$($c.name)"; continue }
+        if ($c.expect -and $live -ne $c.expect) { $fails += "component_version:$($c.name)=$live (манифест $($c.expect))" }
     }
 
     # 4. Туннель поднят, адрес записан.

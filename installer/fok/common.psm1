@@ -3,8 +3,9 @@
 #   - никаких EAP=Stop вокруг нативных вызовов: только коды возврата и флаги;
 #   - stop -> ждать Stopped -> start -> ждать Running -> контрольный read-back;
 #   - каждый шаг пишет журнал; красный шаг гоняет откат в обратном порядке и стоп;
-#   - откатные скриптблоки ЗАМЫКАЮТСЯ (GetNewClosure): без замыкания переменные
-#     функции-регистратора к моменту отката уже мертвы и откат молча падает;
+#   - откаты передаются ЯВНЫМИ аргументами (-UndoArgs), БЕЗ замыканий:
+#     GetNewClosure копирует область своего вызова, а не точку регистрации,
+#     поэтому локальные переменные регистратора в откат не попадают;
 #   - nssm set ObjectName для служебных учёток требует пароль;
 #   - TLS 1.2 выставляется явно: PS 5.1 без него не говорит с api.github.com;
 #   - имена функций с префиксом Perpl (нет коллизий с алиасами и глаголами PS).
@@ -242,8 +243,9 @@ function Install-PerplNssmService {
         [Parameter(Mandatory=$true)][string]$ObjectPassword
     )
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-        # Служба есть: сверяем учётку и каталог, расхождение правим; пароль
-        # выставляем всегда — сверка пароля невозможна, а рассинхрон ломает старт.
+        # Служба есть: каталог сверяем и правим при расхождении; ObjectName с
+        # паролем ставим БЕЗУСЛОВНО — сверить пароль нельзя, а рассинхрон
+        # (например, после ротации) молча ломает старт службы.
         $curObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
         $curDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
         $repaired = @()
@@ -252,11 +254,9 @@ function Install-PerplNssmService {
             if ($LASTEXITCODE -ne 0) { throw "nssm set AppDirectory (ремонт) для $ServiceName вернул $LASTEXITCODE" }
             $repaired += 'AppDirectory'
         }
-        if ($curObj -notmatch [regex]::Escape($ObjectName)) {
-            & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "nssm set ObjectName (ремонт) для $ServiceName вернул $LASTEXITCODE" }
-            $repaired += 'ObjectName'
-        }
+        & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set ObjectName (ремонт) для $ServiceName вернул $LASTEXITCODE" }
+        if ($curObj -notmatch [regex]::Escape($ObjectName)) { $repaired += 'ObjectName' }
         # Read-back ремонта.
         $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
         $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''

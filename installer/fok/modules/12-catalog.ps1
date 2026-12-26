@@ -8,10 +8,14 @@ function Copy-PerplTree {
         [Parameter(Mandatory=$true)][string]$Src,
         [Parameter(Mandatory=$true)][string]$Dst,
         [ref]$CopiedList,
-        [ref]$Conflicts
+        [ref]$Conflicts,
+        [ref]$DirsList
     )
     if (-not (Test-Path $Src)) { throw "источник не найден: $Src" }
-    if (-not (Test-Path $Dst)) { New-Item -ItemType Directory -Path $Dst -Force | Out-Null }
+    if (-not (Test-Path $Dst)) {
+        New-Item -ItemType Directory -Path $Dst -Force | Out-Null
+        $DirsList.Value += $Dst
+    }
     foreach ($f in (Get-ChildItem $Src -Recurse -File)) {
         $rel = $f.FullName.Substring($Src.Length + 1)
         $dst = Join-Path $Dst $rel
@@ -20,7 +24,11 @@ function Copy-PerplTree {
             $Conflicts.Value += $rel
             continue
         }
-        New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
+        $dstDir = Split-Path $dst
+        if (-not (Test-Path $dstDir)) {
+            New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+            $DirsList.Value += $dstDir
+        }
         Copy-Item $f.FullName $dst -Force
         $CopiedList.Value += $dst
     }
@@ -31,18 +39,26 @@ Invoke-PerplStep -Name 'catalog' -Body {
     if (-not $pkgDir -or -not (Test-Path (Join-Path $pkgDir 'catalog'))) {
         throw "каталог в пакете не найден: PERPL_INSTALLER_DIR='$pkgDir'"
     }
-    $copied = @(); $conflicts = @()
-    Copy-PerplTree -Src (Join-Path $pkgDir 'catalog') -Dst (Join-Path $script:Root 'catalog') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
-    Copy-PerplTree -Src (Join-Path $pkgDir 'bin') -Dst (Join-Path $script:Root 'bin') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
-    # tools: рантайм-инструменты пакета (watchdog-fok, start-ngrok-fok и др.).
-    if (Test-Path (Join-Path $pkgDir 'tools')) {
-        Copy-PerplTree -Src (Join-Path $pkgDir 'tools') -Dst (Join-Path $script:Root 'tools') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
+    $copied = @(); $conflicts = @(); $madeDirs = @()
+    # catalog — обязательная часть пакета; bin и tools — опциональные
+    # (пакет без них не роняет шаг, состав пакета управляется сборкой).
+    Copy-PerplTree -Src (Join-Path $pkgDir 'catalog') -Dst (Join-Path $script:Root 'catalog') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
+    foreach ($part in @('bin', 'tools')) {
+        if (Test-Path (Join-Path $pkgDir $part)) {
+            Copy-PerplTree -Src (Join-Path $pkgDir $part) -Dst (Join-Path $script:Root $part) -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
+        }
     }
     # Откат скопированного — регистрируется ДО возможного конфликта: красный
-    # шаг погонит откат, и смешанного состояния не останется.
+    # шаг погонит откат, и смешанного состояния не останется. Откат убирает
+    # и созданные каталоги (сначала файлы, потом пустые каталоги).
     $copiedLocal = @($copied)
-    if ($copiedLocal.Count -gt 0) {
-        Register-PerplRollback -Undo { param($files) foreach ($f in $files) { if (Test-Path $f) { Remove-Item $f -Force } } } -UndoArgs @(,$copiedLocal)
+    $dirsLocal = @($madeDirs | Sort-Object { $_.Length } -Descending)
+    if ($copiedLocal.Count -gt 0 -or $dirsLocal.Count -gt 0) {
+        Register-PerplRollback -Undo {
+            param($files, $dirs)
+            foreach ($f in $files) { if (Test-Path $f) { Remove-Item $f -Force } }
+            foreach ($d in $dirs) { if ((Test-Path $d) -and -not (Get-ChildItem $d -Recurse -File)) { Remove-Item $d -Force } }
+        } -UndoArgs @(,$copiedLocal, $dirsLocal)
     }
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"

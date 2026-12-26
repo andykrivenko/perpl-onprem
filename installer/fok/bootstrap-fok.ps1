@@ -83,6 +83,9 @@ try {
     New-Item -ItemType Directory -Path $instBase -Force | Out-Null
     if ((-not (Test-Path $dst)) -and (Test-Path $old)) { Move-Item $old $dst -Force }
     if (Test-Path $new) { Remove-Item $new -Recurse -Force }
+    # Защита обмена: если $dst на месте, прежний .old убираем ДО Move-Item,
+    # иначе существует путь, где Move-Item вложит $dst внутрь .old.
+    if ((Test-Path $dst) -and (Test-Path $old)) { Remove-Item $old -Recurse -Force }
     Expand-Archive -Path $zip -DestinationPath $new -Force
     # Целостность пакета: не только install-fok.ps1, но и общий слой и модули.
     if (-not (Test-Path (Join-Path $new 'install-fok.ps1'))) { throw "install-fok.ps1 нет в распакованном пакете: $new" }

@@ -1,12 +1,13 @@
 # uninstall-fok.ps1 — полное снятие стека Perpl_onprem с FOK (дизайн, раздел 7).
 # КАТАЛОГИ: снимается ФИКСИРОВАННЫЙ список окна 8.1 (см. ниже), а не разбор
-# журнала построчно; журнал установки используется как предусловие и источник
-# факта, что установщик вообще работал на этой машине.
+# журнала построчно; журнал установки читается ДО удаления каталогов и служит
+# предусловием и источником факта про учётки.
 # ВАЖНО про pplx_svc: в его профиле лежит хранилище (.agentsecrets). Удаление
 # учётки без удаления профиля оставит данные без доступа. Учётки удаляются
 # только со сверкой журнала; pplx_svc дополнительно требует -ForceAccounts.
+# Коды возврата: 0 — чисто, 2 — есть остатки (службы/учётки), см. вывод.
 #
-# powershell -ExecutionPolicy Bypass -File uninstall-fok.ps1 [-KeepAccounts] [-KeepState]
+# powershell -ExecutionPolicy Bypass -File uninstall-fok.ps1 [-KeepAccounts] [-KeepState] [-ForceAccounts]
 
 param(
     [string]$Root = 'C:\Perpl_onprem',
@@ -32,6 +33,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 $journal = Join-Path $JournalDir 'install-journal.jsonl'
 if (-not (Test-Path $journal)) { throw "журнал установки не найден: $journal — откат возможен только после установки этим установщиком" }
 $nssmExe = Join-Path $Root 'releases\nssm\nssm.exe'
+
+# Журнал читаем ДО удаления каталогов: state\install входит в список шага 2,
+# а решение об учётках (шаг 3) зависит от зелёного шага accounts в журнале.
+$accountsOk = $false
+foreach ($line in [System.IO.File]::ReadLines($journal)) {
+    if ($line -match '"step":"accounts"' -and $line -match '"event":"ok"') { $accountsOk = $true; break }
+}
 
 # 1. Службы стека окна 8.1 (+ 8.2 на случай их наличия): стоп -> ждать Stopped -> снять.
 $services = @(
@@ -100,13 +108,12 @@ if (-not $KeepAccounts) {
             }
         }
     }
-}
 
 # 4. Исключение Defender и машинная переменная.
 try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } catch { }
 [Environment]::SetEnvironmentVariable('NGROK_AUTHTOKEN', $null, 'Machine')
 
-Write-Host 'Откат завершён. Проверка:'
+Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
 $left = @((Get-Service | Where-Object { $_.Name -match '^perpl-|^AgentSecrets' }))
 Write-Host ('services_left=' + $left.Count)
 Write-Host ('root_exists=' + (Test-Path $Root))

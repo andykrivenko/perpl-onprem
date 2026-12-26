@@ -25,12 +25,15 @@ Invoke-PerplStep -Name 'node' -Body {
     Invoke-PerplDownload -Url $e.source_url -OutFile $zip -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
     New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
     Expand-Archive -Path $zip -DestinationPath $nodeBase -Force
-    # Откат: удалить новое, вернуть прежнее из бэкапа, если он был.
+    # Откат: удалить новое, вернуть прежнее из бэкапа. Бэкап содержит каталог
+    # версии ЦЕЛИКОМ ($bak\<dist>), возврат — на прежнее место $nodeBase\<dist>.
     Register-PerplRollback -Undo {
-        param($nd, $bkp)
+        param($nd, $bkp, $dist)
         if (Test-Path $nd) { Remove-Item $nd -Recurse -Force }
-        if ($bkp -and (Test-Path $bkp)) { Move-Item $bkp (Split-Path $nd -Parent) -Force }
-    } -UndoArgs @($nodeDir, $bak)
+        if ($bkp -and (Test-Path (Join-Path $bkp $dist))) {
+            Move-Item (Join-Path $bkp $dist) (Split-Path $nd -Parent) -Force
+        }
+    } -UndoArgs @($nodeDir, $bak, $e.dist)
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
     if (-not (Test-Path $nodeExe)) { throw "node.exe не появился: $nodeExe" }
