@@ -15,7 +15,7 @@ $outPath = Join-Path $opsDir 'stack-services-lock.json'
 $services = @(
     'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain',
     'perpl-prefect', 'perpl-bridge', 'perpl-engine', 'perpl-worker',
-    'ngrok', 'perpl-heartbeat'
+    'ngrok', 'perpl-heartbeat', 'perpl-limit'
 )
 
 function Get-EnvNames([string]$svc) {
