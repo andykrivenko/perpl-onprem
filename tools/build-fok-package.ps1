@@ -29,6 +29,16 @@ if (Test-Path $modulesDir) {
 }
 $items += @{ src = 'releases\manifest.json'; dst = 'releases\manifest.json' }
 
+# Каталог задач и обёртки переносятся как есть (дизайн, раздел 3).
+foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'catalog') -Recurse -File) {
+    $rel = $f.FullName.Substring((Join-Path $RepoRoot 'catalog').Length + 1)
+    $items += @{ src = "catalog\$rel"; dst = "catalog\$rel" }
+}
+foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'bin') -Recurse -File) {
+    $rel = $f.FullName.Substring((Join-Path $RepoRoot 'bin').Length + 1)
+    $items += @{ src = "bin\$rel"; dst = "bin\$rel" }
+}
+
 foreach ($it in $items) {
     $srcPath = Join-Path $RepoRoot $it.src
     if (-not (Test-Path $srcPath)) { throw "нет исходника: $($it.src)" }

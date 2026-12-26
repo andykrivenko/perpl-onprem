@@ -25,9 +25,10 @@
       "sha256": null
     },
     "nssm": {
-      "version": null,
+      "version": "2.24",
       "version_status": "pending-laptop2-verify",
-      "source_url": null,
+      "note": "источник nssm.cc (тот же, с которого ставился laptop_2); sha256 и размер снимаются с laptop_2 tools\\nssm.exe для лока",
+      "source_url": "https://nssm.cc/release/nssm-2.24.zip",
       "size_bytes": null,
       "sha256": null
     },
