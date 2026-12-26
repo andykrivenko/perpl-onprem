@@ -1,5 +1,5 @@
 {
-  "registry_version": "2.25.10",
+  "registry_version": "2.25.11",
   "generated": "2026-12-26T07:40:00Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
@@ -424,6 +424,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
-    }
+    },
+  {
+   "id": "perpl-etap8-ustanovshchik-fok",
+   "file": "perpl-etap8-ustanovshchik-fok.md",
+   "title": "Этап 8: установщик стека Perpl_onprem для площадки FOK",
+   "version": "1.0.0",
+   "registered": "2026-12-26",
+   "revised": null,
+   "size": 13458,
+   "sha256": "456175a19f5e6c943f87a15548f95a6b00060465e917fb084df08c8ddce48a87",
+   "owner": null,
+   "access": null,
+   "retention": null,
+   "links": [],
+   "acceptance": null
+  }
   ]
 }
