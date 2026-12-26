@@ -1,10 +1,14 @@
-# collect-stack-services-laptop2.ps1 — read-only съём конфигураций всех служб
+﻿# collect-stack-services-laptop2.ps1 — read-only съём конфигураций всех служб
 # стека Perpl_onprem с laptop_2. Нужен для модулей 06-09 установщика FOK:
 # AgentSecrets (Postgres/API/Opaque/Keychain), prefect, bridge, engine, worker.
 # Ничего не меняет. Значения аргументов и переменных окружения НЕ выгружаются
 # вовсе (секрет может стоять отдельным аргументом после --token): AppParameters
 # выгружается только именами ключей и флагов (appparameters_keys),
 # AppEnvironmentExtra — только именами переменных (env_var_names).
+# Дополнительно снимаются факты, нужные модулям 06-09: зависимости служб
+# (depend_on_service), слушающие порты по дереву процессов службы (listen_ports)
+# и пины prefect-окружения (prefect_pip_freeze). Живого опроса служб нет:
+# только снимок состояния, в порты не стучимся.
 # powershell -ExecutionPolicy Bypass -File tools\collect-stack-services-laptop2.ps1
 
 $ErrorActionPreference = 'Continue'
@@ -50,6 +54,71 @@ function Get-NssmValue([string]$svc, [string]$key) {
     return $v
 }
 
+function Get-DependOnService([string]$svc, [object]$svcObj) {
+    # Зависимости читаются штатно, на узле ничего не меняется. Для NSSM-служб —
+    # nssm get DependOnService, для остальных (Postgres через pg_ctl) — SCM:
+    # у Win32_Service свойства зависимостей нет, поэтому берём Get-Service.
+    # Пустой список — это факт «зависимостей нет», а не ошибка: пишется как есть.
+    if ($svcObj.PathName -like '*nssm*' -and (Test-Path $nssm)) {
+        $out = @()
+        foreach ($line in @(& $nssm get $svc DependOnService 2>$null)) {
+            foreach ($part in ("$line" -split ',')) {
+                $t = $part.Trim()
+                if ($t) { $out += $t }
+            }
+        }
+        return $out
+    }
+    $sc = Get-Service -Name $svc -ErrorAction SilentlyContinue
+    if (-not $sc) { return @() }
+    $names = @()
+    foreach ($d in @($sc.ServicesDependedOn)) { $names += $d.ServiceName }
+    return $names
+}
+
+function Get-ServiceListenPorts([int]$svcPid) {
+    # Снимок слушающих сокетов по дереву процессов службы: сам pid и все потомки
+    # через Win32_Process ParentProcessId. Только чтение состояния: кто отвечает
+    # первым, живым опросом не выясняем — это вопрос журналов старта.
+    if (-not $svcPid) { return @() }
+    if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { return @('<no-nettcp>') }
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
+    $tree = @($svcPid)
+    $grown = $true
+    while ($grown) {
+        $grown = $false
+        foreach ($p in $all) {
+            $pp = [int]$p.ProcessId
+            if (($tree -contains [int]$p.ParentProcessId) -and -not ($tree -contains $pp)) {
+                $tree += $pp
+                $grown = $true
+            }
+        }
+    }
+    $out = @()
+    foreach ($c in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)) {
+        if ($tree -contains [int]$c.OwningProcess) {
+            $out += @{ addr = $c.LocalAddress; port = [int]$c.LocalPort; pid = [int]$c.OwningProcess }
+        }
+    }
+    return $out
+}
+
+function Get-PipFreeze([string]$pyExe) {
+    # Пины prefect-окружения тем же интерпретатором, что в манифесте (запись
+    # python — базовый интерпретатор venv prefect-venv). Только чтение.
+    if (-not (Test-Path $pyExe)) { return @('<no-python>') }
+    $pkgs = @()
+    foreach ($line in @(& $pyExe -m pip freeze 2>$null)) {
+        $t = "$line".Trim()
+        if (-not $t) { continue }
+        if ($t -match '^(WARNING|ERROR|DEPRECATION|Notice)') { continue }
+        $pkgs += $t
+    }
+    if ($pkgs.Count -eq 0) { return @('<empty>') }
+    return $pkgs
+}
+
 $result = [ordered]@{
     ts = (Get-Date).ToUniversalTime().ToString('o')
     services = @()
@@ -91,6 +160,8 @@ foreach ($s in $services) {
             }
         }
     }
+    $entry['depend_on_service'] = @(Get-DependOnService -svc $s -svcObj $svcObj)
+    $entry['listen_ports'] = @(Get-ServiceListenPorts -svcPid ([int]$svcObj.ProcessId))
     $result.services += $entry
 }
 
@@ -108,6 +179,12 @@ foreach ($d in $dirs) {
     $result[($d.name + '_files')] = $files
 }
 
-$result | ConvertTo-Json -Depth 5 | Set-Content -Path $outPath -Encoding UTF8
+# Пины prefect-окружения: venv собирается на месте, поэтому переносим не каталог,
+# а список пакетов — по нему модуль 08 повторит окружение с теми же версиями.
+$prefectPy = Join-Path $root 'releases\prefect-venv\Scripts\python.exe'
+$result['prefect_pip_freeze'] = @(Get-PipFreeze -pyExe $prefectPy)
+
+# Глубина 6: listen_ports — массив объектов внутри службы, при 5 они станут строками.
+$result | ConvertTo-Json -Depth 6 | Set-Content -Path $outPath -Encoding UTF8
 Write-Host 'собрано:' $outPath
 $outPath
