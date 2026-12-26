@@ -1,0 +1,25 @@
+# 10-watchdogs.ps1 — сторож стека FOK: служба perpl-watchdog-fok (NSSM, от perpl_svc),
+# крутит tools\watchdog-fok.ps1. Никаких задач планировщика и ничего от SYSTEM.
+# Сердцебиение (perpl-heartbeat) регистрируется модулем 08 вместе с prefect-деплоями —
+# с самого старта, долг laptop_2 не переносится.
+
+Invoke-PerplStep -Name 'watchdogs' -Body {
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $script:Root 'releases\nssm\nssm.exe')
+    $wd = Join-Path $script:Root 'tools\watchdog-fok.ps1'
+    if (-not (Test-Path $wd)) { throw "watchdog-fok.ps1 не найден: $wd (должен приехать в пакете)" }
+
+    $created = Install-PerplNssmService -NssmPath $nssm `
+        -ServiceName 'perpl-watchdog-fok' `
+        -Program "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -IntervalSeconds 60') `
+        -AppDirectory (Join-Path $script:Root 'tools') `
+        -AppExit 'Restart' `
+        -ObjectName '.\perpl_svc'
+
+    # Живая контрольная проверка: одиночный проход -Check от того же бинаря.
+    $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
+        -WorkingDirectory (Join-Path $script:Root 'tools') -TimeoutSec 120
+    # -Check всегда exit 0; здоровье смотрим в stdout.
+    return @{ service_created = $created.created; check_stdout = $r.stdout.Trim().Substring(0, [Math]::Min(200, $r.stdout.Trim().Length)) }
+}

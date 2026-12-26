@@ -39,6 +39,12 @@ foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'bin') -Recurse -File) {
     $items += @{ src = "bin\$rel"; dst = "bin\$rel" }
 }
 
+# Рантайм-инструменты, которые нужны узлу сразу после установки.
+foreach ($t in @('watchdog-fok.ps1', 'collect-versions-laptop2.ps1')) {
+    $p = Join-Path $RepoRoot "tools\$t"
+    if (Test-Path $p) { $items += @{ src = "tools\$t"; dst = "tools\$t" } }
+}
+
 foreach ($it in $items) {
     $srcPath = Join-Path $RepoRoot $it.src
     if (-not (Test-Path $srcPath)) { throw "нет исходника: $($it.src)" }
