@@ -1,9 +1,10 @@
 # collect-stack-services-laptop2.ps1 — read-only съём конфигураций всех служб
 # стека Perpl_onprem с laptop_2. Нужен для модулей 06-09 установщика FOK:
 # AgentSecrets (Postgres/API/Opaque/Keychain), prefect, bridge, engine, worker.
-# Ничего не меняет. Секретные значения не выгружаются: AppEnvironmentExtra —
-# только имена переменных; AppParameters — имена ключей с маскировкой значений
-# у ключей с token/password/secret/key/auth в имени.
+# Ничего не меняет. Значения аргументов и переменных окружения НЕ выгружаются
+# вовсе (секрет может стоять отдельным аргументом после --token): AppParameters
+# выгружается только именами ключей и флагов (appparameters_keys),
+# AppEnvironmentExtra — только именами переменных (env_var_names).
 # powershell -ExecutionPolicy Bypass -File tools\collect-stack-services-laptop2.ps1
 
 $ErrorActionPreference = 'Continue'
