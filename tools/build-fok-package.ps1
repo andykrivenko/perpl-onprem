@@ -24,6 +24,7 @@ $items = @(
     @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
     @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
     @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
+    @{ src = 'installer\fok\stack-lock.ps1';      dst = 'stack-lock.ps1' },
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
     @{ src = 'config\example.json'; dst = 'config\example.json' }
 )
