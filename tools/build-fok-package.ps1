@@ -18,8 +18,9 @@ New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 # Состав пакета: оркестратор, общий слой, модули, манифест версий.
 $items = @(
-    @{ src = 'installer\fok\install-fok.ps1'; dst = 'install-fok.ps1' },
-    @{ src = 'installer\fok\common.psm1';     dst = 'common.psm1' }
+    @{ src = 'installer\fok\install-fok.ps1';   dst = 'install-fok.ps1' },
+    @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
+    @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' }
 )
 $modulesDir = Join-Path $RepoRoot 'installer\fok\modules'
 if (Test-Path $modulesDir) {

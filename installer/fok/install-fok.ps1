@@ -68,9 +68,13 @@ $modules = @(
     'modules\02-python.ps1',
     'modules\03-node.ps1',
     'modules\04-nssm.ps1',
-    'modules\05-ngrok.ps1'
-    # 06-agentsecrets.ps1, 07-secrets.ps1, 08-prefect.ps1, 09-bridge.ps1,
-    # 10-watchdogs.ps1, 11-tunnel.ps1, 12-catalog.ps1, 90-acceptance.ps1 — этапы 8.2+
+    'modules\05-ngrok.ps1',
+    # 06-agentsecrets.ps1, 07-secrets.ps1, 08-prefect.ps1, 09-bridge.ps1 —
+    # этап 8.2: пишутся по stack-services-lock.json со съёма конфигураций laptop_2.
+    'modules\10-watchdogs.ps1',
+    'modules\11-tunnel.ps1',
+    'modules\12-catalog.ps1',
+    'modules\90-acceptance.ps1'
 )
 
 foreach ($mod in $modules) {
