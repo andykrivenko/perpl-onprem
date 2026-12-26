@@ -1,17 +1,19 @@
 # 90-acceptance.ps1 — приёмка установки FOK (дизайн, раздел 6). Отдельный шаг,
 # ничего не ставит, только живые пробы. Перезагрузочный тест в первом окне не
 # выполняется — вместо него контроль матрицы зависимостей и типов запуска.
+# Окно 8.1: проверяется ТО, что ставится этим окном (watchdog, туннель, каталог,
+# учётки, компоненты). Службы и пробы этапа 8.2 (engine/bridge/prefect/
+# worker/AgentSecrets, публичный вход 401, 4200 401, живой секрет) — отложенный
+# список: в отчёте фиксируются как deferred и красным НЕ считаются.
 
 Invoke-PerplStep -Name 'acceptance' -Body {
     $fails = @()
+    $deferred = [ordered]@{}
 
-    # 1. Все службы стека: Running и Automatic, учётки не SYSTEM.
-    $expected = @(
-        'perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker',
-        'perpl-watchdog-fok', 'perpl-ngrok-fok',
-        'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain'
-    )
-    foreach ($n in $expected) {
+    # --- Окно 8.1: обязательные проверки ---
+
+    # 1. Службы окна 8.1: Running и Automatic, учётки не SYSTEM.
+    foreach ($n in @('perpl-watchdog-fok', 'perpl-ngrok-fok')) {
         $s = Get-Service -Name $n -ErrorAction SilentlyContinue
         if (-not $s) { $fails += "svc_absent:$n"; continue }
         if ($s.Status -ne 'Running') { $fails += "svc_not_running:$n=$($s.Status)" }
@@ -20,55 +22,63 @@ Invoke-PerplStep -Name 'acceptance' -Body {
         if ($cfg.StartName -eq 'LocalSystem') { $fails += "svc_system_account:$n" }
     }
 
-    # 2. Публичный вход: без токена 401; мост ограничен профилем essential.
+    # 2. Учётки служебные созданы.
+    foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
+        if (-not (Get-LocalUser -Name $n -ErrorAction SilentlyContinue)) { $fails += "account_absent:$n" }
+    }
+
+    # 3. Компоненты окна 8.1 живым ответом.
+    $checks = @(
+        @{ name = 'python'; exe = Join-Path $script:Root 'releases\python\python.exe'; args = '--version' },
+        @{ name = 'node';   exe = Join-Path $script:Root ('releases\node\' + $m.manifest.entries.node.dist + '\node.exe'); args = '--version' },
+        @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version' },
+        @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version' }
+    )
+    foreach ($c in $checks) {
+        if (-not (Test-Path $c.exe)) { $fails += "component_absent:$($c.name)"; continue }
+        $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
+        if ($r.stdout.Trim().Length -eq 0) { $fails += "component_no_answer:$($c.name)" }
+    }
+
+    # 4. Туннель поднят, адрес записан.
     $endpointFile = Join-Path $script:Root 'state\ops\fok-ngrok-endpoint.txt'
     if (-not (Test-Path $endpointFile)) { $fails += 'endpoint_file_absent' }
     else {
         $endpoint = (Get-Content $endpointFile -Raw).Trim()
-        try {
-            $r = Invoke-WebRequest -Uri ($endpoint + '/mcp') -UseBasicParsing -TimeoutSec 20
-            $fails += "public_no_auth:code=$($r.StatusCode)"
-        } catch {
-            $code = 0
-            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-            if ($code -notin @(401, 403)) { $fails += "public_unexpected:code=$code" }
-        }
+        if ($endpoint -notmatch '^tcp://') { $fails += "endpoint_unexpected:$endpoint" }
     }
-
-    # 3. Порт 4200: без учётных данных 401 (авторизация с первого запуска).
-    try {
-        $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4200/api' -UseBasicParsing -TimeoutSec 10
-        if ($r.StatusCode -ne 401) { $fails += "prefect_open:code=$($r.StatusCode)" }
-    } catch {
-        $code = 0
-        if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-        if ($code -ne 401) { $fails += "prefect_unreachable:code=$code" }
-    }
-
-    # 4. Живая проба секрета из хранилища FOK (perpl-key-probe).
-    $probe = Join-Path $script:Root 'catalog\perpl-key-probe'
-    if (-not (Test-Path $probe)) { $fails += 'key_probe_absent' }
-
-    # 5. Туннель поднят, адрес записан (см. пункт 2), webhook-путь виден снаружи.
     try {
         $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4040/api/tunnels' -UseBasicParsing -TimeoutSec 5
         $t = @(($r.Content | ConvertFrom-Json).tunnels)
         if ($t.Count -lt 1) { $fails += 'no_tunnels' }
     } catch { $fails += 'ngrok_api_dead' }
 
-    # 6. Сторож: одиночный проход -Check.
+    # 5. Сторож: одиночный проход -Check.
     $wd = Join-Path $script:Root 'tools\watchdog-fok.ps1'
     $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
         -WorkingDirectory (Join-Path $script:Root 'tools') -TimeoutSec 120
     if ($r.stdout -notmatch 'healthy=True') { $fails += ('watchdog_check:' + $r.stdout.Trim()) }
 
+    # 6. Каталог задач развёрнут.
+    if (-not (Test-Path (Join-Path $script:Root 'catalog'))) { $fails += 'catalog_absent' }
+
+    # --- Отложенные проверки этапа 8.2 (не красные в этом окне) ---
+    foreach ($n in @('perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker',
+                     'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain')) {
+        $deferred[$n] = [bool](Get-Service -Name $n -ErrorAction SilentlyContinue)
+    }
+    $deferred['public_401'] = 'этап 8.2: публичный вход моста'
+    $deferred['prefect_4200_401'] = 'этап 8.2: авторизация prefect с первого запуска'
+    $deferred['vault_live_probe'] = 'этап 8.2: живая проба секрета FOK'
+
     # Отчёт приёмки — артефакт на площадке.
     $report = [ordered]@{
         ts = (Get-Date).ToUniversalTime().ToString('o')
+        window = '8.1'
         fails = $fails
         green = ($fails.Count -eq 0)
-        services_checked = $expected.Count
+        deferred = $deferred
     }
     $reportPath = Join-Path $script:JournalDir 'fok-acceptance.json'
     $report | ConvertTo-Json -Depth 4 | Set-Content -Path $reportPath -Encoding UTF8

@@ -24,9 +24,8 @@ Invoke-PerplStep -Name 'accounts' -Body {
         } else {
             New-LocalUser -Name $name -Password $sec -Description 'Perpl_onprem service account (installer)' -UserMayNotChangePassword -PasswordNeverExpires | Out-Null
             $result[$name] = 'created'
-            $acct = $name
             # Откат: учётки, созданные установщиком, снимаются откатом.
-            Register-PerplRollback -Undo { Remove-LocalUser -Name $acct -ErrorAction SilentlyContinue }
+            Register-PerplRollback -Undo { param($a) Remove-LocalUser -Name $a -ErrorAction SilentlyContinue } -UndoArgs @($name)
         }
         $script:PerplAccounts[$name] = $password   # только память процесса
         # read-back

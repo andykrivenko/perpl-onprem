@@ -28,17 +28,18 @@ function Get-EnvNames([string]$svc) {
     return $names
 }
 
-function Get-MaskedParams([string]$svc) {
-    # AppParameters с маскировкой: значения ключей с token/password/secret/key/auth
-    # в имени заменяются на <masked>. Остальное — как есть (там пути и флаги).
-    if (-not (Test-Path $nssm)) { return $null }
+function Get-ParamKeys([string]$svc) {
+    # AppParameters выгружаются ТОЛЬКО именами ключей и флагов, без значений:
+    # секрет может стоять отдельным аргументом после --token или --api-key,
+    # и маскирование пар не покрывает этот случай. Значения не выгружаем вовсе.
+    if (-not (Test-Path $nssm)) { return @() }
     $raw = (& $nssm get $svc AppParameters 2>$null) -join ''
-    if (-not $raw) { return '<empty>' }
-    $masked = $raw
-    foreach ($m in [regex]::Matches($raw, '(?i)([A-Za-z_][A-Za-z0-9_\-]*(?:token|password|secret|key|auth)[A-Za-z0-9_\-]*)=("[^"]*"|\S+)')) {
-        $masked = $masked.Replace($m.Value, ($m.Groups[1].Value + '=<masked>'))
-    }
-    return $masked
+    if (-not $raw) { return @('<empty>') }
+    $keys = @()
+    foreach ($m in [regex]::Matches($raw, '(--?[A-Za-z_][A-Za-z0-9_\-]*)')) { $keys += $m.Groups[1].Value }
+    foreach ($m in [regex]::Matches($raw, '([A-Za-z_][A-Za-z0-9_]*)=')) { $keys += ($m.Groups[1].Value + '=') }
+    if ($keys.Count -eq 0) { return @('<no-keys:значения опущены>') }
+    return $keys
 }
 
 function Get-NssmValue([string]$svc, [string]$key) {
@@ -73,7 +74,7 @@ foreach ($s in $services) {
         foreach ($key in @('Application', 'AppDirectory', 'AppExit', 'AppStdout', 'AppStderr', 'AppRotateFiles')) {
             $entry[($key.ToLower())] = Get-NssmValue -svc $s -key $key
         }
-        $entry['appparameters_masked'] = Get-MaskedParams -svc $s
+        $entry['appparameters_keys'] = @(Get-ParamKeys -svc $s)
         $entry['env_var_names'] = @(Get-EnvNames $s)
         # Отпечаток берём из nssm get Application: PathName у NSSM-служб — это
         # сам nssm.exe, он одинаков у всех и приложения не описывает.

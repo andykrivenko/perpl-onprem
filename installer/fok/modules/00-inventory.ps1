@@ -46,7 +46,10 @@ Invoke-PerplStep -Name 'inventory' -Body {
     )
 
     $mp = Get-MpPreference -ErrorAction SilentlyContinue
-    if ($mp) { $inv.defender_rt = ($null -ne (Get-MpComputerStatus -ErrorAction SilentlyContinue) -and (Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled) }
+    if ($mp) {
+        $mpStatus = Get-MpComputerStatus -ErrorAction SilentlyContinue
+        $inv.defender_rt = ($null -ne $mpStatus -and $mpStatus.RealTimeProtectionEnabled)
+    }
 
     $outPath = Join-Path $script:JournalDir 'fok-inventory.json'
     $inv | ConvertTo-Json -Depth 5 | Set-Content -Path $outPath -Encoding UTF8

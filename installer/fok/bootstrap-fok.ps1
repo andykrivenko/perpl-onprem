@@ -67,22 +67,28 @@ try {
     $zip = Join-Path $work $lock.bundle_file
     Get-PerplRaw -Repo $Repo -Path ("dist/" + $lock.bundle_file) -OutFile $zip
     $size = (Get-Item $zip).Length
-    if ($lock.size_bytes -ge 0 -and $size -ne $lock.size_bytes) { throw "размер пакета не совпал: lock $($lock.size_bytes), факт $size" }
+    $hasSize = ($lock.PSObject.Properties['size_bytes'] -and $null -ne $lock.size_bytes -and $lock.size_bytes -ge 0)
+    if ($hasSize -and $size -ne $lock.size_bytes) { throw "размер пакета не совпал: lock $($lock.size_bytes), факт $size" }
     $sha = (Get-FileHash -Path $zip -Algorithm SHA256).Hash
     if ($sha -ne $lock.sha256.ToUpper()) { throw "sha256 пакета не совпал: lock $($lock.sha256), факт $sha" }
 
-    # 3) Распаковка в .new, проверка, потом обмен со старым — прежняя рабочая
-    #    копия не уничтожается до успешной распаковки новой.
+    # 3) Распаковка в .new, проверка целостности, потом обмен со старым —
+    #    прежняя рабочая копия не уничтожается до успешной распаковки новой.
+    #    Если прошлый прогон упал на обмене и оставил .old при отсутствующем $dst —
+    #    сначала восстанавливаем рабочую копию из .old.
     $instBase = Join-Path (Join-Path $Root 'releases\installer')
     $dst = Join-Path $instBase $sha.Substring(0, 12)
     $new = $dst + '.new'
     $old = $dst + '.old'
     New-Item -ItemType Directory -Path $instBase -Force | Out-Null
-    foreach ($d in @($new, $old)) {
-        if (Test-Path $d) { Remove-Item $d -Recurse -Force }
-    }
+    if ((-not (Test-Path $dst)) -and (Test-Path $old)) { Move-Item $old $dst -Force }
+    if (Test-Path $new) { Remove-Item $new -Recurse -Force }
     Expand-Archive -Path $zip -DestinationPath $new -Force
+    # Целостность пакета: не только install-fok.ps1, но и общий слой и модули.
     if (-not (Test-Path (Join-Path $new 'install-fok.ps1'))) { throw "install-fok.ps1 нет в распакованном пакете: $new" }
+    if (-not (Test-Path (Join-Path $new 'common.psm1'))) { throw "common.psm1 нет в распакованном пакете: $new" }
+    $modCount = @(Get-ChildItem (Join-Path $new 'modules') -Filter '*.ps1' -ErrorAction SilentlyContinue)
+    if ($modCount.Count -lt 5) { throw "модулей в пакете меньше 5 ($($modCount.Count)): $new" }
     if (Test-Path $dst) { Move-Item $dst $old -Force }
     Move-Item $new $dst -Force
     if (Test-Path $old) { Remove-Item $old -Recurse -Force }

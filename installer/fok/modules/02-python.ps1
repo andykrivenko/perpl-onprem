@@ -23,11 +23,13 @@ Invoke-PerplStep -Name 'python' -Body {
     }
     $exe = Join-Path $env:TEMP ('perpl-python-' + $e.version + '.exe')
     Invoke-PerplDownload -Url $e.source_url -OutFile $exe -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+    # Временный дистрибутив убирается откатом и на красном пути, не только на зелёном.
+    Register-PerplRollback -Undo { param($t) if (Test-Path $t) { Remove-Item $t -Force } } -UndoArgs @($exe)
 
     # Тихая установка в releases\python (per-user не нужна, AllUsers в наш каталог).
     New-Item -ItemType Directory -Path $pyDir -Force | Out-Null
     $r = Invoke-PerplProcess -FilePath $exe -Arguments ("/quiet InstallAllUsers=1 TargetDir=`"$pyDir`" Include_test=0 Include_launcher=0 PrependPath=0") -WorkingDirectory $env:TEMP -TimeoutSec 900
-    Register-PerplRollback -Undo { if (Test-Path $pyDir) { Remove-Item $pyDir -Recurse -Force } }
+    Register-PerplRollback -Undo { param($d) if (Test-Path $d) { Remove-Item $d -Recurse -Force } } -UndoArgs @($pyDir)
 
     # Живая контрольная проверка: версия запущенного интерпретатора = манифесту.
     $pyExe = Join-Path $pyDir 'python.exe'

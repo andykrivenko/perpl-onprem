@@ -22,13 +22,12 @@ Invoke-PerplStep -Name 'ngrok' -Body {
             New-Item -ItemType Directory -Path $bak -Force | Out-Null
             Copy-Item $ngrokPath $bak -Force
             Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
-            Register-PerplRollback -Undo { Copy-Item (Join-Path $bak 'ngrok.exe') $ngrokPath -Force }
+            Register-PerplRollback -Undo { param($b, $np) Copy-Item (Join-Path $b 'ngrok.exe') $np -Force } -UndoArgs @($bak, $ngrokPath)
         }
     }
 
-    # Живая проверка: ngrok отвечает версией.
+    # Живая проверка: ngrok отвечает версией (ненулевой код Invoke-PerplProcess бросает сам).
     $r = Invoke-PerplProcess -FilePath $ngrokPath -Arguments 'version' -WorkingDirectory (Split-Path $ngrokPath) -TimeoutSec 60
-    if ($r.exit -ne 0) { throw "ngrok version вернул $($r.exit)" }
 
     # Исключение Defender (PUA): только каталог стека, точечно. Недоступность
     # Defender не роняет шаг — фиксируется маркером и решается отдельно.
@@ -38,7 +37,7 @@ Invoke-PerplStep -Name 'ngrok' -Body {
         if (@($excl) -notcontains $script:Root) {
             Add-MpPreference -ExclusionPath $script:Root -ErrorAction Stop
             $rootLocal = $script:Root
-            Register-PerplRollback -Undo { Remove-MpPreference -ExclusionPath $rootLocal -ErrorAction SilentlyContinue }
+            Register-PerplRollback -Undo { param($r) Remove-MpPreference -ExclusionPath $r -ErrorAction SilentlyContinue } -UndoArgs @($rootLocal)
             $excluded = $true
         }
     } catch {

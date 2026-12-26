@@ -17,7 +17,7 @@ Invoke-PerplStep -Name 'nssm' -Body {
     New-Item -ItemType Directory -Path $nssmDir -Force | Out-Null
     Expand-Archive -Path $zip -DestinationPath $nssmDir -Force
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
-    Register-PerplRollback -Undo { if (Test-Path $nssmDir) { Remove-Item $nssmDir -Recurse -Force } }
+    Register-PerplRollback -Undo { param($d) if (Test-Path $d) { Remove-Item $d -Recurse -Force } } -UndoArgs @($nssmDir)
 
     if (-not (Test-Path $nssmPath)) { throw "nssm.exe не появился: $nssmPath" }
     $r = Invoke-PerplProcess -FilePath $nssmPath -Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30

@@ -66,10 +66,15 @@ function Get-PerplStepStatus {
 }
 
 function Register-PerplRollback {
-    # Замыкание обязательно: скриптблок без GetNewClosure разрешает переменные
-    # в области ВЫЗОВА отката, где локальных переменных регистратора уже нет.
-    param([Parameter(Mandatory=$true)][scriptblock]$Undo)
-    $script:RollbackStack += ,$Undo.GetNewClosure()
+    # Откат передаётся ЯВНЫМИ аргументами, без семантики замыканий: GetNewClosure
+    # копирует переменные области, в которой вызван (здесь — регистратора), а не
+    # области точки регистрации, поэтому скриптблоки с локальными переменными
+    # регистратора не работают. Вместо этого: -Undo <блок> -UndoArgs @(значения).
+    param(
+        [Parameter(Mandatory=$true)][scriptblock]$Undo,
+        [object[]]$UndoArgs = @()
+    )
+    $script:RollbackStack += ,@{ block = $Undo; args = @($UndoArgs) }
 }
 
 function Get-PerplPendingRollbackCount {
@@ -80,7 +85,8 @@ function Invoke-PerplRollbackAll {
     for ($i = $script:RollbackStack.Count - 1; $i -ge 0; $i--) {
         $step = "rollback#$i"
         try {
-            & $script:RollbackStack[$i]
+            $entry = $script:RollbackStack[$i]
+            & $entry.block @($entry.args)
             Write-PerplJournal -Event rollback -Step $step -Data @{ result = 'ok' }
         } catch {
             # Ошибка отката не отменяет остальные откаты, но фиксируется.
@@ -114,11 +120,16 @@ function Invoke-PerplStep {
 
 function Get-PerplAccountPassword {
     # Пароль служебной учётки для установки служб. Если прогона-родителя уже нет
-    # (возобновление после падения между 01 и 07), пароль неизвестен: генерируем
-    # новый и ставим учётке через Set-LocalUser — учётка существует, пароль
-    # ротируется в момент установки службы. Значение не печатается и в файлы не пишется.
+    # (возобновление после падения между 01 и 07), пароль неизвестен. Ротация
+    # разрешена ТОЛЬКО когда ни одна служба не работает под этой учёткой:
+    # поднятая служба после ротации пароля не стартует повторно.
     param([Parameter(Mandatory=$true)][string]$Name)
     if ($script:PerplAccounts.ContainsKey($Name)) { return $script:PerplAccounts[$Name] }
+    $inUse = @(Get-CimInstance Win32_Service -Filter "StartName LIKE '%\\$Name'" -ErrorAction SilentlyContinue)
+    if ($inUse.Count -gt 0) {
+        $list = ($inUse | Select-Object -ExpandProperty Name) -join ','
+        throw "пароль учётки $Name неизвестен (возобновление), но под ней работают службы: $list. Ротация сломает их вход. Перезапусти установку с нуля (uninstall-fok.ps1) либо внеси пароль в прогон."
+    }
     $bytes = New-Object byte[] 32
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pw = [Convert]::ToBase64String($bytes)
@@ -231,30 +242,44 @@ function Install-PerplNssmService {
         [Parameter(Mandatory=$true)][string]$ObjectPassword
     )
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-        # Служба есть: сверяем ключевое (учётка и каталог), расхождение правим.
+        # Служба есть: сверяем учётку и каталог, расхождение правим; пароль
+        # выставляем всегда — сверка пароля невозможна, а рассинхрон ломает старт.
         $curObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
         $curDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
-        if ($curObj -notmatch [regex]::Escape($ObjectName) -or $curDir.Trim() -ne $AppDirectory) {
+        $repaired = @()
+        if ($curDir.Trim() -ne $AppDirectory) {
             & $NssmPath set $ServiceName AppDirectory $AppDirectory | Out-Null
-            & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "nssm set AppDirectory (ремонт) для $ServiceName вернул $LASTEXITCODE" }
+            $repaired += 'AppDirectory'
         }
-        return @{ created = $false; reason = 'already-exists' }
+        if ($curObj -notmatch [regex]::Escape($ObjectName)) {
+            & $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "nssm set ObjectName (ремонт) для $ServiceName вернул $LASTEXITCODE" }
+            $repaired += 'ObjectName'
+        }
+        # Read-back ремонта.
+        $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
+        $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+        if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back ремонта AppDirectory не сошёлся" }
+        if ($rbObj -notmatch [regex]::Escape($ObjectName)) { throw "read-back ремонта ObjectName не сошёлся" }
+        return @{ created = $false; reason = 'already-exists'; repaired = $repaired }
     }
     & $NssmPath install $ServiceName $Program $Arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "nssm install $ServiceName вернул $LASTEXITCODE" }
+    # Аргументы nssm передаются ПО ОТДЕЛЬНОСТИ: nssm разбирает value и additional
+    # как разные аргументы командной строки, схлопывание в одну строку ломает
+    # ObjectName (нет пароля) и AppExit (нет кода выхода).
     $sets = @(
         @('AppDirectory', $AppDirectory),
-        @('AppExit', 'Default ' + $AppExit),
-        @('ObjectName', ($ObjectName + ' ' + $ObjectPassword)),
+        @('AppExit', 'Default', $AppExit),
+        @('ObjectName', $ObjectName, $ObjectPassword),
         @('Start', 'SERVICE_AUTO_START')
     )
     foreach ($s in $sets) {
-        & $NssmPath set $ServiceName $s[0] $s[1] | Out-Null
+        & $NssmPath set $ServiceName @($s) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "nssm set $($s[0]) для $ServiceName вернул $LASTEXITCODE" }
     }
-    $nssmPathLocal = $NssmPath
-    $svcNameLocal = $ServiceName
-    Register-PerplRollback -Undo { & $nssmPathLocal remove $svcNameLocal confirm | Out-Null }
+    Register-PerplRollback -Undo { param($np, $sn) & $np remove $sn confirm | Out-Null } -UndoArgs @($NssmPath, $ServiceName)
     # Read-back: служба существует, каталог и учётка легли, автозапуск стоит.
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "служба $ServiceName не создана (read-back пуст)" }

@@ -14,6 +14,8 @@ param(
 $ErrorActionPreference = 'Continue'   # урока ради: ошибки ловим сами, не глобальным Stop
 $installerDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $JournalDir) { $JournalDir = Join-Path $Root 'state\install' }
+# Прямой запуск без bootstrap: каталог пакета определяем сами.
+if ([string]::IsNullOrWhiteSpace($env:PERPL_INSTALLER_DIR)) { $env:PERPL_INSTALLER_DIR = $installerDir }
 
 Import-Module (Join-Path $installerDir 'common.psm1') -Force
 Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
@@ -62,8 +64,8 @@ Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ manifest = 'locked' }
 # 3) Порты стека свободны до старта (полевая ошибка №6: на FOK 80/443 заняты IIS,
 #    стек их не занимает; список портов фиксирован дизайном, не манифестом).
 #    8099 мост, 4200 prefect, 4096 opencode, 4040 локальный API ngrok.
-foreach ($k in @('bridge','prefect','opencode','ngrok_api')) {
-    $portMap = @{ bridge = 8099; prefect = 4200; opencode = 4096; ngrok_api = 4040 }
+$portMap = @{ bridge = 8099; prefect = 4200; opencode = 4096; ngrok_api = 4040 }
+foreach ($k in $portMap.Keys) {
     try {
         Assert-PerplPortFree -Port $portMap[$k] -What $k
     } catch {
@@ -85,9 +87,9 @@ $modules = @(
     'modules\05-ngrok.ps1',
     # 06-agentsecrets.ps1, 07-secrets.ps1, 08-prefect.ps1, 09-bridge.ps1 —
     # этап 8.2: пишутся по stack-services-lock.json со съёма конфигураций laptop_2.
+    'modules\12-catalog.ps1',   # до служб: сторожу и туннелю нужны файлы tools
     'modules\10-watchdogs.ps1',
     'modules\11-tunnel.ps1',
-    'modules\12-catalog.ps1',
     'modules\90-acceptance.ps1'
 )
 

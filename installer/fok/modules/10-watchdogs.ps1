@@ -17,6 +17,8 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
         -ObjectName '.\perpl_svc' `
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
 
+    $null = Start-PerplService -Name 'perpl-watchdog-fok' -TimeoutSec 60
+
     # Живая контрольная проверка: одиночный проход -Check от того же бинаря.
     $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `

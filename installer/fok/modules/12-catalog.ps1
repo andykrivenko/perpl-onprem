@@ -1,46 +1,51 @@
-# 12-catalog.ps1 — каталог задач и обёртки переносится из пакета как есть
-# (дизайн, раздел 3) и регистрируется в диспетчере. Идемпотентно: каталог
-# копируется только при отличии (по хэшу), существующие файлы не затираются
-# без изменения.
+# 12-catalog.ps1 — каталог задач, обёртки bin и рантайм-инструменты tools
+# переносятся из пакета как есть (дизайн, раздел 3). Идемпотентно: копия только
+# при отличии (по хэшу), одинаковые пропускаются, отличающиеся — конфликт,
+# который НЕ затирается молча: шаг краснеет, скопированное откатывается.
 
-Invoke-PerplStep -Name 'catalog' -Body {
-    $srcCatalog = Join-Path $env:PERPL_INSTALLER_DIR 'catalog'
-    if (-not (Test-Path $srcCatalog)) { throw "каталог в пакете не найден: $srcCatalog" }
-    $dstCatalog = Join-Path $script:Root 'catalog'
-    if (-not (Test-Path $dstCatalog)) {
-        New-Item -ItemType Directory -Path $dstCatalog -Force | Out-Null
-    }
-    $copied = 0; $skipped = 0; $conflicts = @()
-    foreach ($f in Get-ChildItem $srcCatalog -Recurse -File) {
-        $rel = $f.FullName.Substring($srcCatalog.Length + 1)
-        $dst = Join-Path $dstCatalog $rel
+function Copy-PerplTree {
+    param(
+        [Parameter(Mandatory=$true)][string]$Src,
+        [Parameter(Mandatory=$true)][string]$Dst,
+        [ref]$CopiedList,
+        [ref]$Conflicts
+    )
+    if (-not (Test-Path $Src)) { throw "источник не найден: $Src" }
+    if (-not (Test-Path $Dst)) { New-Item -ItemType Directory -Path $Dst -Force | Out-Null }
+    foreach ($f in (Get-ChildItem $Src -Recurse -File)) {
+        $rel = $f.FullName.Substring($Src.Length + 1)
+        $dst = Join-Path $Dst $rel
         if (Test-Path $dst) {
-            $srcHash = Get-PerplFileHash -Path $f.FullName
-            $dstHash = Get-PerplFileHash -Path $dst
-            if ($srcHash -eq $dstHash) { $skipped++; continue }
-            # Отличающийся файл: не затираем молча, фиксируем конфликт.
-            $conflicts += $rel
+            if ((Get-PerplFileHash -Path $f.FullName) -eq (Get-PerplFileHash -Path $dst)) { continue }
+            $Conflicts.Value += $rel
             continue
         }
         New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
         Copy-Item $f.FullName $dst -Force
-        $copied++
+        $CopiedList.Value += $dst
+    }
+}
+
+Invoke-PerplStep -Name 'catalog' -Body {
+    $pkgDir = $env:PERPL_INSTALLER_DIR
+    if (-not $pkgDir -or -not (Test-Path (Join-Path $pkgDir 'catalog'))) {
+        throw "каталог в пакете не найден: PERPL_INSTALLER_DIR='$pkgDir'"
+    }
+    $copied = @(); $conflicts = @()
+    Copy-PerplTree -Src (Join-Path $pkgDir 'catalog') -Dst (Join-Path $script:Root 'catalog') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
+    Copy-PerplTree -Src (Join-Path $pkgDir 'bin') -Dst (Join-Path $script:Root 'bin') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
+    # tools: рантайм-инструменты пакета (watchdog-fok, start-ngrok-fok и др.).
+    if (Test-Path (Join-Path $pkgDir 'tools')) {
+        Copy-PerplTree -Src (Join-Path $pkgDir 'tools') -Dst (Join-Path $script:Root 'tools') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts)
+    }
+    # Откат скопированного — регистрируется ДО возможного конфликта: красный
+    # шаг погонит откат, и смешанного состояния не останется.
+    $copiedLocal = @($copied)
+    if ($copiedLocal.Count -gt 0) {
+        Register-PerplRollback -Undo { param($files) foreach ($f in $files) { if (Test-Path $f) { Remove-Item $f -Force } } } -UndoArgs @(,$copiedLocal)
     }
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"
     }
-    # Обёртки bin: тот же принцип.
-    $srcBin = Join-Path $env:PERPL_INSTALLER_DIR 'bin'
-    $dstBin = Join-Path $script:Root 'bin'
-    if (Test-Path $srcBin) {
-        if (-not (Test-Path $dstBin)) { New-Item -ItemType Directory -Path $dstBin -Force | Out-Null }
-        foreach ($f in Get-ChildItem $srcBin -Recurse -File) {
-            $rel = $f.FullName.Substring($srcBin.Length + 1)
-            $dst = Join-Path $dstBin $rel
-            if (Test-Path $dst) { continue }
-            New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
-            Copy-Item $f.FullName $dst -Force
-        }
-    }
-    return @{ copied = $copied; skipped_same = $skipped; entries = @(Get-ChildItem $dstCatalog -Directory).Count }
+    return @{ copied = $copied.Count; catalog_entries = @(Get-ChildItem (Join-Path $script:Root 'catalog') -Directory -ErrorAction SilentlyContinue).Count }
 }
