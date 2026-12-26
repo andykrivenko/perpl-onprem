@@ -1,0 +1,290 @@
+{
+  "checklist": "Окно 8.2 — приёмка стека Perpl_onprem на FOK",
+  "revision": 2,
+  "generated": "2026-12-26",
+  "role": "вход будущего модуля приёмки окна 8.2 (installer/fok/modules)",
+  "source": {
+    "document": "docs/perpl-etap8-ustanovshchik-fok.md",
+    "version": "1.0.3",
+    "commit": "35dc828",
+    "size_bytes": 18215,
+    "sha256": "3e9bbc74f583ca588066a1c54fb6f9edfbc68bc9e931a6f710b72a13267f8c66",
+    "section": "6. Приёмка установки, окно 8.2",
+    "registry_version": "2.25.14",
+    "index_version": "2.12.13"
+  },
+  "criteria_count": 10,
+  "criteria": [
+    {
+      "id": "W82-01",
+      "kind": "service_state",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.1: «Все девять служб Running и Automatic, учётки — целевые служебные (pplx_svc для AgentSecrets, perpl_eng для движка, perpl_svc для остальных), ни одна не LocalSystem.»",
+      "what": "Состояние, тип запуска и учётка девяти служб окна; состав перечислен в дизайне 1.0.3 перед пунктами окна",
+      "services": [
+        {
+          "name": "AgentSecretsPostgres",
+          "account": "pplx_svc",
+          "register": "pg_ctl"
+        },
+        {
+          "name": "AgentSecretsApi",
+          "account": "pplx_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "AgentSecretsOpaque",
+          "account": "pplx_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "AgentSecretsKeychain",
+          "account": "pplx_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "perpl-engine",
+          "account": "perpl_eng",
+          "register": "nssm"
+        },
+        {
+          "name": "perpl-bridge",
+          "account": "perpl_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "perpl-prefect",
+          "account": "perpl_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "perpl-worker",
+          "account": "perpl_svc",
+          "register": "nssm"
+        },
+        {
+          "name": "perpl-heartbeat",
+          "account": "perpl_svc",
+          "register": "nssm"
+        }
+      ],
+      "expect": "для каждой: Status=Running, StartMode=Auto, StartName соответствует целевой учётке; ни одна не LocalSystem",
+      "fail_codes": [
+        "svc_absent:<name>",
+        "svc_not_running:<name>=<state>",
+        "svc_not_auto:<name>=<mode>",
+        "svc_wrong_account:<name>=<actual>",
+        "svc_system_account:<name>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-01",
+      "note": "Состав и учётки взяты из текста 1.0.3, не из вывода: раздел 6 перечисляет девять служб, раздел 4 называет учётку моста perpl_svc"
+    },
+    {
+      "id": "W82-02",
+      "kind": "dependency_snapshot",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.1, вторая часть: «Тестовая перезагрузка не выполняется — контроль матрицы зависимостей: красное — отсутствие снимка или службы, расхождение снимков — пометка в отчёте.»",
+      "what": "Снять ServicesDependedOn по девяти службам окна и сверить с целевой цепочкой порядка старта",
+      "target_chain": "AgentSecretsPostgres -> AgentSecretsAPI/Opaque -> AgentSecretsKeychain -> perpl-engine -> perpl-bridge -> perpl-prefect/perpl-worker -> туннель (docs/perpl-matrica-zavisimostei-sluzhb.md, раздел 2)",
+      "expect": "красное: снимок не снят или служба отсутствует; расхождение снимка с целевой цепочкой — пометка в отчёте, не красное",
+      "fail_codes": [
+        "dependency_snapshot_missing",
+        "dependency_service_absent:<name>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-02",
+      "note": "Определение красного взято дословно из 1.0.3. Вторая сторона сравнения в дизайне не названа — см. пробел D4"
+    },
+    {
+      "id": "W82-03",
+      "kind": "artifact",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.5: «адрес и порт моста записаны в state\\ops\\fok-public-endpoint.txt (артефакт, аналог fok-ngrok-endpoint.txt)»",
+      "what": "Наличие и содержимое артефакта публичного входа моста",
+      "target": "state/ops/fok-public-endpoint.txt",
+      "expect": "файл существует, содержит адрес туннеля и порт моста; пишет модуль 09-bridge (раздел 4 п.10)",
+      "fail_codes": [
+        "public_endpoint_absent",
+        "public_endpoint_empty"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-03",
+      "note": ""
+    },
+    {
+      "id": "W82-04",
+      "kind": "http",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.2: «Публичный вход отвечает 401 без токена»",
+      "what": "Запрос к публичному пути моста без заголовка авторизации",
+      "target": "адрес из state/ops/fok-public-endpoint.txt, путь — из конфигурации моста при сборе",
+      "expect": "HTTP 401",
+      "fail_codes": [
+        "public_no_answer",
+        "public_status_without_token:<code>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-04",
+      "note": "Путь берётся из конфигурации при сборе, не из памяти — требование п.5 того же окна"
+    },
+    {
+      "id": "W82-05",
+      "kind": "http_tools_list",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.2, вторая часть: «с токеном инструменты моста ограничены профилем essential: ни одного инструмента вне профиля; эталонный перечень профиля фиксируется артефактом первой приёмки.»",
+      "what": "Список инструментов моста с токеном и сверка с профилем essential",
+      "expect": "ни одного инструмента вне профиля essential; на первой приёмке перечень фиксируется как эталонный артефакт, дальнейшие приёмки сверяются с ним",
+      "fail_codes": [
+        "tools_list_unavailable",
+        "tool_outside_profile:<name>",
+        "baseline_artifact_missing"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-05 плюс артефакт эталонного перечня",
+      "note": "Путь артефакта эталона и источник токена в дизайне не названы — пробелы D1 и D2"
+    },
+    {
+      "id": "W82-06",
+      "kind": "http",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.3: «Порт 4200 отвечает 401 без учётных данных (авторизация с первого запуска).»",
+      "what": "Запрос к локальному адресу prefect без учётных данных",
+      "target": "http://127.0.0.1:4200/api/health",
+      "expect": "HTTP 401, не 200",
+      "fail_codes": [
+        "prefect_no_answer",
+        "prefect_open_without_auth:<code>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-06",
+      "note": "Дизайн путь не называет; /api/health предложен как штатная точка prefect, подтвердить живым ответом при реализации"
+    },
+    {
+      "id": "W82-07",
+      "kind": "task_run",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.4: «Секрет FOK читается из хранилища FOK живой пробой perpl-key-probe — прямым вызовом задачи каталога от учётки службы, не через prefect-деплой (приёмка не зависит от кластера prefect; его работа проверяется своим пунктом).»",
+      "what": "Прямой вызов задачи каталога perpl-key-probe от учётки службы и разбор ответа",
+      "expect": "ключ читается, проба сообщает успех; значения и отпечатки в вывод не попадают; запуск не через prefect-деплой",
+      "fail_codes": [
+        "probe_absent",
+        "probe_failed:<причина>",
+        "probe_prints_secret",
+        "probe_via_prefect_deploy"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-07",
+      "note": "Способ задан дизайном. Имя учётке дизайн не называет, сказано «от учётки службы» — пробел D3"
+    },
+    {
+      "id": "W82-08",
+      "kind": "http",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.5, вторая часть: «путь входа отвечает 401 без токена и 200 с токеном — путь берётся из конфигурации моста при сборе, не из памяти.»",
+      "what": "Два запроса к публичному пути моста: без токена и с токеном",
+      "target": "адрес из state/ops/fok-public-endpoint.txt, путь из конфигурации моста",
+      "expect": "без токена 401, с токеном 200",
+      "fail_codes": [
+        "path_not_from_config",
+        "public_status_without_token:<code>",
+        "public_status_with_token:<code>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-08",
+      "note": "Источник токена в дизайне не назван — пробел D2"
+    },
+    {
+      "id": "W82-09",
+      "kind": "http",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.6: «Живой ответ движка на 127.0.0.1:4096 (известные коды моста: 200/401/403/405)»",
+      "what": "Живой ответ движка на локальном порту",
+      "target": "http://127.0.0.1:4096",
+      "expect": "код из набора 200, 401, 403, 405",
+      "fail_codes": [
+        "engine_no_answer",
+        "engine_status:<code>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-09",
+      "note": "В тексте 1.0.3 коды названы «известными кодами моста» применительно к движку; по матрице 1.4.1 это коды движка. Расхождение формулировки, набор кодов принимается как есть"
+    },
+    {
+      "id": "W82-10",
+      "kind": "http_and_port_owner",
+      "status": "ready",
+      "source_quote": "Раздел 6, окно 8.2, п.6, вторая часть: «и локального моста на его порту»",
+      "what": "Живой ответ локального моста и владелец порта моста",
+      "target": "127.0.0.1:8099 — порт задан разделом 4 п.10 через переменную PERPL_MCP_PROXY_PORT в окружении службы",
+      "expect": "мост отвечает на 8099 любым HTTP-ответом; порт слушается процессом из дерева perpl-bridge, ограничителя perpl-limit на FOK нет",
+      "fail_codes": [
+        "bridge_no_answer",
+        "port_not_owned_by_bridge",
+        "limiter_present_on_fok"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-10",
+      "note": "Значение порта подтверждается окружением службы: модуль 09-bridge задаёт PERPL_MCP_PROXY_PORT=8099, умолчание обёртки 8100 остаётся для паритета с laptop_2"
+    }
+  ],
+  "gaps": [
+    {
+      "id": "D1",
+      "what": "Путь артефакта с эталонным перечнем профиля essential не назван. Дизайн требует «эталонный перечень фиксируется артефактом первой приёмки», но имени файла нет, в отличие от fok-public-endpoint.txt."
+    },
+    {
+      "id": "D2",
+      "what": "Источник токена моста для проверок «с токеном» (пункты 2 и 5 окна) не назван: не сказано, берётся ли он из хранилища FOK, из конфигурации или из параметра приёмки."
+    },
+    {
+      "id": "D3",
+      "what": "Для живой пробы ключа сказано «от учётки службы» без имени учётки. По разделу 4 секрет читает служба стека; при реализации нужно зафиксировать, чья именно учётка, иначе выбор останется на усмотрение кода."
+    },
+    {
+      "id": "D4",
+      "what": "«Расхождение снимков» предполагает сравнение, но вторая сторона не названа: живой снимок зависимостей сверяется с целевой цепочкой из матрицы зависимостей или с чем-то ещё. Красное и пометка разделены, а эталон сравнения нет."
+    }
+  ],
+  "closed_in_1_0_3": [
+    {
+      "gap": "G1 состав служб окна",
+      "closed_by": "раздел 6 перечисляет девять служб"
+    },
+    {
+      "gap": "G2 измеримость контроля зависимостей",
+      "closed_by": "красное — отсутствие снимка или службы, расхождение — пометка"
+    },
+    {
+      "gap": "G3 артефакт адреса публичного входа",
+      "closed_by": "state\\ops\\fok-public-endpoint.txt, пишет модуль 09-bridge"
+    },
+    {
+      "gap": "G4 путь webhook и ожидаемые коды",
+      "closed_by": "401 без токена, 200 с токеном, путь из конфигурации моста при сборе"
+    },
+    {
+      "gap": "G5 эталон профиля essential",
+      "closed_by": "ни одного инструмента вне профиля, эталон — артефакт первой приёмки"
+    },
+    {
+      "gap": "G6 порт моста 8099 против 8100",
+      "closed_by": "PERPL_MCP_PROXY_PORT с умолчанием 8100, модуль 09-bridge ставит 8099"
+    },
+    {
+      "gap": "G7 учётка моста",
+      "closed_by": "раздел 4 п.10: perpl-bridge от perpl_svc"
+    },
+    {
+      "gap": "G8 способ запуска пробы ключа",
+      "closed_by": "прямой вызов задачи каталога, не через prefect-деплой"
+    },
+    {
+      "gap": "G9 живые ответы движка и моста",
+      "closed_by": "пункт 6 окна 8.2"
+    }
+  ],
+  "deferred_updates": [
+    {
+      "item": "perpl-heartbeat",
+      "action": "добавить в отложенный список 90-acceptance.ps1 (сейчас восемь служб, строки 76-77)",
+      "when": "при написании модуля 08-prefect",
+      "status": "за мной"
+    },
+    {
+      "item": "perpl-limit",
+      "action": "в отложенный список не добавлять: в состав FOK не входит, коллектор снимает справочно",
+      "status": "закрыто решением архитектора"
+    }
+  ]
+}
