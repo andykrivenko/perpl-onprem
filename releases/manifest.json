@@ -1,0 +1,72 @@
+{
+  "manifest_version": 1,
+  "created": "2026-12-26",
+  "description": "Манифест версий установщика FOK. Компоненты ставятся с источников вендоров, бинарники в репозитории не хранятся. entries с version_status=pending-laptop2-verify БЛОКИРУЮТ установку: значения и sha256 снимаются живой пробой с prod-стека laptop_2 и вносятся через scripts/lock-manifest, после чего статус меняется на locked и фиксируется sha256 самого манифеста в releases/manifest.lock.json.",
+  "policy": {
+    "chunk_size_bytes": 8388608,
+    "verify": "size + sha256 обязательны для каждого загружаемого артефакта",
+    "large_file_note": "GitHub API отдаёт большие файлы усечёнными — качать частями по 8 МБ (полевая ошибка №2)"
+  },
+  "entries": {
+    "python": {
+      "version": null,
+      "version_status": "pending-laptop2-verify",
+      "note": "та же версия, что в прод-стеке laptop_2 (базовый интерпретатор venv prefect-venv)",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null
+    },
+    "node": {
+      "version": "22.24.0",
+      "version_status": "pending-laptop2-verify",
+      "dist": "node-v22.24.0-win-x64",
+      "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "size_bytes": null,
+      "sha256": null
+    },
+    "nssm": {
+      "version": null,
+      "version_status": "pending-laptop2-verify",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null
+    },
+    "opencode": {
+      "version": null,
+      "version_status": "pending-laptop2-verify",
+      "note": "версия и источник снимаются с laptop_2 (perpl-engine / start-opencode.cmd)",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null
+    },
+    "agentsecrets-cli": {
+      "version": "3.4.0",
+      "version_status": "locked",
+      "note": "базовый бинарь laptop_2, sha256 снят живой пробой 26.12.2026; на FOK кладётся в releases\\agentsecrets-cli",
+      "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
+      "size_bytes": 17632256,
+      "source_url": null,
+      "note_source": "не публикуется вендором как прямой дистрибутив — копируется из закрытого источника владельца при локах манифеста"
+    },
+    "keychain-auth": {
+      "version": "4.1.0",
+      "version_status": "locked",
+      "note": "живой вердикт doctor --check-only на laptop_2 26.12.2026",
+      "source_url": null
+    },
+    "prefect": {
+      "version": null,
+      "version_status": "pending-laptop2-verify",
+      "note": "pip-пакет, ставится в releases\\prefect-venv с PyPI; версия = prod-стеку laptop_2",
+      "source_url": "pypi"
+    },
+    "ngrok": {
+      "version": null,
+      "version_status": "pending-laptop2-verify",
+      "note": "на FOK уже стоит C:\\Perpl_onprem\\ngrok\\ngrok.exe (32 714 056 байт, инвентаризация 26.12.2026); модуль сверяет размер+sha256 с этим манифестом, при совпадении НЕ переустанавливает",
+      "source_url": null,
+      "size_bytes": 32714056,
+      "sha256": null
+    }
+  }
+}

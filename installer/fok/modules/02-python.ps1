@@ -1,0 +1,31 @@
+# 02-python.ps1 — базовый интерпретатор Python той же версии, что в прод-стеке
+# laptop_2 (версия и sha256 — в releases/manifest.json, запись python).
+# Тихая установка официального дистрибутива. Никаких задач от SYSTEM: python
+# ставится в releases, службы его вызывают под своими учётками.
+
+Invoke-PerplStep -Name 'python' -Body {
+    $e = $m.manifest.entries.python   # $m из install-fok.ps1
+    $pyDir = Join-Path $script:Root 'releases\python'
+    $marker = Join-Path $pyDir '.installed'
+    if (Test-Path $marker) {
+        return @{ skipped = $true; reason = 'marker-present' }
+    }
+    $exe = Join-Path $env:TEMP ('perpl-python-' + $e.version + '.exe')
+    Invoke-PerplDownload -Url $e.source_url -OutFile $exe -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+
+    # Тихая установка в releases\python (per-user не нужна, AllUsers в наш каталог).
+    New-Item -ItemType Directory -Path $pyDir -Force | Out-Null
+    $r = Invoke-PerplProcess -FilePath $exe -Arguments ("/quiet InstallAllUsers=1 TargetDir=`"$pyDir`" Include_test=0 Include_launcher=0 PrependPath=0") -WorkingDirectory $env:TEMP -TimeoutSec 900
+    Register-PerplRollback -Undo { if (Test-Path $pyDir) { Remove-Item $pyDir -Recurse -Force } }
+
+    # Живая контрольная проверка: версия запущенного интерпретатора = манифесту.
+    $pyExe = Join-Path $pyDir 'python.exe'
+    if (-not (Test-Path $pyExe)) { throw "python.exe не появился: $pyExe" }
+    $v = Invoke-PerplProcess -FilePath $pyExe -Arguments '-c "import sys; print(sys.version.split()[0])"' -WorkingDirectory $pyDir -TimeoutSec 60
+    $live = $v.stdout.Trim()
+    if ($live -ne $e.version) { throw "версия python не совпала: манифест $($e.version), живой ответ $live" }
+
+    Set-Content -Path $marker -Value $e.version -Encoding ASCII
+    Remove-Item $exe -Force -ErrorAction SilentlyContinue
+    return @{ version = $live; path = $pyExe }
+}

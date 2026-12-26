@@ -1,0 +1,45 @@
+# 05-ngrok.ps1 — ngrok уже стоит на FOK: C:\Perpl_onprem\ngrok\ngrok.exe.
+# Модуль сверяет размер+sha256 с манифестом; при совпадении НЕ трогает файл.
+# Defender помечает ngrok как PUA: осознанное исключение, факт пишется в журнал
+# и в журнал установки (полевая ошибка №1). NGROK_AUTHTOKEN в машинное окружение
+# кладёт модуль 11 (туннель), здесь только файл и исключение.
+
+Invoke-PerplStep -Name 'ngrok' -Body {
+    $e = $m.manifest.entries.ngrok
+    $ngrokPath = Join-Path $script:Root 'ngrok\ngrok.exe'
+    if (-not (Test-Path $ngrokPath)) {
+        if (-not $e.source_url) { throw 'ngrok отсутствует на площадке, а источник в манифесте не заполнен' }
+        New-Item -ItemType Directory -Path (Split-Path $ngrokPath) -Force | Out-Null
+        Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+        Register-PerplRollback -Undo { if (Test-Path $ngrokPath) { Remove-Item $ngrokPath -Force } }
+    } else {
+        $f = Get-Item $ngrokPath
+        $liveHash = Get-PerplFileHash -Path $ngrokPath
+        if ($f.Length -ne $e.size_bytes -or $liveHash -ne $e.sha256.ToUpper()) {
+            # Не совпадает с манифестом: замена с бэкапом прежнего.
+            $bak = Join-Path (Join-Path $script:Root 'state\backup') ('ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
+            New-Item -ItemType Directory -Path $bak -Force | Out-Null
+            Copy-Item $ngrokPath $bak -Force
+            Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+            Register-PerplRollback -Undo { Copy-Item (Join-Path $bak 'ngrok.exe') $ngrokPath -Force }
+        }
+    }
+
+    # Живая проверка: ngrok отвечает версией.
+    $r = Invoke-PerplProcess -FilePath $ngrokPath -Arguments 'version' -WorkingDirectory (Split-Path $ngrokPath) -TimeoutSec 60
+    if ($r.exit -ne 0) { throw "ngrok version вернул $($r.exit)" }
+
+    # Исключение Defender (PUA): только каталог стека, точечно.
+    $excl = (Get-MpPreference).ExclusionPath
+    if (@($excl) -notcontains $script:Root) {
+        Add-MpPreference -ExclusionPath $script:Root
+        Register-PerplRollback -Undo { Remove-MpPreference -ExclusionPath $script:Root }
+        $excluded = $true
+    } else { $excluded = $false }
+
+    return @{
+        path = $ngrokPath
+        version_stdout = $r.stdout.Trim()
+        defender_exclusion_added = $excluded
+    }
+}
