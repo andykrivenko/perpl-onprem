@@ -20,7 +20,7 @@
 | perpl-fok-pervaya-ploshadka | FOK: первая площадка Perpl_onprem | 1.2.0 | 2026-12-26 | 19430 | D1627E6B8EE43481 |
 | perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.0.4 | 2026-12-26 | 18842 | 8723abc4430255e5 |
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.0.0 | 2026-12-26 | 9938 | 4064b35127f59752 |
-| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.5.2 | 2026-12-27 | 32640 | FEF3DEF381C65CF8 |
+| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.5.3 | 2026-12-27 | 32554 | 1A8DA57551B78429 |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
 | perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.0.1 | 2026-12-22 | 16394 | 0877EEDE291D39DA |
 | perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-23 | 15598 | DDE4CB26DE93D9D4 |
