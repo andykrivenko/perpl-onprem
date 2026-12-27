@@ -236,8 +236,21 @@ function Invoke-StageVersions {
     }
     $pbPresent = $doc.PSObject.Properties['python_base'] -ne $null
     $pbVersion = ''
-    if ($pbPresent) { $pbVersion = (Get-PropValue (Get-PropValue $doc 'python_base') 'version') }
-    Write-Proto 'S3' ('python_base present=' + $pbPresent + ' version=' + $pbVersion)
+    $pbAttempts = ''
+    if ($pbPresent) {
+        $pb = Get-PropValue $doc 'python_base'
+        $pbVersion = Get-PropValue $pb 'version'
+        $pbAttempts = Get-PropValue $pb 'attempts'
+    }
+    Write-Proto 'S3' ('python_base present=' + $pbPresent + ' version=' + $pbVersion + ' attempts=' + $pbAttempts)
+    $ng = Get-PropValue $doc 'ngrok'
+    $ngSha = ''
+    $ngMissing = ''
+    if ($null -ne $ng) {
+        $ngSha = Get-PropValue $ng 'sha256'
+        $ngMissing = Get-PropValue $ng 'missing'
+    }
+    Write-Proto 'S3' ('ngrok found=' + ([bool]$ngSha) + ' missing=' + $ngMissing)
     Write-Proto 'S3' ('summary fields=' + $fields.Count + ' empty=' + $empty)
     return (New-Result $true 0 ('versions lock ok, empty fields: ' + $empty))
 }

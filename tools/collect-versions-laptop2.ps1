@@ -9,19 +9,27 @@ $ErrorActionPreference = 'Continue'
 
 function Get-CmdVersion {
     param([string]$Exe, [string]$Args, [string]$WorkingDirectory)
-    if (-not (Test-Path $Exe)) { return $null }
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $Exe
-    $psi.Arguments = $Args
-    $psi.WorkingDirectory = $WorkingDirectory
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $p = New-Object System.Diagnostics.Process
-    $p.StartInfo = $psi
-    $null = $p.Start()
-    if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch {}; return 'TIMEOUT' }
-    return @{ stdout = $p.StandardOutput.ReadToEnd().Trim(); exit = $p.ExitCode }
+    if (-not (Test-Path -LiteralPath $Exe)) { return $null }
+    # Пустой stdout ловился живым прогоном (python_base version=null, на повторе
+    # не воспроизводился) — один защитный повтор, попытки и код возврата в лок.
+    $lastExit = -1
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Exe
+        $psi.Arguments = $Args
+        $psi.WorkingDirectory = $WorkingDirectory
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        $null = $p.Start()
+        if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch {}; return @{ stdout = 'TIMEOUT'; exit = $p.ExitCode; attempts = $attempt } }
+        $stdout = $p.StandardOutput.ReadToEnd().Trim()
+        $lastExit = $p.ExitCode
+        if ($stdout) { return @{ stdout = $stdout; exit = $lastExit; attempts = $attempt } }
+    }
+    return @{ stdout = ''; exit = $lastExit; attempts = 2 }
 }
 
 $root = 'C:\Perpl_onprem'
@@ -54,7 +62,7 @@ if (Test-Path $cfg) {
         $basePy = Join-Path $venvHome.Trim() 'python.exe'
         if (Test-Path $basePy) {
             $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $venvHome.Trim()
-            $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg' }
+            $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg'; attempts = $baseV.attempts; exit = $baseV.exit }
         }
     }
 }
@@ -73,7 +81,16 @@ if (Test-Path $nssmExe) {
     $out.nssm = @{ path = $nssmExe; version = $nssmV.stdout; size = $f.Length; sha256 = (Get-FileHash $nssmExe -Algorithm SHA256).Hash }
 }
 
-$ngrokExe = Join-Path $root 'ngrok\ngrok.exe'
+# Реальный бинарь ngrok разрешаем из конфигурации службы (PathName): после
+# перехода на платный тариф агент переехал в releases\ngrok, старый путь
+# C:\Perpl_onprem\ngrok\ngrok.exe на узле отсутствует (факт 27.12).
+$ngrokExe = $null
+$ngrokSvc = Get-CimInstance Win32_Service -Filter "Name='ngrok'" -ErrorAction SilentlyContinue
+if ($ngrokSvc -and $ngrokSvc.PathName) {
+    $first = ($ngrokSvc.PathName -split '\s+')[0].Trim('"')
+    if ($first -and (Test-Path -LiteralPath $first)) { $ngrokExe = $first }
+}
+if (-not $ngrokExe) { $ngrokExe = Join-Path $root 'ngrok\ngrok.exe' }
 if (Test-Path -LiteralPath $ngrokExe) {
     $f = Get-Item -LiteralPath $ngrokExe
     $out.ngrok = @{ path = $ngrokExe; size = $f.Length; sha256 = (Get-FileHash -LiteralPath $ngrokExe -Algorithm SHA256).Hash }
