@@ -359,11 +359,11 @@
       "id": "perpl-karta-rabot",
       "file": "perpl-karta-rabot.md",
       "title": "Карта работ стека Perpl_onprem на laptop_2",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "registered": "2026-12-24",
       "revised": "2026-12-27",
-      "size": 29331,
-      "sha256": "C82F5245E89695BF4A902EDBB597ABC2ED89552D007A7FC29958A4AB4DF78313"
+      "size": 29502,
+      "sha256": "5F3353AC0CF7A2F0F776CBBC3CA09D3B4AC752E72DCD505B2900F8E95A849651"
     },
     {
       "id": "perpl-matrica-zavisimostei-sluzhb",
