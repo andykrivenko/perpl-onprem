@@ -5,6 +5,7 @@
 # powershell -ExecutionPolicy Bypass -File tools\collect-versions-laptop2.ps1
 
 $ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Get-CmdVersion {
     param([string]$Exe, [string]$Args, [string]$WorkingDirectory)
@@ -47,11 +48,14 @@ $out.python = @{ path = $pyExe; version = $pyV.stdout }
 # Базовый интерпретатор venv: pyvenv.cfg -> home
 $cfg = Join-Path $root 'releases\prefect-venv\pyvenv.cfg'
 if (Test-Path $cfg) {
-    $home = (Get-Content $cfg | Where-Object { $_ -match '^home\s*=' }) -replace 'home\s*=\s*',''
-    $basePy = Join-Path $home.Trim() 'python.exe'
-    if (Test-Path $basePy) {
-        $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $home.Trim()
-        $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg' }
+    # $HOME в PowerShell только для чтения — переменная называется $venvHome.
+    $venvHome = (Get-Content $cfg | Where-Object { $_ -match '^home\s*=' }) -replace 'home\s*=\s*',''
+    if ($venvHome) {
+        $basePy = Join-Path $venvHome.Trim() 'python.exe'
+        if (Test-Path $basePy) {
+            $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $venvHome.Trim()
+            $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg' }
+        }
     }
 }
 

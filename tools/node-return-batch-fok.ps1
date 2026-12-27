@@ -1,4 +1,4 @@
-# node-return-batch-fok.ps1 - staged node queue for the return of the control channel.
+﻿# node-return-batch-fok.ps1 - staged node queue for the return of the control channel.
 # Runs on laptop_2 in live Windows PowerShell 5.1. Read-only, except the self-test
 # marker in state\ops and a temporary rollback journal under %TEMP% (both removed
 # by the stage that creates them).
@@ -33,6 +33,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Write-Proto([string]$Stage, [string]$Text) {
     [Console]::Out.WriteLine(('[' + $Stage + '] ' + $Text))
@@ -65,6 +66,8 @@ function Get-ParseTargets {
         $p = Join-Path $RepoRoot $rel
         if (Test-Path -LiteralPath $p) { $list += @(Get-Item -LiteralPath $p) }
     }
+    # сам батч тоже входит в состав проверки: files= в summary совпадает с манифестом
+    $list += @(Get-Item -LiteralPath ($PSCommandPath))
     return @($list)
 }
 
@@ -82,7 +85,7 @@ function Invoke-StageParse {
             $text = [System.IO.File]::ReadAllText($f.FullName)
             $null = [scriptblock]::Create($text)
             $ok++
-            Write-Proto 'S1' ('ok file=' + $rel + ' bytes=' + $text.Length)
+            Write-Proto 'S1' ('ok file=' + $rel + ' bytes=' + $f.Length)
         } catch {
             $bad++
             Write-Proto 'S1' ('FAIL file=' + $rel + ' err=' + $_.Exception.Message)

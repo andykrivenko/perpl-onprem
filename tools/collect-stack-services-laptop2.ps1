@@ -12,6 +12,7 @@
 # powershell -ExecutionPolicy Bypass -File tools\collect-stack-services-laptop2.ps1
 
 $ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $root = 'C:\Perpl_onprem'
 $nssm = Join-Path $root 'tools\nssm.exe'
 $opsDir = Join-Path $root 'state\ops'
@@ -148,15 +149,22 @@ foreach ($s in $services) {
         $entry['env_var_names'] = @(Get-EnvNames $s)
         # Отпечаток берём из nssm get Application: PathName у NSSM-служб — это
         # сам nssm.exe, он одинаков у всех и приложения не описывает.
-        $appExe = $entry['application']
+        # $entry['application'] может прийти массивом (несколько строк вывода
+        # nssm) — принудительно склеиваем в одну строку, иначе Test-Path
+        # падает на привязке параметра. Сырьё сохраняем на случай RED.
+        $appExe = "$($entry['application'])"
         if ($appExe -and $appExe -ne '<empty>' -and $appExe -ne '<no-nssm>') {
             $exePath = ($appExe -replace '^"([^"]+)".*$','$1') -replace '^(\S+\.exe).*','$1'
-            if (Test-Path $exePath) {
-                $f = Get-Item $exePath
-                $entry['app_exe_size'] = $f.Length
-                $entry['app_exe_sha256'] = (Get-FileHash $exePath -Algorithm SHA256).Hash
-            } else {
-                $entry['app_exe_missing'] = $exePath
+            try {
+                if (Test-Path -LiteralPath $exePath) {
+                    $f = Get-Item -LiteralPath $exePath
+                    $entry['app_exe_size'] = $f.Length
+                    $entry['app_exe_sha256'] = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
+                } else {
+                    $entry['app_exe_missing'] = $exePath
+                }
+            } catch {
+                $entry['app_exe_error'] = ($_.Exception.Message + ' | raw_type=' + $entry['application'].GetType().FullName + ' | raw=' + $appExe)
             }
         }
     }
