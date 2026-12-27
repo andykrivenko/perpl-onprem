@@ -234,6 +234,10 @@ function Invoke-StageVersions {
         if ($state -eq 'empty') { $empty++ }
         Write-Proto 'S3' ('field ' + $name + '=' + $state + ' present=' + $present)
     }
+    $pbPresent = $doc.PSObject.Properties['python_base'] -ne $null
+    $pbVersion = ''
+    if ($pbPresent) { $pbVersion = (Get-PropValue (Get-PropValue $doc 'python_base') 'version') }
+    Write-Proto 'S3' ('python_base present=' + $pbPresent + ' version=' + $pbVersion)
     Write-Proto 'S3' ('summary fields=' + $fields.Count + ' empty=' + $empty)
     return (New-Result $true 0 ('versions lock ok, empty fields: ' + $empty))
 }
@@ -310,6 +314,15 @@ function Invoke-StageStack {
         Write-Proto 'S4' ('svc ' + $name + ' present=true state=' + $state + ' account=' + $account + ' deps=' + $depCount + ' ports=' + $portCount)
     }
     if (-not $freeze) { $fails += 'without_prefect_pip_freeze' }
+    $withKeys = 0; $withEnv = 0; $withSha = 0; $withMissing = 0; $withErr = 0
+    foreach ($s in $services) {
+        if (@(Get-PropValue $s 'appparameters_keys').Count -gt 0) { $withKeys++ }
+        if (@(Get-PropValue $s 'env_var_names').Count -gt 0) { $withEnv++ }
+        if (Get-PropValue $s 'app_exe_sha256') { $withSha++ }
+        if (Get-PropValue $s 'app_exe_missing') { $withMissing++ }
+        if (Get-PropValue $s 'app_exe_error') { $withErr++ }
+    }
+    Write-Proto 'S4' ('nssm_quality params_keys=' + $withKeys + ' env_names=' + $withEnv + ' exe_sha256=' + $withSha + ' exe_missing=' + $withMissing + ' exe_error=' + $withErr)
     Write-Proto 'S4' ('summary services=' + $services.Count + ' fails=' + $fails.Count)
     if ($fails.Count -gt 0) {
         Write-Proto 'S4' ('RED ' + ($fails -join ' '))

@@ -13,6 +13,14 @@
 
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+function Convert-NssmText([object]$Raw) {
+    # nssm.exe отдаёт значения в UTF-16LE; при чтении однобайтовой кодировкой
+    # между символами остаются NUL (доказано живым прогоном 27.12:
+    # app_exe_missing приходил как "C\0:\0\\\0P\0..."). Вырезаем NUL целиком.
+    if ($null -eq $Raw) { return '' }
+    return (("$Raw") -replace "`0", '')
+}
 $root = 'C:\Perpl_onprem'
 $nssm = Join-Path $root 'tools\nssm.exe'
 $opsDir = Join-Path $root 'state\ops'
@@ -27,7 +35,7 @@ $services = @(
 function Get-EnvNames([string]$svc) {
     # Только имена переменных из AppEnvironmentExtra, значения не выгружаем.
     if (-not (Test-Path $nssm)) { return @() }
-    $raw = (& $nssm get $svc AppEnvironmentExtra 2>$null) -join ''
+    $raw = Convert-NssmText ((& $nssm get $svc AppEnvironmentExtra 2>$null) -join '')
     if (-not $raw) { return @() }
     $names = @()
     foreach ($m in [regex]::Matches($raw, '([A-Za-z_][A-Za-z0-9_]*)=')) { $names += $m.Groups[1].Value }
@@ -39,7 +47,7 @@ function Get-ParamKeys([string]$svc) {
     # секрет может стоять отдельным аргументом после --token или --api-key,
     # и маскирование пар не покрывает этот случай. Значения не выгружаем вовсе.
     if (-not (Test-Path $nssm)) { return @() }
-    $raw = (& $nssm get $svc AppParameters 2>$null) -join ''
+    $raw = Convert-NssmText ((& $nssm get $svc AppParameters 2>$null) -join '')
     if (-not $raw) { return @('<empty>') }
     $keys = @()
     foreach ($m in [regex]::Matches($raw, '(--?[A-Za-z_][A-Za-z0-9_\-]*)')) { $keys += $m.Groups[1].Value }
@@ -50,7 +58,7 @@ function Get-ParamKeys([string]$svc) {
 
 function Get-NssmValue([string]$svc, [string]$key) {
     if (-not (Test-Path $nssm)) { return '<no-nssm>' }
-    $v = (& $nssm get $svc $key 2>$null) -join ''
+    $v = Convert-NssmText ((& $nssm get $svc $key 2>$null) -join '')
     if ([string]::IsNullOrWhiteSpace($v)) { return '<empty>' }
     return $v
 }
@@ -63,7 +71,8 @@ function Get-DependOnService([string]$svc, [object]$svcObj) {
     if ($svcObj.PathName -like '*nssm*' -and (Test-Path $nssm)) {
         $out = @()
         foreach ($line in @(& $nssm get $svc DependOnService 2>$null)) {
-            foreach ($part in ("$line" -split ',')) {
+            $clean = Convert-NssmText $line
+            foreach ($part in ("$clean" -split ',')) {
                 $t = $part.Trim()
                 if ($t) { $out += $t }
             }
@@ -156,7 +165,7 @@ foreach ($s in $services) {
         if ($appExe -and $appExe -ne '<empty>' -and $appExe -ne '<no-nssm>') {
             $exePath = ($appExe -replace '^"([^"]+)".*$','$1') -replace '^(\S+\.exe).*','$1'
             try {
-                if (Test-Path -LiteralPath $exePath) {
+                if (Test-Path -LiteralPath $exePath -ErrorAction Stop) {
                     $f = Get-Item -LiteralPath $exePath
                     $entry['app_exe_size'] = $f.Length
                     $entry['app_exe_sha256'] = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash

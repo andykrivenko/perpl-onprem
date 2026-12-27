@@ -74,9 +74,12 @@ if (Test-Path $nssmExe) {
 }
 
 $ngrokExe = Join-Path $root 'ngrok\ngrok.exe'
-if (Test-Path $ngrokExe) {
-    $f = Get-Item $ngrokExe
-    $out.ngrok = @{ path = $ngrokExe; size = $f.Length; sha256 = (Get-FileHash $ngrokExe -Algorithm SHA256).Hash }
+if (Test-Path -LiteralPath $ngrokExe) {
+    $f = Get-Item -LiteralPath $ngrokExe
+    $out.ngrok = @{ path = $ngrokExe; size = $f.Length; sha256 = (Get-FileHash -LiteralPath $ngrokExe -Algorithm SHA256).Hash }
+} else {
+    # файл не найден — пишем это явно, а не молчаливый null в локе
+    $out.ngrok = @{ missing = $ngrokExe }
 }
 
 # opencode: движок поднимается start-opencode.cmd; версия снимается из самого бинаря,
