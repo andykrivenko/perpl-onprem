@@ -10,8 +10,8 @@ $ErrorActionPreference = 'Continue'
 function Get-CmdVersion {
     param([string]$Exe, [string]$Args, [string]$WorkingDirectory)
     if (-not (Test-Path -LiteralPath $Exe)) { return $null }
-    # Пустой stdout ловился живым прогоном (python_base version=null, на повторе
-    # не воспроизводился) — один защитный повтор, попытки и код возврата в лок.
+    # Один защитный повтор на пустой stdout и на таймаут; попытки, код возврата,
+    # длительность и stderr — в лок для разбора (живые прогоны 27.12).
     $lastExit = -1
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -23,11 +23,22 @@ function Get-CmdVersion {
         $psi.RedirectStandardError = $true
         $p = New-Object System.Diagnostics.Process
         $p.StartInfo = $psi
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $null = $p.Start()
-        if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch {}; return @{ stdout = 'TIMEOUT'; exit = $p.ExitCode; attempts = $attempt } }
+        # Таймаут — тоже повод для повтора (живой прогон 27.12: python_base
+        # version=TIMEOUT attempts=1, повтор задумывался только на пустой stdout).
+        if (-not $p.WaitForExit(60000)) {
+            try { $p.Kill(); $p.WaitForExit() } catch {}
+            try { $lastExit = $p.ExitCode } catch { $lastExit = -2 }
+            $sw.Stop()
+            if ($attempt -lt 2) { continue }
+            return @{ stdout = 'TIMEOUT'; exit = $lastExit; attempts = $attempt; ms = $sw.ElapsedMilliseconds }
+        }
         $stdout = $p.StandardOutput.ReadToEnd().Trim()
+        $stderr = $p.StandardError.ReadToEnd().Trim()
+        $sw.Stop()
         $lastExit = $p.ExitCode
-        if ($stdout) { return @{ stdout = $stdout; exit = $lastExit; attempts = $attempt } }
+        if ($stdout) { return @{ stdout = $stdout; exit = $lastExit; attempts = $attempt; ms = $sw.ElapsedMilliseconds; stderr = $stderr } }
     }
     return @{ stdout = ''; exit = $lastExit; attempts = 2 }
 }
@@ -62,7 +73,7 @@ if (Test-Path $cfg) {
         $basePy = Join-Path $venvHome.Trim() 'python.exe'
         if (Test-Path $basePy) {
             $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $venvHome.Trim()
-            $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg'; attempts = $baseV.attempts; exit = $baseV.exit }
+            $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg'; attempts = $baseV.attempts; exit = $baseV.exit; ms = $baseV.ms; stderr = $baseV.stderr }
         }
     }
 }
