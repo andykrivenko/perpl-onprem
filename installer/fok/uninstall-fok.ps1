@@ -61,7 +61,7 @@ foreach ($s in $services) {
             $exitCode = 2
         }
     } catch {
-        Write-Warning "служба $s: $($_.Exception.Message)"
+        Write-Warning "служба ${s}: $($_.Exception.Message)"
         $exitCode = 2
     }
 }
