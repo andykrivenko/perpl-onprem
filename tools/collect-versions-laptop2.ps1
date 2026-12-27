@@ -91,9 +91,18 @@ if (-not (Test-Path $nssmExe)) {
     if ($found) { $nssmExe = $found.FullName }
 }
 if (Test-Path $nssmExe) {
-    $nssmV = Get-CmdVersion -Exe $nssmExe -ArgLine 'version' -WorkingDirectory (Split-Path $nssmExe)
+    # Команда 'version' появилась в nssm 26.04.2017 (коммит 'Added --version
+    # command'), а на узле стоит релиз 2.24 от 31.08.2014: аргумент он не знает
+    # и уходит в usage() — без консольного окна (GetConsoleWindow()=NULL) это
+    # popup MessageBox, процесс висит до клика. Живое подтверждение 27.12:
+    # nssm=TIMEOUT при мгновенных node/python/prefect. Версия снимается из
+    # ресурса VERSIONINFO без запуска процесса — метод уже доказан на этом же
+    # бинарнике в install-perpl-services.ps1 (NSSM_VERSION, матч 2\.24).
+    $nssmVer = ''
+    try { $nssmVer = [Diagnostics.FileVersionInfo]::GetVersionInfo($nssmExe).FileVersion } catch { $nssmVer = '' }
+    if (-not $nssmVer) { try { $nssmVer = [Diagnostics.FileVersionInfo]::GetVersionInfo($nssmExe).ProductVersion } catch { $nssmVer = '' } }
     $f = Get-Item $nssmExe
-    $out.nssm = @{ path = $nssmExe; version = $nssmV.stdout; size = $f.Length; sha256 = (Get-FileHash $nssmExe -Algorithm SHA256).Hash }
+    $out.nssm = @{ path = $nssmExe; version = $nssmVer; size = $f.Length; sha256 = (Get-FileHash $nssmExe -Algorithm SHA256).Hash }
 }
 
 # Реальный бинарь ngrok разрешаем из конфигурации службы (PathName): после
