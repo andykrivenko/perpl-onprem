@@ -8,7 +8,11 @@ $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Get-CmdVersion {
-    param([string]$Exe, [string]$Args, [string]$WorkingDirectory)
+    # Параметр НЕ называется Args: $Args — автоматическая переменная PowerShell,
+    # имя не привязывается (доказано живым тестом 27.12: Args=[] против
+    # ArgLine=['-c','echo hi']). Из-за этого дети запускались без аргументов и
+    # висели в REPL — пять двойных таймаутов по 60 с на каждый прогон S3.
+    param([string]$Exe, [string]$ArgLine, [string]$WorkingDirectory)
     if (-not (Test-Path -LiteralPath $Exe)) { return $null }
     # Один защитный повтор на пустой stdout и на таймаут; попытки, код возврата,
     # длительность и stderr — в лок для разбора (живые прогоны 27.12).
@@ -16,7 +20,7 @@ function Get-CmdVersion {
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $Exe
-        $psi.Arguments = $Args
+        $psi.Arguments = $ArgLine
         $psi.WorkingDirectory = $WorkingDirectory
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
@@ -57,11 +61,11 @@ $out = [ordered]@{
 }
 
 $nodeExe = Join-Path $root 'releases\node\node-v22.24.0-win-x64\node.exe'
-$nodeV = Get-CmdVersion -Exe $nodeExe -Args '--version' -WorkingDirectory (Split-Path $nodeExe)
+$nodeV = Get-CmdVersion -Exe $nodeExe -ArgLine '--version' -WorkingDirectory (Split-Path $nodeExe)
 $out.node = @{ path = $nodeExe; version = $nodeV.stdout }
 
 $pyExe = Join-Path $root 'releases\prefect-venv\Scripts\python.exe'
-$pyV = Get-CmdVersion -Exe $pyExe -Args '--version' -WorkingDirectory (Split-Path $pyExe)
+$pyV = Get-CmdVersion -Exe $pyExe -ArgLine '--version' -WorkingDirectory (Split-Path $pyExe)
 $out.python = @{ path = $pyExe; version = $pyV.stdout }
 
 # Базовый интерпретатор venv: pyvenv.cfg -> home
@@ -72,13 +76,13 @@ if (Test-Path $cfg) {
     if ($venvHome) {
         $basePy = Join-Path $venvHome.Trim() 'python.exe'
         if (Test-Path $basePy) {
-            $baseV = Get-CmdVersion -Exe $basePy -Args '--version' -WorkingDirectory $venvHome.Trim()
+            $baseV = Get-CmdVersion -Exe $basePy -ArgLine '--version' -WorkingDirectory $venvHome.Trim()
             $out.python_base = @{ path = $basePy; version = $baseV.stdout; from = 'pyvenv.cfg'; attempts = $baseV.attempts; exit = $baseV.exit; ms = $baseV.ms; stderr = $baseV.stderr }
         }
     }
 }
 
-$prefectV = Get-CmdVersion -Exe $pyExe -Args '-m prefect version' -WorkingDirectory (Split-Path $pyExe)
+$prefectV = Get-CmdVersion -Exe $pyExe -ArgLine '-m prefect version' -WorkingDirectory (Split-Path $pyExe)
 $out.prefect = @{ version = $prefectV.stdout }
 
 $nssmExe = Join-Path $root 'tools\nssm.exe'
@@ -87,7 +91,7 @@ if (-not (Test-Path $nssmExe)) {
     if ($found) { $nssmExe = $found.FullName }
 }
 if (Test-Path $nssmExe) {
-    $nssmV = Get-CmdVersion -Exe $nssmExe -Args 'version' -WorkingDirectory (Split-Path $nssmExe)
+    $nssmV = Get-CmdVersion -Exe $nssmExe -ArgLine 'version' -WorkingDirectory (Split-Path $nssmExe)
     $f = Get-Item $nssmExe
     $out.nssm = @{ path = $nssmExe; version = $nssmV.stdout; size = $f.Length; sha256 = (Get-FileHash $nssmExe -Algorithm SHA256).Hash }
 }
@@ -123,7 +127,7 @@ $out.opencode = $ocList
 $asPath = 'C:\Users\pplx_svc\.agentsecrets\bin\agentsecrets.exe_3.4.0'
 if (Test-Path $asPath) {
     $f = Get-Item $asPath
-    $asV = Get-CmdVersion -Exe $asPath -Args '--version' -WorkingDirectory (Split-Path $asPath)
+    $asV = Get-CmdVersion -Exe $asPath -ArgLine '--version' -WorkingDirectory (Split-Path $asPath)
     $out.agentsecrets_cli = @{ path = $asPath; version = $asV.stdout; size = $f.Length; sha256 = (Get-FileHash $asPath -Algorithm SHA256).Hash }
 }
 $kcaPath = 'C:\Users\pplx_svc\.agentsecrets\bin\keychain-auth.exe'

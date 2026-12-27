@@ -234,6 +234,22 @@ function Invoke-StageVersions {
         if ($state -eq 'empty') { $empty++ }
         Write-Proto 'S3' ('field ' + $name + '=' + $state + ' present=' + $present)
     }
+    # Значения версий: присутствие поля не гарантирует значение. Прогоны 1-6
+    # клали в lock TIMEOUT/пустые строки, а гейт смотрел только присутствие
+    # полей (пустой счётчик empty считал null-поля, не значения). Теперь
+    # node/python/python_base/prefect/nssm обязаны иметь живое значение.
+    $verNames = @('node', 'python', 'prefect', 'nssm', 'agentsecrets_cli')
+    $gateNames = @('node', 'python', 'prefect', 'nssm')
+    $badVersions = @()
+    foreach ($name in $verNames) {
+        $v = Get-PropValue $doc $name
+        $ver = ''
+        if ($null -ne $v) { $ver = [string](Get-PropValue $v 'version') }
+        Write-Proto 'S3' ('version ' + $name + '=' + $ver)
+        if (($gateNames -contains $name) -and ([string]::IsNullOrWhiteSpace($ver) -or ($ver -eq 'TIMEOUT'))) {
+            $badVersions += $name
+        }
+    }
     $pbPresent = $doc.PSObject.Properties['python_base'] -ne $null
     $pbVersion = ''
     $pbAttempts = ''
@@ -243,6 +259,9 @@ function Invoke-StageVersions {
         $pbAttempts = Get-PropValue $pb 'attempts'
     }
     Write-Proto 'S3' ('python_base present=' + $pbPresent + ' version=' + $pbVersion + ' attempts=' + $pbAttempts)
+    if ($pbPresent -and (([string]::IsNullOrWhiteSpace([string]$pbVersion)) -or ($pbVersion -eq 'TIMEOUT'))) {
+        $badVersions += 'python_base'
+    }
     $ng = Get-PropValue $doc 'ngrok'
     $ngSha = ''
     $ngMissing = ''
@@ -251,7 +270,11 @@ function Invoke-StageVersions {
         $ngMissing = Get-PropValue $ng 'missing'
     }
     Write-Proto 'S3' ('ngrok found=' + ([bool]$ngSha) + ' missing=' + $ngMissing)
-    Write-Proto 'S3' ('summary fields=' + $fields.Count + ' empty=' + $empty)
+    if (-not $ngSha) { $badVersions += 'ngrok' }
+    Write-Proto 'S3' ('summary fields=' + $fields.Count + ' empty=' + $empty + ' bad_versions=' + ($badVersions -join ','))
+    if ($badVersions.Count -gt 0) {
+        return (New-Result $false 26 ('versions lock bad values: ' + ($badVersions -join ',')))
+    }
     return (New-Result $true 0 ('versions lock ok, empty fields: ' + $empty))
 }
 
