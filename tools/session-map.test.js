@@ -114,6 +114,15 @@ test('createRecord validates inputs and computes expiry', () => {
   assert.strictEqual(S.createRecord({ externalId: EXT, internalId: INTERNAL, owner: OWNER, ttlMinutes: 1.5, now: NOW }).code, 'invalid_ttl');
 });
 
+test('createRecord keeps a thread id only in its well formed form', () => {
+  const withThread = S.createRecord({ externalId: EXT, internalId: INTERNAL, owner: OWNER, ttlMinutes: 90, now: NOW, threadId: 'thr_0000000000000001' });
+  assert.strictEqual(withThread.ok, true);
+  assert.strictEqual(withThread.record.thread_id, 'thr_0000000000000001');
+  const withoutThread = S.createRecord({ externalId: EXT, internalId: INTERNAL, owner: OWNER, ttlMinutes: 90, now: NOW });
+  assert.strictEqual(withoutThread.record.thread_id, '');
+  assert.strictEqual(S.createRecord({ externalId: EXT, internalId: INTERNAL, owner: OWNER, ttlMinutes: 90, now: NOW, threadId: 'bad thread' }).code, 'invalid_thread_id');
+});
+
 test('name prefix is a hint and disappears when the name is changed', () => {
   const built = S.buildName('invoice-check', 'monthly run');
   assert.strictEqual(built, 'process:invoice-check - monthly run');

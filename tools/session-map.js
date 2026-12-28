@@ -108,6 +108,8 @@ function createRecord(input) {
   if (!isId(externalId)) { return { ok: false, code: 'invalid_session_id', reason: 'external session id is not well formed' }; }
   if (internalId.length === 0 || internalId.length > 128) { return { ok: false, code: 'invalid_internal_id', reason: 'internal session id is empty or too long' }; }
   if (!isOwner(owner)) { return { ok: false, code: 'invalid_owner', reason: 'owner must be a 12 char lowercase hex token fingerprint' }; }
+  const threadId = typeof i.threadId === 'string' ? i.threadId.trim() : '';
+  if (threadId && !isId(threadId)) { return { ok: false, code: 'invalid_thread_id', reason: 'thread id is not well formed' }; }
   if (!Number.isInteger(ttl) || ttl < TTL_MIN || ttl > TTL_MAX) { return { ok: false, code: 'invalid_ttl', reason: 'ttl must be an integer from 1 to 1440 minutes' }; }
 
   const record = {
@@ -118,7 +120,8 @@ function createRecord(input) {
     expires: new Date(now.getTime() + ttl * 60000).toISOString(),
     state: 'open',
     name: typeof i.name === 'string' ? i.name.slice(0, 200) : '',
-    process: (typeof i.process === 'string' && PROCESS_RE.test(i.process)) ? i.process : ''
+    process: (typeof i.process === 'string' && PROCESS_RE.test(i.process)) ? i.process : '',
+    thread_id: threadId
   };
   return { ok: true, record: record };
 }

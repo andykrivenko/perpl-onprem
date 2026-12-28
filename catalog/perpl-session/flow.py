@@ -54,6 +54,7 @@ if __name__ == "__main__" and "--engine" in sys.argv:
 
 
 PROCESS_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+THREAD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
 NAME_MAX = 200
 
 
@@ -72,8 +73,21 @@ def name_fields(name, process):
     return n, p
 
 
+def thread_field(thread_id):
+    """Проверка идентификатора беседы до записи в реестр сессий.
+
+    Идентификатор беседы приходит из запроса и хранится в записи сессии, чтобы
+    возврат результата мог сверить его с реестром. Здесь проверяется только
+    форма: пустое значение допустимо, кривое — нет.
+    """
+    t = (thread_id or "").strip()
+    if t and not THREAD_RE.match(t):
+        raise ValueError("недопустимая форма идентификатора беседы: " + t)
+    return t
+
+
 @flow(name="perpl-session-create", retries=2, retry_delay_seconds=15)
-def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int = 0, task_id: str = "", directory: str = "", name: str = "", process: str = ""):
+def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int = 0, task_id: str = "", directory: str = "", name: str = "", process: str = "", thread_id: str = ""):
     log = get_run_logger()
     owner = (owner or "").strip()
     if not owner:
@@ -87,6 +101,7 @@ def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int =
         raise ValueError("недопустимый лимит")
     try:
         name, process = name_fields(name, process)
+        thread_id = thread_field(thread_id)
     except ValueError as e:
         log.error("отказ: " + str(e))
         raise
@@ -109,6 +124,7 @@ def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int =
         "state": "open",
         "name": name,
         "process": process,
+        "thread_id": thread_id,
     }
     os.makedirs(REG, exist_ok=True)
     with open(os.path.join(REG, sid + ".json"), "w", encoding="utf-8") as f:
