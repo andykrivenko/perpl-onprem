@@ -1,0 +1,198 @@
+import os, json, time, calendar, hashlib, shutil, subprocess, urllib.request, urllib.error
+from prefect import flow
+ROOT = "C:/Perpl_onprem"
+MAN = ROOT + "/state/params/limiter-watchdog-manifest.json"
+LG = ROOT + "/state/params/limiter-last-good.json"
+STF = ROOT + "/state/ops/limiter-watchdog-state.json"
+JRN = ROOT + "/state/ops/limiter-watchdog.jsonl"
+ALM = ROOT + "/state/ops/limiter-watchdog-alarm.txt"
+DRY = ROOT + "/state/ops/watchdog-dryrun.flag"
+LIVE = ROOT + "/tools/mcp-limit.js"
+NODE = ROOT + "/releases/node/node-v22.24.0-win-x64/node.exe"
+NSSM = ROOT + "/tools/nssm.exe"
+POL = ROOT + "/state/params/access-policy.json"
+TPOL = ROOT + "/state/tmp/watchdog-test-policy.json"
+TACC = ROOT + "/state/tmp/watchdog-test-access.jsonl"
+PING = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+def esc(s):
+    return str(s).encode("unicode_escape").decode("ascii")
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest().upper()
+def now_s():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def ts_sec(s):
+    try:
+        return calendar.timegm(time.strptime(str(s), "%Y-%m-%dT%H:%M:%SZ"))
+    except Exception:
+        return 0
+def http(method, url, body=None, timeout=4, ua="perpl-watchdog-1"):
+    r = urllib.request.Request(url, data=(body.encode("utf-8") if body is not None else None), method=method)
+    r.add_header("Content-Type", "application/json")
+    r.add_header("User-Agent", ua)
+    try:
+        resp = urllib.request.urlopen(r, timeout=timeout)
+        return resp.status, resp.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "ignore")
+    except Exception as e:
+        return 0, "EXC " + str(e)[:70]
+def syntax(p):
+    r = subprocess.run(NODE + " --check " + p, shell=True, capture_output=True)
+    return r.returncode
+def testport(src):
+    try:
+        pol = json.loads(open(POL, "r", encoding="utf-8").read())
+        open(TPOL, "w", encoding="utf-8", newline="").write(json.dumps(pol, ensure_ascii=False, indent=2))
+    except Exception as e:
+        return False, "policy_copy_fail"
+    for p in [TACC]:
+        if os.path.isfile(p):
+            os.remove(p)
+    env = os.environ.copy()
+    env["LIMIT_LISTEN"] = "8098"
+    env["LIMIT_UPSTREAM_PORT"] = "8100"
+    env["LIMIT_POLICY"] = TPOL
+    env["LIMIT_ACCESS_JOURNAL"] = TACC
+    env["LIMIT_MARK_JOURNAL"] = TACC
+    pr = subprocess.Popen([NODE, src], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    up = False
+    for i in range(20):
+        time.sleep(0.5)
+        c, b = http("GET", "http://127.0.0.1:8098/__limit/health", None, 2)
+        if c == 200:
+            up = True
+            break
+    if not up:
+        pr.terminate()
+        return False, "not_started"
+    c1, b1 = http("GET", "http://127.0.0.1:8098/__limit/health", None, 3)
+    c2, b2 = http("POST", "http://127.0.0.1:8098/mcp", PING, 4)
+    okh = (c1 == 200)
+    okd = (c2 == 403 and "-32003" in b2)
+    pr.terminate()
+    try:
+        pr.wait(timeout=8)
+    except Exception:
+        pass
+    return (okh and okd), "health=" + str(c1) + " deny=" + str(c2)
+def pick_copy(lg):
+    for r in reversed(lg.get("records", [])):
+        src = ROOT + "/" + str(r.get("source"))
+        if os.path.isfile(src) and sha(src) == str(r.get("sha256")):
+            return src, r
+    return None, None
+def do_restore(dry, stamp):
+    lg = json.loads(open(LG, "r", encoding="utf-8").read())
+    src, rec = pick_copy(lg)
+    if src is None:
+        return "no_verified_copy", ""
+    stage = ROOT + "/state/tmp/watchdog-restore-cand.js"
+    shutil.copy2(src, stage)
+    if sha(stage) != str(rec.get("sha256")):
+        return "stage_mismatch", os.path.basename(src)
+    if syntax(stage) != 0:
+        return "copy_syntax_fail", os.path.basename(src)
+    okp, det = testport(stage)
+    if not okp:
+        return "test_port_fail:" + det, os.path.basename(src)
+    if dry:
+        return "dryrun_ok", os.path.basename(src) + " " + det
+    bak = ROOT + "/tools/mcp-limit.js.bak-watchdog-" + stamp
+    shutil.copy2(LIVE, bak)
+    if sha(bak) != sha(LIVE):
+        return "backup_fail", os.path.basename(bak)
+    shutil.copy2(stage, LIVE)
+    if sha(LIVE) != str(rec.get("sha256")):
+        shutil.copy2(bak, LIVE)
+        return "copy_mismatch_reverted", os.path.basename(bak)
+    if syntax(LIVE) != 0:
+        shutil.copy2(bak, LIVE)
+        return "syntax_fail_reverted", os.path.basename(bak)
+    subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+    d = None
+    for i in range(12):
+        time.sleep(1)
+        c, b = http("GET", "http://127.0.0.1:8099/__limit/health", None, 3)
+        if c == 200:
+            try:
+                d = json.loads(b)
+                break
+            except Exception:
+                pass
+    ua = "perpl-wdrestore-" + stamp
+    c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 5, ua)
+    good = (d is not None) and (d.get("ok") is True) and (c2 == 403) and ("-32003" in b2)
+    if not good:
+        shutil.copy2(bak, LIVE)
+        subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+        return "restore_failed_reverted", os.path.basename(bak)
+    subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
+    return "restore_applied", os.path.basename(src)
+@flow
+def perpl_limiter_watchdog():
+    man = json.loads(open(MAN, "r", encoding="utf-8").read())
+    st = {"consecutive": 0, "cycles": 0, "restores": []}
+    if os.path.isfile(STF):
+        try:
+            st = json.loads(open(STF, "r", encoding="utf-8").read())
+        except Exception:
+            pass
+    checks = []
+    ok = True
+    c1, b1 = http("GET", "http://127.0.0.1:8099/__limit/health", None, 4)
+    h_ok = False
+    mode = ""
+    if c1 == 200:
+        try:
+            d = json.loads(b1)
+            h_ok = (d.get("ok") is True) and ("mode" in d) and ("policy_mode" in d)
+            mode = str(d.get("mode"))
+        except Exception:
+            h_ok = False
+    checks.append({"id": "health", "status": c1, "ok": h_ok})
+    if not h_ok:
+        ok = False
+    c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 4)
+    d_ok = (c2 == 403) and ("-32003" in b2)
+    checks.append({"id": "deny_path", "status": c2, "ok": d_ok})
+    if not d_ok:
+        ok = False
+    lsha = sha(LIVE)
+    lg = json.loads(open(LG, "r", encoding="utf-8").read())
+    match = any(str(r.get("sha256")) == lsha for r in lg.get("records", []))
+    st["consecutive"] = 0 if ok else int(st.get("consecutive", 0)) + 1
+    st["cycles"] = int(st.get("cycles", 0)) + 1
+    ts = now_s()
+    action = "none"
+    detail = ""
+    thr = int(man.get("consecutive_failures_to_restore", 3))
+    if (not ok) and st["consecutive"] >= thr:
+        if man.get("restore_enabled") is not True:
+            action = "alarm_only_restore_disabled"
+        else:
+            nowx = ts_sec(ts)
+            rs = [t for t in st.get("restores", []) if ts_sec(t) > nowx - 3600]
+            per15 = len([t for t in rs if ts_sec(t) > nowx - 900])
+            if per15 >= 1 or len(rs) >= 2:
+                action = "alarm_anti_oscillation"
+            else:
+                dry = os.path.isfile(DRY)
+                act, detail = do_restore(dry, time.strftime("%Y%m%d-%H%M%S", time.gmtime()))
+                action = act
+                if act in ("restore_applied", "dryrun_ok"):
+                    st.setdefault("restores", []).append(ts)
+        try:
+            open(ALM, "a", encoding="utf-8", newline="").write(ts + " consecutive=" + str(st["consecutive"]) + " action=" + action + " detail=" + detail + chr(10))
+        except Exception:
+            pass
+    st["last_ts"] = ts
+    st["last_status"] = "ok" if ok else "fail"
+    st["last_live_sha"] = lsha
+    rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
+    with open(JRN, "a", encoding="utf-8", newline="") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
+    open(STF, "w", encoding="utf-8", newline="").write(json.dumps(st, ensure_ascii=False, indent=2))
+    print("WD cycle=" + str(st["cycles"]) + " status=" + rec["status"] + " consec=" + str(st["consecutive"]) + " match=" + str(match) + " action=" + action + " restore_enabled=" + str(rec["restore_enabled"]) + " dry=" + str(rec["dryrun"]))
+    print("RESULT " + ("ok" if ok else "fail"))
+if __name__ == "__main__":
+    perpl_limiter_watchdog()
