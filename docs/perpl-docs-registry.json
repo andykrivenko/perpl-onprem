@@ -604,6 +604,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-etap7-4-dokumenty",
+      "file": "perpl-etap7-4-dokumenty.md",
+      "title": "Этап 7.4: документы и песочница",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 29175,
+      "sha256": "E96F321A388717C9753D3430EE46C45330BFAAEEB68E4DFED98FF420721177F5",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
