@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.server
 import importlib.util
+import os
 import random
 import string
 import sys
@@ -17,13 +18,18 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-LEVELS = {"unit", "integration"}
+LEVELS = {"unit", "integration", "quality"}
+
+# DeepEval читает это при импорте: без телеметрии, .env и записи своих файлов.
+os.environ.update(DEEPEVAL_TELEMETRY_OPT_OUT="1", DEEPEVAL_DISABLE_DOTENV="1",
+                  DEEPEVAL_FILE_SYSTEM="READ_ONLY")
+os.environ.pop("CONFIDENT_API_KEY", None)
 
 
 def pytest_collection_modifyitems(items):
     bad = [i.nodeid for i in items if len(LEVELS & {m.name for m in i.iter_markers()}) != 1]
     if bad:
-        raise pytest.UsageError("нужна ровно одна метка unit или integration: " + ", ".join(bad))
+        raise pytest.UsageError("нужна ровно одна метка unit, integration или quality: " + ", ".join(bad))
 
 
 @pytest.fixture

@@ -1,0 +1,3 @@
+# Необязательный слой quality; ставить в отдельное окружение: меняет версии click и rich.
+-r requirements.txt
+deepeval==4.3.7

@@ -1,11 +1,12 @@
 """cred-scan: Gitleaks и TruffleHog, живость ключей, отсутствие ключей в отчёте.
 
 Интеграционные тесты запускают настоящие сканеры, а роль GitHub играет
-локальный сервис. Если сканеров нет, тест падает, а не пропускается:
+локальный сервис. Если сканеры не установлены, эти тесты пропускаются с причиной:
     python catalog/cred-scan/cred_scan_scanners.py install
 """
 import os
 import re
+import shutil
 
 import pytest
 
@@ -22,7 +23,17 @@ def cred_scan(load_module, repo_root, monkeypatch):
 
 
 @pytest.fixture
-def with_github(cred_scan, http_status, monkeypatch):
+def installed_scanners(cred_scan):
+    """Пропустить тест, если сканера нет. Неверный путь в PERPL_*_BIN — это отказ."""
+    missing = [name for name, spec in cred_scan.scanners.load_config()["scanners"].items()
+               if not os.environ.get(spec["bin_env"], "").strip() and not shutil.which(name)]
+    if missing:
+        pytest.skip("не установлены сканеры: " + ", ".join(missing)
+                    + "; команда: python catalog/cred-scan/cred_scan_scanners.py install")
+
+
+@pytest.fixture
+def with_github(cred_scan, installed_scanners, http_status, monkeypatch):
     """Подменить GitHub локальным сервисом с заданным кодом ответа."""
     def use(code):
         url = http_status(code)
