@@ -36,6 +36,7 @@ catalog/as-seed/
 catalog/cred-scan/
 catalog/perpl-asbackup-wire/
 catalog/perpl-asdoctor/
+catalog/perpl-catalogguard/
 catalog/perpl-engsvc/
 catalog/perpl-filehash/
 catalog/perpl-guardcheck/

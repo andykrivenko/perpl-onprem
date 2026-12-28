@@ -184,3 +184,22 @@ test('refusal journal rotates instead of growing without a limit', () => {
   assert.ok(rotated.indexOf(TOKEN_RUN) < 0, 'rotated file must not keep token values');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('example policy from config is loadable and keeps refusal by default', () => {
+  const file = path.join(__dirname, '..', 'config', 'policy.example.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const pol = P.normalize(raw);
+  assert.strictEqual(P.isActive(pol), true);
+  assert.strictEqual(pol.rules.length, raw.rules.length);
+  const keys = Object.keys(pol.identities);
+  assert.ok(keys.length >= 3, 'example carries all three levels');
+  keys.forEach(function (k) {
+    assert.ok(/^([0-9a-f])\1{11}$/.test(k), 'example identity keys are placeholders, not real fingerprints: ' + k);
+  });
+  const unknown = P.decide({ token: TOKEN_PRODUCT, tool: 'any_tool', object: 'any_object', step: '' }, pol);
+  assert.strictEqual(unknown.allow, false);
+  assert.strictEqual(unknown.code, 'unknown_identity');
+  const deny = pol.rules.findIndex(function (r) { return r.level === 'author' && r.allow === false; });
+  const allow = pol.rules.findIndex(function (r) { return r.level === 'author' && r.allow === true; });
+  assert.ok(deny >= 0 && allow > deny, 'specific deny rule goes before the general allow rule');
+});

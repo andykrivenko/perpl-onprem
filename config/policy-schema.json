@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem bridge policy",
+  "description": "Access policy of the bridge limiter (tools/bridge-policy.js, stage 7.1). Values only, no secrets: identities are keyed by the 12 hex prefix of sha256 of the bearer token, so the token itself never appears here. Read by the bridge only when LIMIT_POLICY_MODE=enforce; with the flag off this file is ignored. Decision order: the identity is looked up by token fingerprint, its level and step order are checked, then the first rule whose level, tool, object and step all match decides. No matching rule means refusal: the default is deny and it is not configurable. A rule field that is absent, empty or '*' matches any value; there is no glob syntax. Keys and text are ASCII. Disabling enforcement, or a policy file with no rules, means refusal on every call rather than a silent pass, so the file must be complete before the flag is switched on.",
+  "type": "object",
+  "required": [
+    "version",
+    "identities",
+    "rules"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Policy format version. Version 1 is the only one the bridge reads."
+    },
+    "identities": {
+      "type": "object",
+      "description": "Known callers, keyed by token fingerprint: the first 12 lowercase hex characters of sha256 of the bearer token value. A caller whose fingerprint is not listed is refused with code unknown_identity.",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[0-9a-f]{12}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human readable name of the caller, for the journals only. Never used for a decision."
+          },
+          "level": {
+            "enum": [
+              "product",
+              "author",
+              "run"
+            ],
+            "description": "Access level of the caller. Rules are matched by this level, so one identity cannot use the rules of another level."
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Allowed process steps in their required order. When present, a call with a step outside this list is refused, and a call whose previous step is known must follow it directly. When absent, step order is not restricted for this identity."
+          },
+          "description": {
+            "type": "string",
+            "description": "Free note about the caller, for example which service holds the token."
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Rules in decision order: the first rule whose level, tool, object and step all match the call decides it. A later rule never overrides an earlier one, so specific rules go before general ones.",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "allow"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "enum": [
+              "product",
+              "author",
+              "run"
+            ],
+            "description": "Access level this rule applies to."
+          },
+          "tool": {
+            "type": "string",
+            "description": "Tool name of the call, exactly as it arrives in params.name. Absent, empty or '*' matches any tool."
+          },
+          "object": {
+            "type": "string",
+            "description": "Object of the call, taken from arguments.path or arguments.object. Absent, empty or '*' matches any object."
+          },
+          "step": {
+            "type": "string",
+            "description": "Process step of the call, taken from arguments.step. Absent, empty or '*' matches any step."
+          },
+          "allow": {
+            "type": "boolean",
+            "description": "True allows the call, false refuses it with the code denied."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Reason written to the refusal journal and returned to the caller. Required for a refusal rule in practice: without it the caller sees a generic text."
+          }
+        }
+      }
+    },
+    "default": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "const": false,
+          "description": "Always false. The bridge never allows a call that matches no rule, so this field only documents the behaviour."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Refusal reason when no rule matches. Defaults to the built-in text of the bridge when absent."
+        }
+      },
+      "description": "Behaviour when no rule matches. Refusal is fixed: this section can only change the wording."
+    }
+  }
+}

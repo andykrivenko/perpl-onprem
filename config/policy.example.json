@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "identities": {
+    "aaaaaaaaaaaa": {
+      "name": "product owner",
+      "level": "product",
+      "description": "Placeholder fingerprint. Replace with the first 12 hex of sha256 of the real bearer token before switching enforcement on."
+    },
+    "bbbbbbbbbbbb": {
+      "name": "author",
+      "level": "author",
+      "description": "Placeholder fingerprint. Replace with the first 12 hex of sha256 of the real bearer token before switching enforcement on."
+    },
+    "cccccccccccc": {
+      "name": "run",
+      "level": "run",
+      "steps": [
+        "plan",
+        "deploy",
+        "verify"
+      ],
+      "description": "Placeholder fingerprint. Step order is fixed for this identity: plan, then deploy, then verify."
+    }
+  },
+  "rules": [
+    {
+      "level": "product",
+      "allow": true,
+      "reason": "product owner may call any tool on any object"
+    },
+    {
+      "level": "author",
+      "object": "C:/Perpl_onprem/state/params/secrets.json",
+      "allow": false,
+      "reason": "the secrets file is not callable through the bridge"
+    },
+    {
+      "level": "author",
+      "allow": true,
+      "reason": "author may call any tool except the objects denied above"
+    },
+    {
+      "level": "run",
+      "tool": "run_step",
+      "step": "deploy",
+      "allow": true,
+      "reason": "run may deploy a step"
+    },
+    {
+      "level": "run",
+      "step": "publish",
+      "allow": false,
+      "reason": "publishing is not allowed for the run level"
+    }
+  ],
+  "default": {
+    "allow": false,
+    "reason": "denied by default: no rule matches this identity, tool, object and step"
+  }
+}
