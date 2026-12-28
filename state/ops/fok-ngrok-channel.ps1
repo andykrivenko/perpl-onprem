@@ -62,8 +62,11 @@ if (-not (Test-Path -LiteralPath $exe)) {
     if (-not $dlOk) {
         Say 'falling back to the stack repository copy'
         if ([string]::IsNullOrWhiteSpace($GitHubToken)) { Fail 'direct download failed and no GitHub token was given: rerun the command with -GitHubToken' }
-        Invoke-WebRequest -Uri 'https://api.github.com/repos/andykrivenko/perpl-onprem/contents/ngrok/ngrok-v3-stable-windows-amd64.zip' -Headers @{Authorization=('Bearer ' + $GitHubToken); Accept='application/vnd.github.raw'} -OutFile $zip -UseBasicParsing
+        Invoke-WebRequest -Uri 'https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip' -Headers @{Authorization=('Bearer ' + $GitHubToken)} -OutFile $zip -UseBasicParsing
     }
+    $expectedSha256 = 'B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7'
+    $actualSha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    if ($actualSha256 -ne $expectedSha256) { Fail ('ngrok archive sha256 mismatch: expected ' + $expectedSha256 + ' got ' + $actualSha256) }
     Expand-Archive -LiteralPath $zip -DestinationPath $base -Force
     if (-not (Test-Path -LiteralPath $exe)) { Fail 'ngrok.exe missing after unpack' }
 }

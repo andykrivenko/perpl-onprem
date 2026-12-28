@@ -1,14 +1,54 @@
-
 # AgentSecrets environment files
 .env
 .env.development
 .env.staging
 .env.production
 
-# Двоичные файлы сканеров (ставятся cred_scan_scanners.py install) и кэши
+# Двоичные файлы сканеров (ставятся cred_scan_scanners.py install)
 tools/gitleaks
 tools/gitleaks.exe
 tools/trufflehog
 tools/trufflehog.exe
-__pycache__/
+
+# Python / Node / OS artifacts
 .pytest_cache/
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+logs/
+*.log
+*.bak
+
+# Diagnostic/debug flow series (must not enter git)
+catalog/perpl-binid*/
+catalog/perpl-hbc*/
+catalog/perpl-hbw*/
+catalog/perpl-mon*/
+catalog/perpl-key-loc*/
+catalog/perpl-t5*/
+catalog/perpl-t6*/
+catalog/perpl-matrix*/
+catalog/perpl-wd*/
+
+# Temporary files, probes, and base64 dumps
+*.b64
+*.tmp
+out*.txt
+spec*.json
+probe_perm.txt
+del_junk.py
+child.ps1
+
+# Applied configs and runtime node state (keep templates in bootstrap/)
+config/ngrok-policy.yml
+config/opencode.jsonc
+state/ops/fok-ngrok-endpoint.txt
+state/ops/fok-public-endpoint.txt
+
+# Binaries and archives (use GitHub Releases + releases/manifest.json)
+*.exe
+*.dll
+*.zip
+ngrok/ngrok-v3-stable-windows-amd64.zip
+tools/nssm.exe
