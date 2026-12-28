@@ -170,3 +170,26 @@ test('refusal journal stores a digest, not the session id, and rotates past the 
   assert.strictEqual(S.journalRefusal(jp, d, { now: NOW, maxBytes: 16 }), true);
   assert.strictEqual(fs.existsSync(jp + '.1'), true);
 });
+
+test('routing hint comes from the name first and from the record second', () => {
+  const byName = S.routingHint(rec({ name: 'process:invoice-check - monthly run', process: 'other-process' }), ['invoice-check']);
+  assert.strictEqual(byName.process, 'invoice-check');
+  assert.strictEqual(byName.source, 'name');
+  assert.strictEqual(byName.allowed, true);
+  const byRecord = S.routingHint(rec({ name: 'renamed by hand', process: 'invoice-check' }), ['invoice-check']);
+  assert.strictEqual(byRecord.process, 'invoice-check');
+  assert.strictEqual(byRecord.source, 'record');
+  const none = S.routingHint(rec({ name: 'renamed by hand', process: '' }), ['invoice-check']);
+  assert.strictEqual(none.process, null);
+  assert.strictEqual(none.source, 'none');
+  assert.strictEqual(none.allowed, false);
+  assert.strictEqual(S.routingHint(rec({ name: 'process:payments - run' }), ['invoice-check']).allowed, false);
+});
+
+test('the session decision never reads the name', () => {
+  const withForeignName = S.decide({ externalId: EXT, owner: OWNER, now: NOW, registry: registryWith(rec({ name: 'process:payments - run' })) });
+  assert.strictEqual(withForeignName.action, 'continue');
+  assert.strictEqual(withForeignName.refusal, undefined);
+  const foreignOwner = S.decide({ externalId: EXT, owner: OTHER, now: NOW, registry: registryWith(rec({ name: 'process:invoice-check - run', process: 'invoice-check' })) });
+  assert.strictEqual(foreignOwner.code, 'foreign_session');
+});

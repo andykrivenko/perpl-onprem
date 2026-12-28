@@ -117,7 +117,8 @@ function createRecord(input) {
     created: now.toISOString(),
     expires: new Date(now.getTime() + ttl * 60000).toISOString(),
     state: 'open',
-    name: typeof i.name === 'string' ? i.name.slice(0, 200) : ''
+    name: typeof i.name === 'string' ? i.name.slice(0, 200) : '',
+    process: (typeof i.process === 'string' && PROCESS_RE.test(i.process)) ? i.process : ''
   };
   return { ok: true, record: record };
 }
@@ -140,6 +141,23 @@ function parseName(name) {
 }
 
 // Duplicate delivery of one request id must not create a second turn.
+// The routing hint is read from the name prefix first and from the registry
+// record second. It says which process the session suggests; it never says what
+// the caller may do. decide() does not read the name at all.
+function routingHint(record, allowedProcesses) {
+  const r = record && typeof record === 'object' ? record : {};
+  const allowed = Array.isArray(allowedProcesses) ? allowedProcesses.filter(function (x) { return typeof x === 'string'; }) : [];
+  const parsed = parseName(r.name);
+  const fromName = parsed.hint ? parsed.process : null;
+  const fromRecord = (typeof r.process === 'string' && PROCESS_RE.test(r.process)) ? r.process : null;
+  const processName = fromName || fromRecord;
+  return {
+    process: processName,
+    source: fromName ? 'name' : (fromRecord ? 'record' : 'none'),
+    allowed: processName ? allowed.indexOf(processName) >= 0 : false
+  };
+}
+
 function isDuplicate(seen, requestId) {
   if (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 128) { return false; }
   return !!(seen && typeof seen === 'object' && seen[requestId] === true);
@@ -234,6 +252,7 @@ module.exports = {
   createRecord,
   buildName,
   parseName,
+  routingHint,
   isDuplicate,
   rememberRequest,
   recordPath,
