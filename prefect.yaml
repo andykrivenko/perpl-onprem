@@ -14,12 +14,6 @@ deployments:
       name: default
     tags: [prod, security]
 
-  - name: perpl-guardcheck
-    entrypoint: catalog/perpl-guardcheck/flow.py:main
-    work_pool:
-      name: default
-    tags: [prod, ops]
-
   - name: perpl-heartbeat
     entrypoint: catalog/perpl-heartbeat/flow.py:perpl_heartbeat
     work_pool:
