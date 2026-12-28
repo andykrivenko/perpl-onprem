@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "example-session-document",
+      "scope": "session",
+      "owner": "owner_placeholder",
+      "session": "SESSION_ID_PLACEHOLDER",
+      "source": "upload",
+      "version": "1.0.0",
+      "retention_days": 7,
+      "access": ["owner_placeholder"]
+    },
+    {
+      "id": "example-library-document",
+      "scope": "library",
+      "owner": "owner_placeholder",
+      "session": null,
+      "source": "agent",
+      "version": "1.0.0",
+      "retention_days": 365,
+      "access": ["all"]
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem document registry",
+  "description": "Registry of documents (plan stage 7.4). A document is a file plus a registry record; the record carries exactly the metadata the plan names: owner, session, source, version, retention, access, plus the document id and the scope that decides which catalog holds it. No other field is allowed: an undeclared field must break validation instead of being ignored. There is no path field on purpose: the scope is the access boundary, a session document lives in the catalog of its session and a library document in the library catalog, so the catalog cannot be chosen by the record. Access is checked by identity and level before the file is read, that rule is enforced by the access guard, not by this schema.",
+  "type": "object",
+  "required": ["version", "documents"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Registry version. Bumped when the set of required fields changes.",
+      "const": 1
+    },
+    "documents": {
+      "description": "Document records. A document that is not listed here is not served: absence is the only way to withdraw a document, so there is no visible flag to forget.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/document" }
+    }
+  },
+  "definitions": {
+    "document": {
+      "type": "object",
+      "required": [
+        "id",
+        "scope",
+        "owner",
+        "session",
+        "source",
+        "version",
+        "retention_days",
+        "access"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Document identifier, lowercase, unique inside the registry.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+        },
+        "scope": {
+          "description": "Session documents belong to one session only; library documents outlive the conversation and are served by rule in every session.",
+          "enum": ["session", "library"]
+        },
+        "owner": {
+          "description": "Identity that owns the document. Access is checked against this identity, never against a search filter.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+        },
+        "session": {
+          "description": "Session the document belongs to. Required for a session document, null for a library document: a library document that names a session would blur the boundary between the two scopes.",
+          "type": ["string", "null"],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+        },
+        "source": {
+          "description": "Where the document came from: an upload, an agent on the stack, a link. Named, not a free text description.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{1,63}$"
+        },
+        "version": {
+          "description": "Document version, numeric and dotted so that a newer version can be compared with an older one.",
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+){0,2}$"
+        },
+        "retention_days": {
+          "description": "Retention in days counted from the moment the session closes. Zero means the document is deleted when the session closes; a positive number means it is kept for that many days and then deleted. Time is supplied to the retention decision from outside, this number carries no clock.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "access": {
+          "description": "Who may read the document, by identity name. The special value all is allowed for library documents only: a session document that any identity could read would break the session boundary.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(all|[a-z][a-z0-9_-]{1,31})$"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "scope": { "const": "session" } }, "required": ["scope"] },
+          "then": {
+            "properties": {
+              "session": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+              },
+              "access": {
+                "items": { "not": { "const": "all" } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "scope": { "const": "library" } }, "required": ["scope"] },
+          "then": {
+            "properties": {
+              "session": { "type": "null" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
