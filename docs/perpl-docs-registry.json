@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.19",
-  "generated": "2026-12-28T23:35:28Z",
+  "registry_version": "2.25.20",
+  "generated": "2026-12-28T23:39:01Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -704,6 +704,21 @@
         "accepted_by": "perpl_onprem",
         "evidence": "Живая сверка архитектором коммитов 4e212df, 3b45b32, a17ef41, 2bcff5e, cb75132, c9cc5ce: гейт ok 46 документов 0 замечаний, оба задания ворот зелёные, node 287, pytest 143, отпечатки сверены"
       }
+    },
+    {
+      "id": "perpl-etap8-inventarizaciya-ustanovshchika",
+      "file": "perpl-etap8-inventarizaciya-ustanovshchika.md",
+      "title": "Этап 8: инвентаризация установщика — модули каталога, пустые папки и восемь критериев",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": null,
+      "size": 28809,
+      "sha256": "F9857E63972F029986F5DAE24C59A6961D1061C79A847752AF6C175E32C0511C",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
