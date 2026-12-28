@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "links": [
+    {
+      "id": "perpl-plan-index",
+      "document": "perpl-plan-dovodki-laptop2",
+      "kind": "document",
+      "target": "perpl-docs-index",
+      "version": "2.12.42",
+      "title": "Оглавление документов стека"
+    },
+    {
+      "id": "perpl-plan-prefect-artifacts",
+      "document": "perpl-plan-dovodki-laptop2",
+      "kind": "url",
+      "target": "https://www.prefect.io/docs/v3/concepts/artifacts",
+      "title": "Artifacts, Prefect"
+    }
+  ]
+}

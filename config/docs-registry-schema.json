@@ -1,0 +1,210 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem stack documents registry",
+  "description": "Registry of stack documents (plan stage 7.7): one record per document with identifier, version, owner, access, retention, links and acceptance. The registry is the machine-readable copy of the index and the source the release gate reads. A document that is not listed here is not a stack document, so absence is the way to withdraw one and there is no flag to forget. No other field is allowed: an undeclared field must break validation instead of being ignored, because the registry already drifted once into three different field sets. Two fields are optional on purpose and both are strict when present: source, because the origin of a document registered before this rule must not be invented, and the snapshot pair, because a document that is a snapshot of node state carries the moment and the source of that snapshot. A document version is not a process version and not a deployment version: the three are separate subjects and never share one number.",
+  "type": "object",
+  "required": ["registry_version", "generated", "catalog", "index", "changelog", "rule", "documents"],
+  "additionalProperties": false,
+  "properties": {
+    "registry_version": {
+      "description": "Registry layout version. Bumped when the set of required fields changes.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "generated": {
+      "description": "Moment this registry file was generated, UTC, seconds precision.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "catalog": {
+      "description": "Catalog that holds the documents. The catalog is the boundary: a record names a file inside it, never a path outside.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "index": {
+      "description": "Index file name inside the catalog. The index is the human-readable copy of this registry and lives under version control.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*\\.md$"
+    },
+    "changelog": {
+      "description": "Changelog file name inside the catalog. A version without an entry here does not pass the release gate.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*\\.md$"
+    },
+    "rule": {
+      "description": "The rule this registry enforces, written out so the file explains itself.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "documents": {
+      "description": "Document records. Identifiers and file names are unique: two records for one document would give one document two versions.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/document" }
+    }
+  },
+  "definitions": {
+    "date": {
+      "description": "Calendar date, UTC.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "moment": {
+      "description": "Date, or date with time to the second in UTC when the moment is known. A recorded moment is not narrowed to a day by validation.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?$"
+    },
+    "version": {
+      "description": "Semantic version of the document: major, minor, patch.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "login": {
+      "description": "Identity of a person in the stack: lowercase login.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+    },
+    "acceptance": {
+      "description": "Record of an accepted version (plan stage 7.7): the version that was accepted, when, by whom and on what evidence. Acceptance is not a self-report of the author: the author of a change is the working session, the acceptor is the architect, and the evidence is what the acceptor checked. A record whose version differs from the document version is a defect, and the checker rejects it: an approval of another version must not pass as an approval of this one.",
+      "type": "object",
+      "required": ["version", "date", "accepted_by", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/definitions/version" },
+        "date": { "$ref": "#/definitions/moment" },
+        "accepted_by": { "$ref": "#/definitions/login" },
+        "evidence": {
+          "description": "What the acceptor checked: a commit, a live comparison, a run. Free text, kept short.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "source": {
+      "description": "Where the document came from: a plan section, another registered document, or a measurement taken on a node. The reference points at the concrete place, not at a whole file, so a reader can check the origin instead of trusting the record.",
+      "type": "object",
+      "required": ["kind", "ref"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "Kind of the origin. plan means a line of a plan document, document means another registered document, node means a state or command output taken on a node.",
+          "type": "string",
+          "enum": ["plan", "document", "node"]
+        },
+        "ref": {
+          "description": "For plan: path and line, for example docs/perpl-plan-dovodki-laptop2.md#L548. For document: the identifier of a registered document. For node: the path or command that produced the measurement.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "document" } }, "required": ["kind"] },
+          "then": { "properties": { "ref": { "pattern": "^[a-z0-9][a-z0-9-]{2,63}$" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "plan" } }, "required": ["kind"] },
+          "then": { "properties": { "ref": { "pattern": "^[^ ]+#L[0-9]+$" } } }
+        }
+      ]
+    },
+    "document": {
+      "type": "object",
+      "required": ["id", "file", "title", "version", "registered", "revised", "size", "sha256", "owner", "access", "retention", "links", "acceptance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Document identifier: lowercase, stable, used by links and by the index. A renamed file keeps its identifier.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+        },
+        "file": {
+          "description": "File name inside the catalog, without directories. Markdown, JSON and PowerShell documents are all allowed: a script that is a document is registered like any other.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*\\.(md|json|ps1)$"
+        },
+        "title": {
+          "description": "Human-readable title, the same one the index shows.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": { "$ref": "#/definitions/version" },
+        "registered": {
+          "description": "Date the document was first registered.",
+          "$ref": "#/definitions/date"
+        },
+        "revised": {
+          "description": "Date or moment of the last accepted revision, null when the document was never revised.",
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/definitions/moment" }
+          ]
+        },
+        "size": {
+          "description": "Size of the file in bytes. The checker compares it with the file itself: a record that does not match the file is a defect.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, uppercase hex. The fingerprint makes the version verifiable: the version number alone cannot prove that the text is the one that was accepted.",
+          "type": "string",
+          "pattern": "^[0-9A-F]{64}$"
+        },
+        "owner": {
+          "description": "Owner of the document: the identity that answers for its content. Taken from the authorship in the repository history, not assigned by guesswork.",
+          "$ref": "#/definitions/login"
+        },
+        "access": {
+          "description": "Who may read the document: all for the whole stack, or one login. A document without an access rule would be served by guess, so the field is required and cannot be empty.",
+          "type": "string",
+          "pattern": "^(all|[a-z][a-z0-9_-]{1,31})$"
+        },
+        "retention": {
+          "description": "Retention of the document in days, or null when the core default applies. Null is not a missing value: it means the document follows the core retention parameter until a document sets its own.",
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 1 }
+          ]
+        },
+        "links": {
+          "description": "Identifiers of link records in the stack links registry. Links live in one registry so they can be corrected in one place, and each link points at a concrete version. An identifier that does not resolve is a defect the checker reports.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/link_id" }
+        },
+        "acceptance": {
+          "description": "Record of the accepted version, or null when the current version was not accepted under this rule yet. Null is honest, invented acceptance is not: the release gate blocks a version without a changelog entry, and the acceptance record appears when the architect accepts.",
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/definitions/acceptance" }
+          ]
+        },
+        "source": { "$ref": "#/definitions/source" },
+        "snapshot_at": {
+          "description": "Moment the snapshot was taken, for a document that is a snapshot of node state. Present only together with snapshot_source.",
+          "$ref": "#/definitions/moment"
+        },
+        "snapshot_source": {
+          "description": "What was read to take the snapshot, for a document that is a snapshot of node state. Present only together with snapshot_at.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "dependencies": {
+        "snapshot_at": ["snapshot_source"],
+        "snapshot_source": ["snapshot_at"]
+      }
+    },
+    "link_id": {
+      "description": "Identifier of a link record in the stack links registry.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+    }
+  }
+}

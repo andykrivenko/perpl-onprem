@@ -1,0 +1,70 @@
+{
+  "registry_version": "1.0.0",
+  "generated": "2026-12-29T00:00:00Z",
+  "catalog": "C:/Perpl_onprem/docs",
+  "index": "perpl-docs-index.md",
+  "changelog": "perpl-docs-changelog.md",
+  "rule": "любое изменение зарегистрированного документа выпускается с поднятой версией и записью в changelog",
+  "documents": [
+    {
+      "id": "perpl-plan-dovodki-laptop2",
+      "file": "perpl-plan-dovodki-laptop2.md",
+      "title": "План доводки стека Perpl_onprem на laptop_2 и выпуска продукта на GitHub",
+      "version": "1.2.0",
+      "registered": "2026-12-22",
+      "revised": "2026-12-29",
+      "size": 183442,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": ["perpl-plan-index"],
+      "acceptance": {
+        "version": "1.2.0",
+        "date": "2026-12-29",
+        "accepted_by": "andykrivenko",
+        "evidence": "живая сверка разделов плана по строкам"
+      },
+      "source": {
+        "kind": "plan",
+        "ref": "docs/perpl-plan-dovodki-laptop2.md#L548"
+      }
+    },
+    {
+      "id": "perpl-laptop2-params-baseline",
+      "file": "perpl-laptop2-params-baseline.json",
+      "title": "Снимок параметров стека Perpl_onprem на laptop_2",
+      "version": "1.8.0",
+      "registered": "2026-12-23",
+      "revised": "2026-12-29T01:14:10Z",
+      "size": 17418,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": 365,
+      "links": [],
+      "acceptance": null,
+      "snapshot_at": "2026-12-23T01:14:10Z",
+      "snapshot_source": "state\\params\\baseline.json"
+    },
+    {
+      "id": "ngrok-requirements",
+      "file": "ngrok-requirements.md",
+      "title": "Официальные требования ngrok",
+      "version": "1.0.0",
+      "registered": "2026-12-22",
+      "revised": null,
+      "size": 5267,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "owner": "andykrivenko",
+      "access": "andykrivenko",
+      "retention": null,
+      "links": [],
+      "acceptance": null,
+      "source": {
+        "kind": "node",
+        "ref": "чтение официальной документации ngrok 19.12.2026"
+      }
+    }
+  ]
+}
