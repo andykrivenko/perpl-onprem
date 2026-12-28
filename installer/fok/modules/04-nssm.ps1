@@ -7,6 +7,10 @@ Invoke-PerplStep -Name 'nssm' -Body {
     $nssmDir = Join-Path $script:Root 'releases\nssm'
     $nssmPath = Join-Path $nssmDir 'nssm.exe'
     if (Test-Path $nssmPath) {
+        if ($e.sha256) {
+            $actual = (Get-FileHash -LiteralPath $nssmPath -Algorithm SHA256).Hash
+            if ($actual -ne $e.sha256) { throw "nssm.exe sha256 mismatch: expected $($e.sha256), got $actual" }
+        }
         $r0 = Invoke-PerplProcess -FilePath $nssmPath -Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30
         if ($r0.stdout -match [regex]::Escape($e.version)) {
             return @{ skipped = $true; version = $e.version }
