@@ -619,6 +619,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-etap7-5-process",
+      "file": "perpl-etap7-5-process.md",
+      "title": "Этап 7.5: базовый процесс — описание, версия, утверждение, запуск",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 34605,
+      "sha256": "001ACB8AEC4E3689AF116E46B44F8FCFB122844FFD42567DBD40F0C535E8876C",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
