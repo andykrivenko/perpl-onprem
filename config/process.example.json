@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "processes": [
+    {
+      "id": "example-process",
+      "version": "1.0.0",
+      "owner": "owner_placeholder",
+      "steps": [
+        {
+          "id": "example-read",
+          "role": "role_placeholder",
+          "tool": "example_tool",
+          "kind": "regular",
+          "execution": "model"
+        },
+        {
+          "id": "example-calc",
+          "role": "role_placeholder",
+          "tool": null,
+          "kind": "calculation",
+          "execution": "code"
+        },
+        {
+          "id": "example-check",
+          "role": "role_placeholder",
+          "tool": null,
+          "kind": "formal_check",
+          "execution": "it_system"
+        }
+      ],
+      "result_criteria": "example result criterion",
+      "retries": {
+        "max": 2,
+        "on_exhausted": "stop"
+      },
+      "stop_and_rollback": [
+        "stop the run",
+        "restore the previous state"
+      ]
+    }
+  ]
+}
