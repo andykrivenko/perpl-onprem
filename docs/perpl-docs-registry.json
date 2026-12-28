@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.18",
-  "generated": "2026-12-28T23:34:04Z",
+  "registry_version": "2.25.19",
+  "generated": "2026-12-28T23:35:28Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -359,11 +359,11 @@
       "id": "perpl-karta-rabot",
       "file": "perpl-karta-rabot.md",
       "title": "Карта работ стека Perpl_onprem на laptop_2",
-      "version": "1.6.0",
+      "version": "1.6.1",
       "registered": "2026-12-24",
       "revised": "2026-12-29",
-      "size": 56063,
-      "sha256": "B4075B6D0807FE09ED96E1F74EAD4149345A00E7594C979E51EE7EFA39E8748B",
+      "size": 56291,
+      "sha256": "466404A41E4F7CABB5B1CE0CFCB8CB0CF6026DD1632F92988125B4921668FE3D",
       "owner": "andykrivenko",
       "access": "all",
       "retention": null,
@@ -698,7 +698,12 @@
       "access": "all",
       "retention": null,
       "links": [],
-      "acceptance": null
+      "acceptance": {
+        "version": "1.0.0",
+        "date": "2026-12-29",
+        "accepted_by": "perpl_onprem",
+        "evidence": "Живая сверка архитектором коммитов 4e212df, 3b45b32, a17ef41, 2bcff5e, cb75132, c9cc5ce: гейт ok 46 документов 0 замечаний, оба задания ворот зелёные, node 287, pytest 143, отпечатки сверены"
+      }
     }
   ]
 }
