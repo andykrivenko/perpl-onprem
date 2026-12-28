@@ -2,6 +2,7 @@ import base64
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -52,8 +53,27 @@ if __name__ == "__main__" and "--engine" in sys.argv:
     raise SystemExit(0)
 
 
+PROCESS_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+NAME_MAX = 200
+
+
+def name_fields(name, process):
+    """Проверка имени и процесса сессии до обращения к движку.
+
+    Имя сессии — подсказка маршрутизации с машинным префиксом, а не основание
+    для прав. Здесь проверяется только форма: длина и допустимые символы.
+    """
+    n = (name or "").strip()
+    if len(n) > NAME_MAX:
+        raise ValueError("имя сессии длиннее 200 символов")
+    p = (process or "").strip()
+    if p and not PROCESS_RE.match(p):
+        raise ValueError("недопустимая форма процесса: " + p)
+    return n, p
+
+
 @flow(name="perpl-session-create", retries=2, retry_delay_seconds=15)
-def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int = 0, task_id: str = "", directory: str = ""):
+def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int = 0, task_id: str = "", directory: str = "", name: str = "", process: str = ""):
     log = get_run_logger()
     owner = (owner or "").strip()
     if not owner:
@@ -65,6 +85,11 @@ def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int =
     if tool_limit < 1 or tool_limit > 1000:
         log.error("отказ: лимит инструментов от 1 до 1000, получено " + str(tool_limit))
         raise ValueError("недопустимый лимит")
+    try:
+        name, process = name_fields(name, process)
+    except ValueError as e:
+        log.error("отказ: " + str(e))
+        raise
     body = {}
     if directory:
         body["location"] = {"directory": directory}
@@ -82,6 +107,8 @@ def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int =
         "expires": (now + timedelta(minutes=ttl_minutes)).isoformat(),
         "tool_limit": tool_limit,
         "state": "open",
+        "name": name,
+        "process": process,
     }
     os.makedirs(REG, exist_ok=True)
     with open(os.path.join(REG, sid + ".json"), "w", encoding="utf-8") as f:
