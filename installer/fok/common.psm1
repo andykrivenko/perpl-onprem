@@ -384,6 +384,22 @@ function Read-PerplManifest {
     return @{ manifest = $m; pending = $pending }
 }
 
+function Assert-PerplArchiveEntry {
+    # Проверка записи манифеста для загрузки по archive-полям. Загрузка идёт
+    # архивом или установщиком вендора, а size_bytes/sha256 описывают
+    # УСТАНОВЛЕННЫЙ бинарник и до первого замера на площадке могут быть пустыми.
+    param(
+        [Parameter(Mandatory=$true)][object]$Entry,
+        [Parameter(Mandatory=$true)][string]$Name
+    )
+    if (-not $Entry) { throw "в манифесте нет записи '$Name'" }
+    foreach ($f in @('version', 'archive_url', 'archive_size_bytes', 'archive_sha256')) {
+        $v = $null
+        if ($Entry.PSObject.Properties[$f]) { $v = $Entry.$f }
+        if ([string]::IsNullOrWhiteSpace([string]$v)) { throw "манифест '$Name': поле $f не заполнено" }
+    }
+}
+
 function Assert-PerplManifestEntry {
     # Проверка записи манифеста перед использованием: все обязательные поля.
     param(
@@ -409,4 +425,4 @@ Export-ModuleMember -Function `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
     Get-PerplAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Start-PerplService, Stop-PerplService, `
-    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry
+    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry

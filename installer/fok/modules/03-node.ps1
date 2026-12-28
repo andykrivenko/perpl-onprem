@@ -5,7 +5,7 @@
 
 Invoke-PerplStep -Name 'node' -Body {
     $e = $m.manifest.entries.node
-    Assert-PerplManifestEntry -Entry $e -Name 'node' -NeedUrl
+    Assert-PerplArchiveEntry -Entry $e -Name 'node'
     $nodeBase = Join-Path $script:Root 'releases\node'
     $nodeDir = Join-Path $nodeBase $e.dist
     $nodeExe = Join-Path $nodeDir 'node.exe'
@@ -22,7 +22,7 @@ Invoke-PerplStep -Name 'node' -Body {
     }
 
     $zip = Join-Path $env:TEMP ($e.dist + '.zip')
-    Invoke-PerplDownload -Url $e.source_url -OutFile $zip -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+    Invoke-PerplDownload -Url $e.archive_url -OutFile $zip -ExpectedSize $e.archive_size_bytes -ExpectedSha256 $e.archive_sha256
     New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
     Expand-Archive -Path $zip -DestinationPath $nodeBase -Force
     # Откат: удалить новое, вернуть прежнее из бэкапа. Бэкап содержит каталог
@@ -40,5 +40,13 @@ Invoke-PerplStep -Name 'node' -Body {
     $r = Invoke-PerplProcess -FilePath $nodeExe -Arguments '--version' -WorkingDirectory $nodeDir -TimeoutSec 60
     $live = $r.stdout.Trim()
     if ($live -ne ('v' + $e.version)) { throw "версия node не совпала: манифест v$($e.version), живой ответ $live" }
+
+    # Личность установленного бинарника: пара size_bytes + sha256 из одного замера.
+    if ($e.sha256) {
+        $liveHash = Get-PerplFileHash -Path $nodeExe
+        if ((Get-Item $nodeExe).Length -ne $e.size_bytes -or $liveHash -ne $e.sha256.ToUpper()) {
+            throw 'node.exe не совпал с манифестом: размер или sha256 установленного бинарника'
+        }
+    }
     return @{ version = $live; path = $nodeExe }
 }

@@ -5,7 +5,7 @@
 
 Invoke-PerplStep -Name 'python' -Body {
     $e = $m.manifest.entries.python   # $m из install-fok.ps1
-    Assert-PerplManifestEntry -Entry $e -Name 'python' -NeedUrl
+    Assert-PerplArchiveEntry -Entry $e -Name 'python'
     $pyDir = Join-Path $script:Root 'releases\python'
     $pyExe = Join-Path $pyDir 'python.exe'
     $marker = Join-Path $pyDir '.installed'
@@ -22,7 +22,7 @@ Invoke-PerplStep -Name 'python' -Body {
         Remove-Item $marker -Force
     }
     $exe = Join-Path $env:TEMP ('perpl-python-' + $e.version + '.exe')
-    Invoke-PerplDownload -Url $e.source_url -OutFile $exe -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+    Invoke-PerplDownload -Url $e.archive_url -OutFile $exe -ExpectedSize $e.archive_size_bytes -ExpectedSha256 $e.archive_sha256
     # Временный дистрибутив убирается откатом и на красном пути, не только на зелёном.
     Register-PerplRollback -Undo { param($t) if (Test-Path $t) { Remove-Item $t -Force } } -UndoArgs @($exe)
 
@@ -37,6 +37,16 @@ Invoke-PerplStep -Name 'python' -Body {
     $v = Invoke-PerplProcess -FilePath $pyExe -Arguments '-c "import sys; print(sys.version.split()[0])"' -WorkingDirectory $pyDir -TimeoutSec 60
     $live = $v.stdout.Trim()
     if ($live -ne $e.version) { throw "версия python не совпала: манифест $($e.version), живой ответ $live" }
+
+    # Личность установленного бинарника: пара size_bytes + sha256 берётся из
+    # одного замера. Поля заполняются после первого замера на площадке; пока
+    # пусты — сверка идёт по версии, что выше.
+    if ($e.sha256) {
+        $liveHash = Get-PerplFileHash -Path $pyExe
+        if ((Get-Item $pyExe).Length -ne $e.size_bytes -or $liveHash -ne $e.sha256.ToUpper()) {
+            throw 'python.exe не совпал с манифестом: размер или sha256 установленного бинарника'
+        }
+    }
 
     Set-Content -Path $marker -Value $e.version -Encoding ASCII
     Remove-Item $exe -Force -ErrorAction SilentlyContinue

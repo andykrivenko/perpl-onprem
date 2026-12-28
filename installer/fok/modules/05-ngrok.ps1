@@ -8,10 +8,26 @@ Invoke-PerplStep -Name 'ngrok' -Body {
     $e = $m.manifest.entries.ngrok
     Assert-PerplManifestEntry -Entry $e -Name 'ngrok'
     $ngrokPath = Join-Path $script:Root 'ngrok\ngrok.exe'
+    # Загрузка идёт архивом вендора (archive_url), а не бинарником: source_url
+    # у ngrok пуст намеренно. Распаковка даёт ngrok.exe, который затем сверяется
+    # с парой size_bytes + sha256 установленного бинарника.
+    $fetch = {
+        if (-not $e.archive_url) { throw 'ngrok отсутствует на площадке, а архивный источник в манифесте не заполнен' }
+        $zip = Join-Path $env:TEMP 'perpl-ngrok.zip'
+        Invoke-PerplDownload -Url $e.archive_url -OutFile $zip -ExpectedSize $e.archive_size_bytes -ExpectedSha256 $e.archive_sha256
+        $unpack = Join-Path $env:TEMP ('perpl-ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
+        Expand-Archive -Path $zip -DestinationPath $unpack -Force
+        Copy-Item (Join-Path $unpack 'ngrok.exe') $ngrokPath -Force
+        Remove-Item $zip -Force -ErrorAction SilentlyContinue
+        Remove-Item $unpack -Recurse -Force -ErrorAction SilentlyContinue
+        $got = Get-Item $ngrokPath
+        if ($got.Length -ne $e.size_bytes -or (Get-PerplFileHash -Path $ngrokPath) -ne $e.sha256.ToUpper()) {
+            throw 'ngrok.exe из архива не совпал с манифестом: размер или sha256'
+        }
+    }
     if (-not (Test-Path $ngrokPath)) {
-        if (-not $e.source_url) { throw 'ngrok отсутствует на площадке, а источник в манифесте не заполнен' }
         New-Item -ItemType Directory -Path (Split-Path $ngrokPath) -Force | Out-Null
-        Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+        & $fetch
         Register-PerplRollback -Undo { param($p) if (Test-Path $p) { Remove-Item $p -Force } } -UndoArgs @($ngrokPath)
     } else {
         $f = Get-Item $ngrokPath
@@ -21,7 +37,7 @@ Invoke-PerplStep -Name 'ngrok' -Body {
             $bak = Join-Path (Join-Path $script:Root 'state\backup') ('ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
             New-Item -ItemType Directory -Path $bak -Force | Out-Null
             Copy-Item $ngrokPath $bak -Force
-            Invoke-PerplDownload -Url $e.source_url -OutFile $ngrokPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
+            & $fetch
             Register-PerplRollback -Undo { param($b, $np) Copy-Item (Join-Path $b 'ngrok.exe') $np -Force } -UndoArgs @($bak, $ngrokPath)
         }
     }
