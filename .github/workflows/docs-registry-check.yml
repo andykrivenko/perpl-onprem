@@ -1,0 +1,21 @@
+name: docs-registry-check
+
+# Pre-merge gate of plan stage 7.7: a release without a changelog entry is
+# refused, and the refusal has to stop the merge instead of being printed and
+# ignored. The check runs on every pull request and on main, because a check
+# that only runs on the way in can be bypassed by a direct push.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check stack documents registry, index, changelog and links
+        run: node tools/docs-registry-check-cli.js --allow patch-pb3.ps1
