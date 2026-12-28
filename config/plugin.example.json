@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "name": "example-outbound",
+      "address": "https://mcp.example.invalid/plugin",
+      "transport": "http",
+      "direction": "outbound",
+      "auth": "vault_secret",
+      "secret": "SECRET_NAME_PLACEHOLDER",
+      "tools": ["example_tool", "example_read"],
+      "data_class": "internal",
+      "timeout_seconds": 120,
+      "cost_limit": 10
+    },
+    {
+      "name": "example-inbound",
+      "address": "https://mcp.example.invalid/inbound",
+      "transport": "http",
+      "direction": "inbound",
+      "auth": "oauth21_pkce",
+      "secret": null,
+      "tools": ["example_query"],
+      "data_class": "public",
+      "timeout_seconds": 60,
+      "cost_limit": 0
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem plugin registry",
+  "description": "Registry of MCP plugins (plan stage 7.3). A plugin is an MCP server plus a registry record; the record carries exactly the ten fields of the plan: name, address, transport, direction, auth, secret, tools, data_class, timeout_seconds, cost_limit. No other field is allowed: an undeclared field must break validation instead of being ignored. The secret field is a vault secret NAME, never a value; the example file holds a placeholder, not a real secret name. The address field is the single source of truth: a request may not carry an address of its own, that rule is enforced by the call guard, not by this schema.",
+  "type": "object",
+  "required": ["version", "plugins"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Registry version. Bumped when the set of required fields changes.",
+      "const": 1
+    },
+    "plugins": {
+      "description": "Plugin records. A plugin that is not listed here is not callable: absence is the only way to switch a plugin off, so there is no enabled flag to forget.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/plugin" }
+    }
+  },
+  "definitions": {
+    "plugin": {
+      "type": "object",
+      "required": [
+        "name",
+        "address",
+        "transport",
+        "direction",
+        "auth",
+        "secret",
+        "tools",
+        "data_class",
+        "timeout_seconds",
+        "cost_limit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Plugin name and its identity in the registry: lowercase identifier.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,31}$"
+        },
+        "address": {
+          "description": "Server address, fixed by the registry. Plain http or https, no credentials inside the address, no whitespace.",
+          "type": "string",
+          "pattern": "^https?://[^\\s@/]+(:[0-9]{1,5})?(/\\S*)?$"
+        },
+        "transport": {
+          "description": "MCP transport of the server.",
+          "enum": ["http", "sse", "stdio"]
+        },
+        "direction": {
+          "description": "Inbound is our own server that Perplexity calls; outbound is an external server that we call.",
+          "enum": ["inbound", "outbound"]
+        },
+        "auth": {
+          "description": "How the plugin authenticates: owner login in a browser by OAuth 2.1 with PKCE, a secret from the vault, or none.",
+          "enum": ["oauth21_pkce", "vault_secret", "none"]
+        },
+        "secret": {
+          "description": "Name of the secret in the vault. Never a secret value. Null when the plugin does not use a vault secret.",
+          "type": ["string", "null"],
+          "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+        },
+        "tools": {
+          "description": "Tools the plugin may call. Anything outside this list is refused.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$" }
+        },
+        "data_class": {
+          "description": "Highest data class the plugin may send outside. Data of a higher class never leaves.",
+          "enum": ["public", "internal", "confidential"]
+        },
+        "timeout_seconds": {
+          "description": "Call timeout in seconds.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "cost_limit": {
+          "description": "Cost limit for one call in account credits.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "auth": { "const": "vault_secret" } } },
+          "then": { "properties": { "secret": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "auth": { "const": "oauth21_pkce" } } },
+          "then": { "properties": { "secret": { "const": null } } }
+        },
+        {
+          "if": { "properties": { "auth": { "const": "none" } } },
+          "then": { "properties": { "secret": { "const": null } } }
+        }
+      ]
+    }
+  }
+}
