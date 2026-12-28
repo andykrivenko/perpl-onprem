@@ -369,11 +369,11 @@
       "id": "perpl-matrica-zavisimostei-sluzhb",
       "file": "perpl-matrica-zavisimostei-sluzhb.md",
       "title": "Матрица зависимостей критичных служб стека Perpl_onprem",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "registered": "2026-12-24",
       "revised": "2026-12-29",
-      "size": 15399,
-      "sha256": "1BE9CF59E7E22920FFF7F69A3DE15FE21626DD43006488C87AF2AAD76EC581D6"
+      "size": 15776,
+      "sha256": "F70ABA28ECA59620A8AA514E0368A9C6E155E942E4BB42B20479D655D9D2606D"
     },
     {
       "id": "perpl-paket-repozitoriya-6-1",
