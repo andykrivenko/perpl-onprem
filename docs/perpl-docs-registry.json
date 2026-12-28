@@ -574,6 +574,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-etap7-2-sessiya-i-urovni",
+      "file": "perpl-etap7-2-sessiya-i-urovni.md",
+      "title": "Этап 7.2: продолжение сессии и параметры по уровням",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 18523,
+      "sha256": "49A92D4E926F54877166785CCC867F73562648AD32D8E734CF4123E1FFD231FF",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
