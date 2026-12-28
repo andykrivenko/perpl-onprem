@@ -50,5 +50,6 @@ state/ops/fok-public-endpoint.txt
 *.exe
 *.dll
 *.zip
+!dist/fok-installer-*.zip
 ngrok/ngrok-v3-stable-windows-amd64.zip
 tools/nssm.exe
