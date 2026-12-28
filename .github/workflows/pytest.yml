@@ -1,0 +1,25 @@
+name: pytest
+
+on:
+  pull_request:
+  push:
+    branches: [main, "cleanup/**"]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Тесты установщика проверяют, что шаг python идёт под 3.13:
+          # installer/steps.py сравнивает sys.version_info с (3, 13).
+          python-version: "3.13"
+      - name: Install test requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tests/requirements.txt
+      - name: Module unit suite
+        run: python -m pytest -m unit -q
+      - name: Installer and FOK module tests
+        run: python -m pytest tests/test_installer.py tests/test_fok_modules.py tests/test_access.py -q
