@@ -1,6 +1,7 @@
 'use strict';
 const http = require('http');
 const fs = require('fs');
+const policy = require('./bridge-policy.js');
 
 const CFG = {
   listen: parseInt(process.env.LIMIT_LISTEN || '8099', 10),
@@ -12,6 +13,12 @@ const CFG = {
 };
 CFG.statePath = process.env.LIMIT_STATE || 'C:\\Perpl_onprem\\state\\limit-state.json';
 CFG.flushMs = (function () { const v = parseInt(process.env.LIMIT_FLUSH_MS || '5000', 10); return (isFinite(v) && v > 0) ? v : 5000; })();
+// Policy enforcement is off unless the flag says enforce, so the default
+// behaviour of this forwarder and every limit above stay exactly as they are.
+CFG.policyMode = (process.env.LIMIT_POLICY_MODE || 'off').toLowerCase();
+CFG.policy = process.env.LIMIT_POLICY || 'C:\\Perpl_onprem\\state\\params\\bridge-policy.json';
+CFG.policyJournal = process.env.LIMIT_POLICY_JOURNAL || 'C:\\Perpl_onprem\\state\\policy-denials.jsonl';
+CFG.policyJournalMax = (function () { const v = parseInt(process.env.LIMIT_POLICY_JOURNAL_MAX || '5242880', 10); return (isFinite(v) && v > 0) ? v : 5242880; })();
 
 const DEFAULTS = { requests_per_minute: 60, burst: 30, call_bytes: 2097152, concurrent: 8, mode: 'count' };
 const WINDOW_MS = 60000;
@@ -91,6 +98,22 @@ function bucket(key) {
 }
 
 function trim(arr, now, span) { while (arr.length && now - arr[0] > span) { arr.shift(); } }
+
+// Maps a JSON-RPC call to the policy coordinates: identity comes from the
+// authorization header, the rest from the call itself. The token value is only
+// ever hashed by bridge-policy, never logged here.
+function policyRequest(body, headers) {
+  const params = body && typeof body === 'object' && body.params && typeof body.params === 'object' ? body.params : {};
+  const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+  const auth = typeof headers['authorization'] === 'string' ? headers['authorization'] : '';
+  return {
+    token: auth.replace(/^Bearer\s+/i, ''),
+    tool: typeof params.name === 'string' ? params.name : '',
+    object: typeof args.path === 'string' ? args.path : (typeof args.object === 'string' ? args.object : ''),
+    step: typeof args.step === 'string' ? args.step : '',
+    lastStep: typeof args.last_step === 'string' ? args.last_step : (typeof args.lastStep === 'string' ? args.lastStep : '')
+  };
+}
 
 const server = http.createServer(function (req, res) {
   const id = keyOf(req);
@@ -182,7 +205,32 @@ const server = http.createServer(function (req, res) {
   });
   res.on('close', done);
   req.on('error', function () { done(); try { preq.destroy(); } catch (e3) {} });
-  req.pipe(preq);
+
+  if (CFG.policyMode !== 'enforce' || req.method !== 'POST') { req.pipe(preq); return; }
+
+  const chunks = [];
+  let denied = false;
+  req.on('data', function (chunk) { if (!blocked && !denied) { chunks.push(chunk); } });
+  req.on('end', function () {
+    if (blocked || denied) { return; }
+    let body = null;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { body = null; }
+    const pr = policyRequest(body, req.headers);
+    const decision = policy.decideStrict(pr, policy.loadPolicy(CFG.policy));
+    if (decision.allow) {
+      try { preq.end(Buffer.concat(chunks)); } catch (eW) { done(); }
+      return;
+    }
+    denied = true;
+    policy.journalRefusal(CFG.policyJournal, decision, pr, { maxBytes: CFG.policyJournalMax });
+    journal({ ts: new Date().toISOString(), who: decision.who, role: 'caller', action: 'policy', object: pr.object, decision: decision.code, result: 'rejected', session: id.label, tool: pr.tool, step: pr.step, reason: decision.reason });
+    try { preq.destroy(); } catch (eD) {}
+    if (!res.writableEnded) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'policy_denied', code: decision.code, reason: decision.reason }));
+    }
+    done();
+  });
 });
 
 server.on('error', function (e) {

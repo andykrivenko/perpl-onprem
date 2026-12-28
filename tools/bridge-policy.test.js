@@ -155,3 +155,32 @@ test('loadPolicy reads a file, caches it and can be reset', () => {
   assert.strictEqual(missing.default.allow, false, 'missing file falls back to deny by default');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('enforcement with no rules loaded refuses instead of passing silently', () => {
+  const empty = { version: 1, identities: {}, rules: [], default: { allow: false, reason: 'x' } };
+  assert.strictEqual(P.isActive(empty), false);
+  const d = P.decideStrict({ token: TOKEN_RUN, tool: 'process_start', object: 'process' }, empty);
+  assert.strictEqual(d.allow, false);
+  assert.strictEqual(d.code, 'no_policy');
+  assert.strictEqual(d.who, FP_RUN);
+  const missing = P.decideStrict({ token: TOKEN_RUN, tool: 'process_start', object: 'process' }, P.normalize(null));
+  assert.strictEqual(missing.code, 'no_policy');
+  const live = P.decideStrict({ token: TOKEN_RUN, tool: 'process_start', object: 'process' }, basePolicy());
+  assert.strictEqual(P.isActive(basePolicy()), true);
+  assert.strictEqual(live.allow, true);
+});
+
+test('refusal journal rotates instead of growing without a limit', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-policy-rot-'));
+  const file = path.join(dir, 'denials.jsonl');
+  const req = { token: TOKEN_RUN, tool: 'process_write', object: 'process' };
+  const d = P.decide(req, basePolicy());
+  for (let i = 0; i < 5; i += 1) { P.journalRefusal(file, d, req, { maxBytes: 300 }); }
+  assert.ok(fs.existsSync(file + '.1'), 'rotated file must exist');
+  const current = fs.statSync(file).size;
+  assert.ok(current <= 300, 'current journal stays within the cap');
+  const rotated = fs.readFileSync(file + '.1', 'utf8');
+  assert.ok(rotated.indexOf(FP_RUN) >= 0, 'rotated file keeps fingerprints');
+  assert.ok(rotated.indexOf(TOKEN_RUN) < 0, 'rotated file must not keep token values');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

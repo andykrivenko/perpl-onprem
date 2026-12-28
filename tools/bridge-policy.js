@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 
 const FP_LEN = 12;
+const DEFAULT_JOURNAL_MAX_BYTES = 5 * 1024 * 1024;
 const LEVELS = ['product', 'author', 'run'];
 
 const DEFAULT_POLICY = {
@@ -120,10 +121,49 @@ function appendJournal(path, record) {
   try { fs.appendFileSync(path, JSON.stringify(record) + '\n'); return true; } catch (e) { return false; }
 }
 
+// The refusal journal must not grow without a limit: when the next line would
+// push the file over maxBytes, the old file is rotated to <path>.1 and a new
+// one starts. One rotation slot is enough for the refusal rate of this bridge.
+function rotateIfNeeded(path, incoming, maxBytes) {
+  try {
+    const st = fs.statSync(path);
+    if (st.size + incoming > maxBytes) {
+      const rot = path + '.1';
+      try { fs.unlinkSync(rot); } catch (eU) { /* no previous rotation */ }
+      fs.renameSync(path, rot);
+      return true;
+    }
+  } catch (e) { /* file does not exist yet, nothing to rotate */ }
+  return false;
+}
+
 // Refusals go to their own journal; allows are not written there.
-function journalRefusal(path, decision, req) {
+function journalRefusal(path, decision, req, opts) {
   if (!path || decision.allow) { return false; }
+  const o = opts || {};
+  const maxBytes = typeof o.maxBytes === 'number' && o.maxBytes > 0 ? o.maxBytes : DEFAULT_JOURNAL_MAX_BYTES;
+  const line = JSON.stringify(journalRecord(decision, req)) + '\n';
+  rotateIfNeeded(path, Buffer.byteLength(line, 'utf8'), maxBytes);
   return appendJournal(path, journalRecord(decision, req));
+}
+
+// A policy is active only when it carries at least one rule. With enforcement
+// switched on and no rules loaded the answer is refusal, never a silent pass.
+function isActive(policy) {
+  const p = normalize(policy);
+  return Array.isArray(p.rules) && p.rules.length > 0;
+}
+
+function decideStrict(req, policy) {
+  const p = normalize(policy);
+  if (!isActive(p)) {
+    const fp = fingerprint(req && req.token);
+    return {
+      allow: false, code: 'no_policy', who: fp,
+      reason: 'enforcement is on but no policy rules are loaded: refusing instead of passing silently'
+    };
+  }
+  return decide(req, p);
 }
 
 const cache = { path: '', policy: null, ts: 0 };
@@ -143,6 +183,7 @@ function resetCache() { cache.path = ''; cache.policy = null; cache.ts = 0; }
 
 module.exports = {
   FP_LEN,
+  DEFAULT_JOURNAL_MAX_BYTES,
   LEVELS,
   DEFAULT_POLICY,
   fingerprint,
@@ -152,6 +193,9 @@ module.exports = {
   decide,
   journalRecord,
   journalRefusal,
+  rotateIfNeeded,
+  isActive,
+  decideStrict,
   loadPolicy,
   resetCache
 };
