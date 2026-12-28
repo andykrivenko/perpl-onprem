@@ -1,7 +1,7 @@
 {
  "captured": "2026-12-24T10:45:00+03:00",
  "captured_from": "live node laptop_2, code and config files, scheduler API; дополнено 24.12.2026 по живым проверкам",
- "version": 4,
+ "version": 5,
  "level_legend": {
   "core": "параметр ядра, один на весь стек; задаётся здесь и в конфигурации, агент менять не может",
   "agent": "параметр конкретного агента; наследует значение ядра, пока не переопределён"
@@ -20,11 +20,6 @@
   "limitguard.requests_per_minute": "core",
   "limitguard.state_path": "core",
   "limitguard.upstream_port": "core",
-  "live_updates_2026_12_24.engine_key_source": "core",
-  "live_updates_2026_12_24.heartbeat_live": "core",
-  "live_updates_2026_12_24.inventory_places": "core",
-  "live_updates_2026_12_24.obsolete_paths": "core",
-  "live_updates_2026_12_24.watchdog_live": "core",
   "machine_env_names": "core",
   "network.bridge_port": "core",
   "network.engine_port": "core",
@@ -328,11 +323,6 @@
   "limitguard.requests_per_minute": "значения по умолчанию в коде ограничителя, tools/mcp-limit.js",
   "limitguard.state_path": "переменная LIMIT_STATE, умолчание в state, tools/mcp-limit.js:13",
   "limitguard.upstream_port": "переменная LIMIT_UPSTREAM_PORT, умолчание 8100, tools/mcp-limit.js:8",
-  "live_updates_2026_12_24.engine_key_source": "живая проверка на узле 24.12.2026, источник указан в самом значении",
-  "live_updates_2026_12_24.heartbeat_live": "живая проверка на узле 24.12.2026, источник указан в самом значении",
-  "live_updates_2026_12_24.inventory_places": "живая проверка на узле 24.12.2026, источник указан в самом значении",
-  "live_updates_2026_12_24.obsolete_paths": "живая проверка на узле 24.12.2026, источник указан в самом значении",
-  "live_updates_2026_12_24.watchdog_live": "живая проверка на узле 24.12.2026, источник указан в самом значении",
   "machine_env_names": "машинные переменные окружения",
   "network.bridge_port": "конфигурация туннеля, сторож",
   "network.engine_port": "код потока сессий, проверки сторожа",
@@ -389,12 +379,5 @@
   "watchdog.cooldown_minutes": "код сторожа",
   "watchdog.port_probe_timeout_ms": "код сторожа",
   "watchdog.public_window_minutes": "код сторожа"
- },
- "live_updates_2026_12_24": {
-  "engine_key_source": "DEEPSEEK_API_KEY: было — машинная переменная Windows; стало — AgentSecrets, чтение из каталога C:\\Perpl_onprem через строку 2 лончера cd /d C:\\Perpl_onprem. Места: bin\\start-opencode.cmd строка 2 и state\\backup\\start-opencode.vault.cmd строка 2. Значение сохранено на носителе: state\\backup\\machine-var-deepseek.saved. Доказательство: SWITCH OK 10:20:42, контрольный вызов платной модели вернул READY, гейт verdict=OK lcwd=OK.",
-  "obsolete_paths": "C:\\Perpl_onprem\\state\\engine-env — негоден как рабочий каталог движка: из него оболочка хранилища не видит ключи: deep=False, ngrok=False, mcp=False, секретов 47 вместо 54. Доказательство: прогон гейта из этого каталога дал verdict=FAIL.",
-  "watchdog_live": "Сторож движка: задача \\perpl-watchdog-engine, период 2 минуты (PT2M в планировщике, совпадает с schedules.watchdog_repeat), льготное время на запуск 5 минут (watchdog.boot_grace_minutes), защита от повторов 3 минуты (watchdog.cooldown_minutes). Лог: logs\\watchdog-engine.log. Доказательство: тики 10:28:18 и 10:30:19 CHECK state=ok, SNAPSHOT match act_len=41.",
-  "heartbeat_live": "Сердцебиение рабочей сессии: файл state\\ops\\session-heartbeat.txt, шаг 10 минут (разница меток auto_prev 07:19:59Z и 07:30:00Z), признак отставания — возраст больше 25 минут. Доказательство: возраст 4 минуты на проверке 10:34.",
-  "inventory_places": "Места задания параметров: 14 мест по документу perpl-parametry-inventarizaciya 1.0.0, перечень ведётся там, здесь ссылка и счёт."
  }
 }
