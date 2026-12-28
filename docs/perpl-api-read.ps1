@@ -1,4 +1,4 @@
-# perpl-api-read 1.0.0
+# perpl-api-read 1.0.1
 # Read-only reader of the Prefect API on perpl-prefect (127.0.0.1:4200/api).
 # Default mode (no arguments) prints the full report: deployments with ids,
 # paths and entrypoints, run counters by state, and RUNNING runs created since
@@ -7,6 +7,8 @@
 # Verbs: health, deployments, counts, running, all (default).
 # Allowed endpoints are a fixed table. No writable call, no state change.
 # This script never prints the auth string; only its length is reported.
+# Auth scheme is HTTP Basic over the env auth string (Prefect form admin:pass);
+# the string is base64-encoded into the header and never printed.
 
 $ErrorActionPreference = 'Continue'
 
@@ -34,7 +36,8 @@ function Invoke-Api {
         $Body = $null
     )
     $url = $script:Base + $Path
-    $hdr = @{ 'Authorization' = ('Bearer ' + $script:Tok) }
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes([string]$script:Tok))
+    $hdr = @{ 'Authorization' = ('Basic ' + $b64) }
     $q = @{
         Uri             = $url
         Method          = $Method

@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.24. Дата обновления: 2026-12-28 (Москва, снимок 2026-12-28T15:45:00Z UTC). Владелец: стек Perpl_onprem.
+Версия оглавления: 2.12.25. Дата обновления: 2026-12-28 (Москва, снимок 2026-12-28T17:03:50Z UTC). Владелец: стек Perpl_onprem.
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | ngrok-requirements | Официальные требования ngrok (для роли постоянного защищённого MCP-входа) | 1.0.0 | 2026-12-22 | 5267 | 3F36601A93614DB5 |
 | opencode-mcp-origin | Происхождение фактически используемого opencode-mcp | 1.0.0 | 2026-12-22 | 3314 | C1C7E9F64FBA44E5 |
-| perpl-api-read | Чтение защищённого API планировщика Perpl_onprem: только чтение, полный отчёт по умолчанию | 1.0.0 | 2026-12-28 | 5892 | A124D2A52904E35D |
+| perpl-api-read | Чтение защищённого API планировщика Perpl_onprem: только чтение, полный отчёт по умолчанию | 1.0.1 | 2026-12-28 | 6121 | 31C693BC7B227BCF |
 | perpl-plan-stabilizacii | План стабилизации Perpl_onprem: S-этапы, verifier, критерии приёмки | 1.1.0 | 2026-12-28 | 17989 | E6B8294FFA857979 |
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
 | perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
