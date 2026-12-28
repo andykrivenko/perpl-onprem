@@ -4,3 +4,11 @@
 .env.development
 .env.staging
 .env.production
+
+# Двоичные файлы сканеров (ставятся cred_scan_scanners.py install) и кэши
+tools/gitleaks
+tools/gitleaks.exe
+tools/trufflehog
+tools/trufflehog.exe
+__pycache__/
+.pytest_cache/

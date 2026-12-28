@@ -16,3 +16,4 @@ build/build.py
 build/allowlist.txt
 build/README.md
 README.md
+pytest.ini
