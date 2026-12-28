@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem parameter levels",
+  "description": "Layout of stack parameters by scheduler mechanism (plan stage 7.2, design docs/perpl-sessiya-i-urovni-parametrov.md section 6). Four levels, four different mechanisms, never one flat set: core goes to service configuration and the secrets vault, stack goes to Prefect variables and blocks, process goes to deployment parameters checked against the process schema, run goes to run parameters only. Rule enforced by tools/params-levels.js: a core parameter must not appear on any other level, and a stack parameter must not appear on the process level; a process name may be repeated on the run level because a run overrides defaults for one run by design. Parameter names are lowercase ASCII identifiers: a letter first, then letters, digits, underscore or dot.",
+  "type": "object",
+  "required": ["version", "levels"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Layout version. Bumped when the meaning of a level or the separation rule changes.",
+      "const": 1
+    },
+    "levels": {
+      "description": "Parameters of each level. A level that carries no parameters is an empty object, not a missing key.",
+      "type": "object",
+      "required": ["core", "stack", "process", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "core": {
+          "description": "Core of the product: ports, addresses, service terms, paths, tokens, bridge limits. Mechanism: service configuration, secrets vault, server variables. Edited by the product developer only.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_.]{0,63}$" }
+        },
+        "stack": {
+          "description": "Shared stack parameters needed by many processes: scheduler address, check window, failure threshold. Mechanism: Prefect variables and blocks. Edited by the stack developer.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_.]{0,63}$" }
+        },
+        "process": {
+          "description": "Parameters of one agent process: session term, tool limit, schedule, retries. Mechanism: deployment parameters with schema check. Edited by the process author.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_.]{0,63}$" }
+        },
+        "run": {
+          "description": "One run input: date, volume, the object to process. Mechanism: run parameters only. Set by whoever starts the run and never stored as a default.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_.]{0,63}$" }
+        }
+      }
+    }
+  }
+}
