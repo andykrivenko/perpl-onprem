@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.16. Дата обновления: 2026-12-28 (Москва, снимок 2026-12-28T11:47:11Z UTC). Владелец: стек Perpl_onprem.
+Версия оглавления: 2.12.17. Дата обновления: 2026-12-28 (Москва, снимок 2026-12-28T11:48:04Z UTC). Владелец: стек Perpl_onprem.
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -11,33 +11,33 @@
 | ngrok-requirements | Официальные требования ngrok (для роли постоянного защищённого MCP-входа) | 1.0.0 | 2026-12-22 | 5267 | 3F36601A93614DB5 |
 | opencode-mcp-origin | Происхождение фактически используемого opencode-mcp | 1.0.0 | 2026-12-22 | 3314 | C1C7E9F64FBA44E5 |
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
-| perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 1.0.0 | 2026-12-23 | 10242 | DF48F692C8B7FFB3 |
+| perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
 | perpl-as-restore-system | Perpl_onprem - fallback: run the vault login in the SYSTEM context through PsExec. | 1.0.0 | 2026-12-23 | 8034 | 99B774A424D81C73 |
-| perpl-bridge-limits-plan | План этапа 5 шаг 4: ограничение частоты и объёма на мосте, поля журнала, срок хранения | 1.0.0 | 2026-12-23 | 22211 | A14FF1319AE0BC1A |
+| perpl-bridge-limits-plan | План этапа 5 шаг 4: ограничение частоты и объёма на мосте, поля журнала, срок хранения | 1.0.0 | 2026-12-22 | 22211 | A14FF1319AE0BC1A |
 | perpl-dispatcher-bypass-plan | План обхода диспетчера: запрет по умолчанию и запись в утверждённый журнал | 1.0.0 | 2026-12-23 | 17523 | D014D8A34E0772D7 |
-| perpl-dostup-sessiya-i-tri-urovnya | Доступ к стеку Perpl_onprem: сессия как авторизация и три уровня прав | 1.0.0 | 2026-12-23 | 18800 | 0C2517A55C5E9F12 |
-| perpl-flow-appendix | Приложение к стеку Perpl_onprem: путь задачи, стыки продуктов и авторизация | 1.0.0 | 2026-12-23 | 16387 | 95502894EE26A5EF |
+| perpl-dostup-sessiya-i-tri-urovnya | Доступ к стеку Perpl_onprem: сессия как авторизация и три уровня прав | 1.0.0 | 2026-12-22 | 18800 | 0C2517A55C5E9F12 |
+| perpl-flow-appendix | Приложение к стеку Perpl_onprem: путь задачи, стыки продуктов и авторизация | 1.0.0 | 2026-12-22 | 16387 | 95502894EE26A5EF |
 | perpl-fok-pervaya-ploshadka | FOK: первая площадка Perpl_onprem | 1.2.0 | 2026-12-26 | 19430 | D1627E6B8EE43481 |
-| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.0.4 | 2026-12-26 | 18842 | 8723abc4430255e5 |
-| perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.0.0 | 2026-12-26 | 9938 | 4064b35127f59752 |
-| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.5.6 | 2026-12-28 | 43036 | 2F5BDAE6103FC6D7 |
+| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.0.4 | 2026-12-26 | 18842 | 8723ABC4430255E5 |
+| perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.0.0 | 2026-12-26 | 9938 | 4064B35127F59752 |
+| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.5.7 | 2026-12-28 | 48533 | 3429FFC45CA0FB30 |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
 | perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.0.1 | 2026-12-22 | 16394 | 0877EEDE291D39DA |
-| perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-23 | 15598 | DDE4CB26DE93D9D4 |
+| perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-22 | 15598 | DDE4CB26DE93D9D4 |
 | perpl-laptop2-params-baseline | perpl-laptop2-params-baseline | 1.7.0 | 2026-12-28 | 16911 | DFDA1B1F50BD1581 |
 | perpl-matrica-zavisimostei-sluzhb | Матрица зависимостей критичных служб стека Perpl_onprem | 1.4.1 | 2026-12-25 | 11064 | 60C2CB2F886646E6 |
 | perpl-migrate-package-v2 | Пакет новой попытки переезда портов: таймер автоотката и восстановление | 1.0.0 | 2026-12-23 | 13041 | F902D98E8B889A8E |
 | perpl-paket-4200-auth | Пакет закрытия безымянного доступа к API диспетчера на 4200 | 1.0.4 | 2026-12-26 | 25576 | 7F268AAE5F253773 |
 | perpl-paket-admin-laptop2 | Пакет административных действий для laptop_2 | 1.0.1 | 2026-12-24 | 16241 | DADE1C5749DCB632 |
 | perpl-paket-repozitoriya-6-1 | Пакет для этапа 6.1: состав закрытого репозитория | 1.0.4 | 2026-12-24 | 14380 | 92A4B32E9958586E |
-| perpl-panel-parametrov-praktika | Единая панель параметров стека: практика агентских и распределённых систем | 1.0.0 | 2026-12-23 | 19638 | 2408A732D308BD13 |
-| perpl-parametry-inventarizaciya | Инвентаризация параметров стека Perpl_onprem на laptop_2 | 1.0.0 | 2026-12-23 | 29699 | 66403F0A66146D21 |
-| perpl-params-safe-edit | Безопасная правка параметров стека Perpl_onprem | 1.0.0 | 2026-12-23 | 13071 | 0A38956ED388AE75 |
+| perpl-panel-parametrov-praktika | Единая панель параметров стека: практика агентских и распределённых систем | 1.0.0 | 2026-12-22 | 19638 | 2408A732D308BD13 |
+| perpl-parametry-inventarizaciya | Инвентаризация параметров стека Perpl_onprem на laptop_2 | 1.0.0 | 2026-12-22 | 29699 | 66403F0A66146D21 |
+| perpl-params-safe-edit | Безопасная правка параметров стека Perpl_onprem | 1.0.0 | 2026-12-22 | 13071 | 0A38956ED388AE75 |
 | perpl-params-schema | Параметры стека Perpl_onprem на laptop_2 | 1.1.0 | 2026-12-23 | 17287 | 8C7B9F2680E40463 |
-| perpl-plaginy-dokumenty-tokeny | Плагины, документы и токены: практика и место в плане | 1.0.0 | 2026-12-23 | 20564 | DBDE1D0549B8D3A0 |
-| perpl-plan-dovodki-laptop2 | План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub | 1.3.5 | 2026-12-26 | 374417 | bb6bf62c549517e2 |
+| perpl-plaginy-dokumenty-tokeny | Плагины, документы и токены: практика и место в плане | 1.0.0 | 2026-12-22 | 20564 | DBDE1D0549B8D3A0 |
+| perpl-plan-dovodki-laptop2 | План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub | 1.3.5 | 2026-12-26 | 374417 | BB6BF62C549517E2 |
 | perpl-razvorachivanie-servera | Разворачивание стека Perpl_onprem на новом сервере | 1.0.10 | 2026-12-26 | 31059 | 0E7B055B645C6BAC |
-| perpl-sessiya-i-urovni-parametrov | Сессия как продолжение беседы и раскладка параметров по уровням доступа | 1.0.0 | 2026-12-23 | 18866 | 625DEEEB827C0741 |
+| perpl-sessiya-i-urovni-parametrov | Сессия как продолжение беседы и раскладка параметров по уровням доступа | 1.0.0 | 2026-12-22 | 18866 | 625DEEEB827C0741 |
 | perplexity-requirements | Официальные требования Perplexity (MCP-коннектор) | 1.0.0 | 2026-12-22 | 3121 | 4BE0459E8888BC86 |
 
 ## Что ещё не заполнено
