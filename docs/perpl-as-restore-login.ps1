@@ -50,6 +50,14 @@ function Fail([string]$m, [int]$c) {
     exit $c
 }
 
+function Get-SidText([object]$p) {
+    try {
+        $osid = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+        if ($osid.Sid) { return [string]$osid.Sid }
+    } catch { }
+    return 'unknown'
+}
+
 function Get-Daemons {
     $res = @()
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='keychain-auth.exe'") {
@@ -58,7 +66,7 @@ function Get-Daemons {
             $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner
             if ($o.User) { $owner = $o.Domain + '\' + $o.User }
         } catch { }
-        $res += [pscustomobject]@{ Pid = [int]$p.ProcessId; Owner = $owner; Path = [string]$p.ExecutablePath }
+        $res += [pscustomobject]@{ Pid = [int]$p.ProcessId; Owner = $owner; Sid = (Get-SidText $p); Path = [string]$p.ExecutablePath }
     }
     return $res
 }
@@ -72,7 +80,7 @@ function Say-Daemons([string]$tag) {
 
 function Test-SoleSystem([object[]]$d) {
     if ($d.Count -ne 1) { return $false }
-    if ($d[0].Owner -notlike '*\SYSTEM') { return $false }
+    if ($d[0].Sid -ne 'S-1-5-18') { return $false }
     return $true
 }
 
@@ -147,7 +155,7 @@ while ((Get-Date) -lt $deadline) {
     }
     $st = (Get-Service -Name $ServiceName).Status
     if ($st -eq 'Running' -and (Test-SoleSystem $d)) { $gate = $true; break }
-    $foreign = @($d | Where-Object { $_.Owner -notlike '*\SYSTEM' })
+    $foreign = @($d | Where-Object { $_.Sid -ne 'S-1-5-18' })
     if ($foreign.Count -gt 0) {
         foreach ($f in $foreign) {
             Say ('gate removing foreign daemon pid ' + $f.Pid + ' owner ' + $f.Owner)
@@ -158,7 +166,7 @@ while ((Get-Date) -lt $deadline) {
         if ($killCount -gt 6) { Fail 'foreign-daemon-too-many' 7 }
         Say 'gate waiting 10 seconds to see whether a foreign daemon comes back'
         Start-Sleep -Seconds 10
-        $again = @(Get-Daemons | Where-Object { $_.Owner -notlike '*\SYSTEM' })
+        $again = @(Get-Daemons | Where-Object { $_.Sid -ne 'S-1-5-18' })
         if ($again.Count -gt 0) { Fail 'foreign-daemon-respawn' 7 }
         continue
     }
@@ -172,7 +180,39 @@ Say 'gate passed: one daemon, owner SYSTEM, service Running'
 
 $startTime = Get-Date
 
-Say 'step 4 login with service profile home'
+$drc = 0
+Say 'step 4 probe: doctor check-only before login'
+$g = $cli + ' doctor --check-only'
+if ($cli -match '\s') { $g = '"' + $cli + '" doctor --check-only' }
+Say ('launch via cmd.exe: ' + $g)
+$LASTEXITCODE = $null
+& cmd.exe /c $g
+if ($null -ne $LASTEXITCODE) { $drc = [int]$LASTEXITCODE }
+Say ('doctor check-only exit code ' + $drc)
+if ($drc -eq 0) {
+    Say 'step 4 login skipped: doctor check-only clean'
+    Say 'step 4 live probe: secrets list from the same context'
+    $g = $cli + ' secrets list'
+    if ($cli -match '\s') { $g = '"' + $cli + '" secrets list' }
+    $plog = 'C:\Perpl_onprem\logs\as-secrets-probe.log'
+    $oldP = $env:USERPROFILE
+    try {
+        $env:USERPROFILE = $ServiceProfile
+        $LASTEXITCODE = $null
+        & cmd.exe /c ($g + ' 1> "' + $plog + '" 2>&1')
+        if ($null -eq $LASTEXITCODE) { $lrc = 98 } else { $lrc = [int]$LASTEXITCODE }
+    } finally {
+        $env:USERPROFILE = $oldP
+    }
+    Say ('secrets list exit code ' + $lrc)
+    if ($lrc -ne 0) { Fail ('secrets-list-exit-' + $lrc) 3 }
+    $ltxt = ''
+    if (Test-Path $plog) { $ltxt = ([IO.File]::ReadAllText($plog)).ToLower() }
+    if ($ltxt.Contains('keychain') -or $ltxt.Contains('authoriz') -or $ltxt.Contains('authoris')) { Fail 'secrets-list-keychain-text' 3 }
+    Say 'step 4 live probe passed: secrets list works without login'
+} else {
+    if ($env:PERPL_ALLOW_INTERACTIVE_LOGIN -ne '1') { Fail 'login-required-interactive-forbidden' 3 }
+    Say 'step 4 interactive login allowed by environment'Say 'step 4 login with service profile home'
 Say 'enter your AgentSecrets email and password at the CLI prompts'
 Say 'the password is not displayed and is not written to any log'
 $oldProfile = $env:USERPROFILE
@@ -199,8 +239,20 @@ Say ('login exit code ' + $rc)
 if ($rc -eq 98) { Fail 'login-not-launched' 3 }
 if ($rc -ne 0) { Fail ('login-exit-' + $rc) 3 }
 
+}
 Say 'step 5 post checks'
 $d = Say-Daemons 'after'
+if (-not (Test-SoleSystem $d)) {
+    $side = @($d | Where-Object { $_.Sid -ne 'S-1-5-18' })
+    foreach ($s in $side) {
+        Say ('post removing side daemon pid ' + $s.Pid + ' owner ' + $s.Owner)
+        Stop-Process -Id $s.Pid -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 3
+    $d = Say-Daemons 'after-cleanup'
+    $left = @($d | Where-Object { $_.Sid -ne 'S-1-5-18' })
+    if ($left.Count -gt 0) { Fail 'side-daemon-respawned' 8 }
+}
 if (-not (Test-SoleSystem $d)) { Fail 'daemon-after-not-sole' 8 }
 if (-not (Test-Path $cfg)) { Fail 'config-missing-after-login' 4 }
 $ci = Get-Item $cfg
