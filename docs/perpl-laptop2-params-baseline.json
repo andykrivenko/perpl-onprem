@@ -1,6 +1,6 @@
 {
  "captured": "2026-12-24T10:45:00+03:00",
- "captured_from": "live node laptop_2, code and config files, scheduler API; дополнено 24.12.2026 по живым проверкам",
+ "captured_from": "live node laptop_2, code and config files, scheduler API; дополнено 24.12.2026 по живым проверкам; имена секретов сверены живым снимком хранилища 29.12.2026",
  "version": 5,
  "level_legend": {
   "core": "параметр ядра, один на весь стек; задаётся здесь и в конфигурации, агент менять не может",
@@ -261,7 +261,12 @@
   "TELEGRAM_BOT_TOKEN",
   "PERPL_SVC_PASSWORD",
   "PERPL_ENG_PASSWORD",
-  "PPLX_SVC_PASSWORD"
+  "PPLX_SVC_PASSWORD",
+  "GITHUB_REPO_TOKEN",
+  "GITHUB_TOKEN_DEV",
+  "PERPL_WINRM_USER_FOK",
+  "PERPL_WINRM_PASSWORD_FOK",
+  "DYADVANYA_VPN_KEY"
  ],
  "machine_env_names": [
   "DEEPSEEK_API_KEY",
@@ -355,7 +360,7 @@
   "schedules.session_audit_cron": "расписание развёртывания",
   "schedules.session_close_cron": "расписание развёртывания",
   "schedules.watchdog_repeat": "задача планировщика Windows",
-  "secret_names": "хранилище секретов",
+  "secret_names": "хранилище секретов: живой снимок GET http://127.0.0.1:8702/status 29.12.2026, поле expected — двадцать имён, это и есть список; поле present — четырнадцать имён, остальные шесть в хранилище отсутствуют",
   "services.AgentSecretsKeychain": "конфигурация службы Windows",
   "services.AgentSecretsPostgres": "конфигурация службы Windows",
   "services.ngrok": "конфигурация службы Windows",
