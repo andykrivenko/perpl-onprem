@@ -634,6 +634,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-etap7-6-proverka-i-zhurnal",
+      "file": "perpl-etap7-6-proverka-i-zhurnal.md",
+      "title": "Этап 7.6: базовая проверка — право перед действием и журнал",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 36686,
+      "sha256": "D473A2314E727DB5FBF59F3BB7C8DFE7B49AACE71648E2D1BA125F2B83794FCF",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
