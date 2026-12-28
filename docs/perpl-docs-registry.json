@@ -499,6 +499,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-p4e-task1",
+      "file": "perpl-p4e-task1.md",
+      "title": "Задача враждебного ревью трёх коммитов для Perplexity for Engineering: цели ревью, перечень коммитов, признаки дефектов, формат ответа",
+      "version": "1.0.0",
+      "registered": "2026-12-28",
+      "revised": "2026-12-28T20:32:13Z",
+      "size": 2175,
+      "sha256": "6319F17D3604B754063E3FF4D2108361E6E0065068216A5ABE65334AB99AF4C8",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
