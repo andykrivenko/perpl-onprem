@@ -126,6 +126,52 @@ test('journal stores digests only, never the thread or session value', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('a write without a call from a conversation is journaled', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-thread-'));
+  const file = path.join(dir, 'refusals.jsonl');
+  const d = ask({ thread_id: THREAD });
+  assert.strictEqual(d.code, 'no_call_context');
+  assert.strictEqual(T.journalRefusal(file, d), true);
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8').trim());
+  assert.strictEqual(rec.decision, 'no_call_context');
+  assert.strictEqual(rec.result, 'refused');
+  assert.strictEqual(rec.action, 'thread');
+  assert.strictEqual(rec.thread_fp.length, 12);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a request without a thread id is journaled too', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-thread-'));
+  const file = path.join(dir, 'refusals.jsonl');
+  const d = ask({ session_id: SESSION });
+  assert.strictEqual(d.code, 'no_thread_id');
+  assert.strictEqual(T.journalRefusal(file, d), true);
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8').trim());
+  assert.strictEqual(rec.decision, 'no_thread_id');
+  assert.strictEqual(rec.refusal, '');
+  assert.strictEqual(rec.session_fp.length, 12);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('every early refusal reaches the journal, allowed does not', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-thread-'));
+  const file = path.join(dir, 'refusals.jsonl');
+  const cases = [
+    ask({ thread_id: 'short', session_id: SESSION }),
+    ask({ thread_id: THREAD, session_id: 'bad' })
+  ];
+  for (const d of cases) {
+    assert.strictEqual(d.allow, false, d.code);
+    assert.strictEqual(T.journalRefusal(file, d), true, d.code);
+  }
+  const allowed = ask({ thread_id: THREAD, session_id: SESSION });
+  assert.strictEqual(T.journalRefusal(file, allowed), false);
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.strictEqual(lines.length, 2);
+  assert.deepStrictEqual(lines.map((l) => JSON.parse(l).decision), ['bad_thread_id', 'bad_session_id']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('allowed decision writes nothing to the refusal journal', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-thread-'));
   const file = path.join(dir, 'refusals.jsonl');

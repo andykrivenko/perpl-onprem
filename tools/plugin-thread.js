@@ -106,7 +106,9 @@ function decide(input) {
 }
 
 // Journal keeps digests only: neither the thread id nor the session id is
-// written as a value, same rule as the session journal.
+// written as a value, same rule as the session journal. Every refusal is
+// journaled, including the ones decided before any registry lookup: an attempt
+// to write without a call from a conversation is exactly what an audit needs.
 function journalRecord(decision) {
   const d = decision || {};
   return {
@@ -123,7 +125,7 @@ function journalRecord(decision) {
 
 function journalRefusal(path, decision, opts) {
   const d = decision || {};
-  if (!path || d.allow || !d.refusal) { return false; }
+  if (!path || d.allow) { return false; }
   const o = opts || {};
   const maxBytes = typeof o.maxBytes === 'number' && o.maxBytes > 0 ? o.maxBytes : DEFAULT_JOURNAL_MAX_BYTES;
   const record = journalRecord(d);
