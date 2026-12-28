@@ -484,6 +484,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-s0-snapshot",
+      "file": "perpl-s0-snapshot.ps1",
+      "title": "Снимок состояния узла S0 для плана стабилизации: срезы служб, процессов, задач планировщика, бинарников и конфигурации, только чтение",
+      "version": "1.0.0",
+      "registered": "2026-12-28",
+      "revised": "2026-12-28T17:06:04Z",
+      "size": 16973,
+      "sha256": "45C274BB30C5229DD2ECB0FE2631DDE4E0B6C3FF9E1B4B6C2029FBF7C3B27025",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
