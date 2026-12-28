@@ -1,18 +1,56 @@
-# Perpl_onprem ZIP build — allowlist
+# Perpl_onprem — single source of truth (ZIP packaging + CI repo gate)
+#
+# Every tracked file in git must match one of the entries below.
+# Blanket `catalog/` is forbidden: add each production flow explicitly.
 
-# Only these paths are packaged. Everything else (reports/, dist/, state/,
-# secrets, __pycache__, *.pyc, *.zip, *.bin, *.tmp, *.log) is always excluded.
-installer/
-catalog/
-tests/
-manifests/
-bootstrap/
-docs/
-plans/
-roles/
-instructions/
-server/
-build/build.py
-build/allowlist.txt
-build/README.md
+# Repository root & CI
+.env.example
+.gitattributes
+.gitignore
+.github/
 README.md
+prefect.yaml
+
+# Core directories
+bin/
+bootstrap/
+build/
+config/
+docs/
+installer/
+instructions/
+manifests/
+plans/
+releases/
+roles/
+server/
+state/ops/
+tests/
+tools/
+
+# Approved production flows in catalog/ (explicit list)
+catalog/agentsecrets-webinput/
+catalog/as-cli/
+catalog/as-seed/
+catalog/cred-scan/
+catalog/perpl-asbackup-wire/
+catalog/perpl-asdoctor/
+catalog/perpl-engsvc/
+catalog/perpl-filehash/
+catalog/perpl-guardcheck/
+catalog/perpl-heartbeat/
+catalog/perpl-installer/
+catalog/perpl-key-probe/
+catalog/perpl-limitstatus/
+catalog/perpl-mirror/
+catalog/perpl-params-edit/
+catalog/perpl-params-validate/
+catalog/perpl-params-view/
+catalog/perpl-preflight/
+catalog/perpl-promote/
+catalog/perpl-public-probe/
+catalog/perpl-refscan/
+catalog/perpl-session/
+catalog/perpl-staging/
+catalog/perpl-svclist/
+catalog/perpl-taskset/

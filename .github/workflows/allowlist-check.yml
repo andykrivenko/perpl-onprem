@@ -1,0 +1,24 @@
+name: allowlist-check
+
+on:
+  pull_request:
+  push:
+    branches: [main, "cleanup/**"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tracked files match build/allowlist.txt
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys
+          rules = [l.strip() for l in open("build/allowlist.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]
+          files = subprocess.check_output(["git", "ls-files"]).decode().splitlines()
+          extra = [f for f in files if not any(f.startswith(r) if r.endswith("/") else f == r for r in rules)]
+          if extra:
+              print("Files not allowed by build/allowlist.txt:\n" + "\n".join("  - " + f for f in extra))
+              sys.exit(1)
+          print(f"OK: {len(files)} tracked files match {len(rules)} allowlist entries.")
+          PY
