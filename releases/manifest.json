@@ -9,36 +9,36 @@
   },
   "entries": {
     "python": {
-      "version": null,
-      "version_status": "pending-laptop2-verify",
+      "version": "3.13.18",
+      "version_status": "locked",
       "note": "та же версия, что в прод-стеке laptop_2 (базовый интерпретатор venv prefect-venv)",
       "source_url": null,
       "size_bytes": null,
-      "sha256": null
+      "sha256": "1814FA4ED30F08B7D93D2E0E649BAAECBC87D3DE9AB03B67E707A5EA164C9947"
     },
     "node": {
       "version": "22.24.0",
-      "version_status": "pending-laptop2-verify",
+      "version_status": "locked",
       "dist": "node-v22.24.0-win-x64",
       "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
       "size_bytes": null,
-      "sha256": null
+      "sha256": "F691BE7921D1E32D13307F3ED4EF16958D2EA36B69586C5A51043CBD220CA825"
     },
     "nssm": {
       "version": "2.24",
-      "version_status": "pending-laptop2-verify",
+      "version_status": "locked",
       "note": "выложен в GitHub Releases (binaries-v1) из tools\\nssm.exe; проверка Get-FileHash обязательна",
       "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/nssm.exe",
       "size_bytes": 331264,
       "sha256": "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97"
     },
     "opencode": {
-      "version": null,
-      "version_status": "pending-laptop2-verify",
+      "version": "1.4.4",
+      "version_status": "locked",
       "note": "версия и источник снимаются с laptop_2 (perpl-engine / start-opencode.cmd)",
       "source_url": null,
       "size_bytes": null,
-      "sha256": null
+      "sha256": "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7"
     },
     "agentsecrets-cli": {
       "version": "3.4.0",
@@ -56,18 +56,19 @@
       "source_url": null
     },
     "prefect": {
-      "version": null,
-      "version_status": "pending-laptop2-verify",
+      "version": "3.9.8",
+      "version_status": "locked",
       "note": "pip-пакет, ставится в releases\\prefect-venv с PyPI; версия = prod-стеку laptop_2",
-      "source_url": "pypi"
+      "source_url": "pypi",
+      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1"
     },
     "ngrok": {
-      "version": null,
-      "version_status": "pending-laptop2-verify",
+      "version": "3.39.11-msix-stable",
+      "version_status": "locked",
       "note": "на FOK уже стоит C:\\Perpl_onprem\\ngrok\\ngrok.exe (32 714 056 байт, инвентаризация 26.12.2026); модуль сверяет размер+sha256 с этим манифестом, при совпадении НЕ переустанавливает",
       "source_url": null,
       "size_bytes": 32714056,
-      "sha256": null,
+      "sha256": "6CCA51C969E13AD038A608B015000815135A3148CE4BB6A6F63C8AA536198E16",
       "archive_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
       "archive_size_bytes": 12326476,
       "archive_sha256": "B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7"

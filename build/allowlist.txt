@@ -17,6 +17,7 @@ bin/
 bootstrap/
 build/
 config/
+dist/
 docs/
 installer/
 instructions/
