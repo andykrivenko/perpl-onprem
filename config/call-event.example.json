@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "ts": "2026-12-29T00:00:00Z",
+      "call_id": "call_placeholder_0001",
+      "run_id": "run_placeholder_0001",
+      "session": "session_placeholder_0001",
+      "identity": "identity_placeholder",
+      "role": "role_placeholder",
+      "tool": "example_tool",
+      "arguments": {
+        "path": "example/path.txt",
+        "token": "<masked>",
+        "options": {
+          "mode": "read",
+          "password": "<masked>"
+        },
+        "items": [1, 2, 3]
+      },
+      "object": "example/path.txt",
+      "decision": "allowed",
+      "result": "ok",
+      "code": ""
+    },
+    {
+      "ts": "2026-12-29T00:00:01Z",
+      "call_id": "call_placeholder_0002",
+      "run_id": "run_placeholder_0001",
+      "session": "session_placeholder_0001",
+      "identity": "identity_placeholder",
+      "role": "role_placeholder",
+      "tool": "example_tool",
+      "arguments": {
+        "path": "example/other.txt",
+        "key": "<masked>"
+      },
+      "object": "example/other.txt",
+      "decision": "refused",
+      "result": "not_executed",
+      "code": "no_rule"
+    }
+  ]
+}

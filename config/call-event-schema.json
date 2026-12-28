@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Perpl_onprem call event",
+  "description": "Event of one tool call (plan stage 7.6): identity, role, tool, arguments, object, decision and result, plus the identifiers that tie one call and one run together. Every call is written, allowed and refused alike: the plan says every call is written as an event, not every refusal. Arguments are written masked: the value of a field whose name marks a secret is replaced by a label at any nesting level, and a hidden value never reaches the journal even truncated. Time is supplied by the caller: the schema carries no clock. No other field is allowed: an undeclared field must break validation instead of being ignored.",
+  "type": "object",
+  "required": ["version", "calls"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "Registry version. Bumped when the set of required fields changes.",
+      "const": 1
+    },
+    "calls": {
+      "description": "Call events. A call that is not written here left no trace and cannot be told apart from a call that never happened.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/call" }
+    }
+  },
+  "definitions": {
+    "call": {
+      "type": "object",
+      "required": [
+        "ts",
+        "call_id",
+        "run_id",
+        "session",
+        "identity",
+        "role",
+        "tool",
+        "arguments",
+        "object",
+        "decision",
+        "result",
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ts": {
+          "description": "Moment of the event in UTC, supplied outside. The record never reads a clock itself.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "call_id": {
+          "description": "Identifier of this call: it ties the decision event to the result event of the same call.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$"
+        },
+        "run_id": {
+          "description": "Identifier of the run: it ties the calls of one run into one chain from request to result.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+        },
+        "session": {
+          "description": "Session the call belongs to; session counters and the session report are counted by it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+        },
+        "identity": {
+          "description": "Identity that made the call, by name.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+        },
+        "role": {
+          "description": "Role the identity acted in at the moment of the call.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+        },
+        "tool": {
+          "description": "Tool that was called, by name.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{1,63}$"
+        },
+        "arguments": {
+          "description": "Arguments of the call, masked. A secret value is replaced by a label at any nesting level, never written truncated or in part.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/definitions/argValue" }
+        },
+        "object": {
+          "description": "Object the call touches: a path or a name. Empty when the call has no object.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "decision": {
+          "description": "Decision taken outside the model: allowed or refused by default.",
+          "enum": ["allowed", "refused"]
+        },
+        "result": {
+          "description": "Outcome of the call: ok, failed, or not executed because the call was refused.",
+          "enum": ["ok", "failed", "not_executed"]
+        },
+        "code": {
+          "description": "Decision code of a refusal, empty for an allowed call. Lowercase, underscores allowed.",
+          "type": "string",
+          "pattern": "^[a-z0-9_]{0,64}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "decision": { "const": "refused" } }, "required": ["decision"] },
+          "then": { "properties": { "result": { "const": "not_executed" } } }
+        },
+        {
+          "if": { "properties": { "result": { "const": "not_executed" } }, "required": ["result"] },
+          "then": { "properties": { "decision": { "const": "refused" } } }
+        }
+      ]
+    },
+    "argValue": {
+      "description": "One masked argument value at any nesting level. Strings are limited in length; nested objects and arrays keep the same rule recursively.",
+      "oneOf": [
+        { "type": "string", "maxLength": 500 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/definitions/argValue" } },
+        { "type": "object", "additionalProperties": { "$ref": "#/definitions/argValue" } }
+      ]
+    }
+  }
+}
