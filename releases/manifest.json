@@ -9,20 +9,27 @@
   },
   "entries": {
     "python": {
-      "version": "3.13.18",
+      "version": "3.13.17",
       "version_status": "locked",
-      "note": "та же версия, что в прод-стеке laptop_2 (базовый интерпретатор venv prefect-venv)",
+      "note": "отклонение от паритета с prod: на laptop_2 стоит 3.13.18, но эта версия выпущена только исходниками, официальной Windows-сборки нет (проверено 29.12.2026: установщик отдаёт 404, в каталоге релиза только tar.xz и tgz, страница загрузок знает максимум 3.13.17). FOK ставит 3.13.17 — новейшую 3.13.x с официальным установщиком, внутри одной минорной версии; при выпуске Windows-сборки новее поднимаем обе стороны вместе. size_bytes и sha256 установленного бинарника пусты до первого замера на площадке, сверка идёт по версии",
       "source_url": null,
       "size_bytes": null,
-      "sha256": "1814FA4ED30F08B7D93D2E0E649BAAECBC87D3DE9AB03B67E707A5EA164C9947"
+      "sha256": null,
+      "archive_url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe",
+      "archive_size_bytes": 29941280,
+      "archive_sha256": "5DA012101BA2E17113A9A1CD901E9CE1441086F2B7ECB5DE06EC94163899A190"
     },
     "node": {
       "version": "22.24.0",
       "version_status": "locked",
       "dist": "node-v22.24.0-win-x64",
-      "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
-      "size_bytes": null,
-      "sha256": "F691BE7921D1E32D13307F3ED4EF16958D2EA36B69586C5A51043CBD220CA825"
+      "source_url": null,
+      "size_bytes": 87428936,
+      "sha256": "F691BE7921D1E32D13307F3ED4EF16958D2EA36B69586C5A51043CBD220CA825",
+      "archive_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "archive_size_bytes": 35732120,
+      "archive_sha256": "4263B6F719B291CEEC663D4416100E745429F3981E76EB97D362409E635E3366",
+      "note": "архив сверен 29.12.2026 с официальным SHASUMS256.txt для v22.24.0 (строка win-x64.zip), распаковка даёт каталог node-v22.24.0-win-x64; size_bytes и sha256 описывают установленный node.exe"
     },
     "nssm": {
       "version": "2.24",
@@ -37,7 +44,7 @@
       "version_status": "locked",
       "note": "версия и источник снимаются с laptop_2 (perpl-engine / start-opencode.cmd)",
       "source_url": null,
-      "size_bytes": null,
+      "size_bytes": 272583048,
       "sha256": "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7"
     },
     "agentsecrets-cli": {
@@ -60,14 +67,15 @@
       "version_status": "locked",
       "note": "pip-пакет, ставится в releases\\prefect-venv с PyPI; версия = prod-стеку laptop_2",
       "source_url": "pypi",
-      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1"
+      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1",
+      "size_bytes": 108348
     },
     "ngrok": {
       "version": "3.39.11-msix-stable",
       "version_status": "locked",
-      "note": "на FOK уже стоит C:\\Perpl_onprem\\ngrok\\ngrok.exe (32 714 056 байт, инвентаризация 26.12.2026); модуль сверяет размер+sha256 с этим манифестом, при совпадении НЕ переустанавливает",
+      "note": "пара size_bytes + sha256 снята одним живым замером 29.12.2026 (Get-Item Length и certutil по C:\\Perpl_onprem\\releases\\ngrok\\ngrok.exe на laptop_2). Прежнее значение 32714056 — инвентарь 26.12.2026, с живым замером расходится: либо бинарник обновился после 26.12, либо инвентарь мерил другой файл; причина не установлена, зафиксирована в changelog. На FOK модуль сверяет размер и sha256 с этой парой, при совпадении НЕ переустанавливает",
       "source_url": null,
-      "size_bytes": 32714056,
+      "size_bytes": 33266688,
       "sha256": "6CCA51C969E13AD038A608B015000815135A3148CE4BB6A6F63C8AA536198E16",
       "archive_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
       "archive_size_bytes": 12326476,

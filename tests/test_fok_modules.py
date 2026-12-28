@@ -80,3 +80,20 @@ class TestArchiveDownloadAlignment(unittest.TestCase):
         for field in ("version", "archive_url", "archive_size_bytes", "archive_sha256"):
             self.assertIn("'" + field + "'", block)
 
+class TestManifestArchiveShape(unittest.TestCase):
+    def test_archive_triplet_complete(self):
+        for name, e in manifest_entries().items():
+            if not e.get("archive_url"):
+                continue
+            self.assertIsInstance(e.get("archive_size_bytes"), int, name)
+            self.assertGreater(e["archive_size_bytes"], 0, name)
+            sha = e.get("archive_sha256") or ""
+            self.assertRegex(sha, re.compile(r"^[0-9A-F]{64}$"), name)
+
+    def test_binary_pair_consistent(self):
+        for name, e in manifest_entries().items():
+            has_size = e.get("size_bytes") is not None
+            has_sha = e.get("sha256") is not None
+            self.assertEqual(has_size, has_sha, name)
+            if has_sha:
+                self.assertRegex(e["sha256"], re.compile(r"^[0-9A-F]{64}$"), name)
