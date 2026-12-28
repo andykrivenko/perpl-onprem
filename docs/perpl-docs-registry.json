@@ -589,6 +589,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-etap7-3-plaginy",
+      "file": "perpl-etap7-3-plaginy.md",
+      "title": "Этап 7.3: плагины и первый плагин Perplexity с привязкой к сессии",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 27634,
+      "sha256": "139B1ACEA0B42E017295BE5D18EC8F50554D9D2200EFB87835B6D73A2516C613",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
