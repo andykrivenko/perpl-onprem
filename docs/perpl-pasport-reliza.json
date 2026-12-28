@@ -1,0 +1,92 @@
+{
+  "passport_version": 1,
+  "release_id": null,
+  "release_status": "UNKNOWN",
+  "created": "2026-12-29",
+  "source": {
+    "repository": "andykrivenko/perpl-onprem",
+    "tag": null,
+    "commit": null,
+    "artifact_manifest": "releases/manifest.json"
+  },
+  "artifacts": [
+    {
+      "name": "python",
+      "version": null,
+      "version_status": "pending-verify",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Интерпретатор для venv Prefect: версия берётся с рабочего стека узла живой пробой, до неё значение не выдумывается."
+    },
+    {
+      "name": "node",
+      "version": "22.24.0",
+      "version_status": "pending-verify",
+      "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Дистрибутив node-v22.24.0-win-x64; размер и отпечаток снимаются при выпуске."
+    },
+    {
+      "name": "nssm",
+      "version": "2.24",
+      "version_status": "pending-verify",
+      "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/nssm.exe",
+      "size_bytes": 331264,
+      "sha256": "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97",
+      "note": "Отпечаток уже снят, живая сверка версии на узле ещё не сделана."
+    },
+    {
+      "name": "opencode",
+      "version": null,
+      "version_status": "pending-verify",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Версия и источник снимаются с рабочего стека узла живой пробой."
+    },
+    {
+      "name": "agentsecrets-cli",
+      "version": "3.4.0",
+      "version_status": "locked",
+      "source_url": null,
+      "size_bytes": 17632256,
+      "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
+      "note": "Отпечаток снят живой пробой 26.12.2026. Прямого дистрибутива вендор не публикует: артефакт копируется из закрытого источника владельца при локах манифеста."
+    },
+    {
+      "name": "keychain-auth",
+      "version": "4.1.0",
+      "version_status": "locked",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Версия подтверждена живым вердиктом doctor 26.12.2026; отпечаток файла не снимался."
+    },
+    {
+      "name": "prefect",
+      "version": null,
+      "version_status": "pending-verify",
+      "source_url": "pypi",
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Пакет ставится с PyPI в venv Prefect; версия равна рабочему стеку узла и снимается живой пробой."
+    },
+    {
+      "name": "ngrok",
+      "version": null,
+      "version_status": "pending-verify",
+      "source_url": null,
+      "size_bytes": 32714056,
+      "sha256": null,
+      "note": "Размер снят инвентаризацией 26.12.2026, отпечаток файла ещё не снят. Архив для установки: 12326476 байт, sha256 B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7."
+    }
+  ],
+  "policy": {
+    "verify": "Размер и sha256 обязательны для каждого поставляемого артефакта; несовпадение отпечатка — блокер выпуска.",
+    "unknown_rule": "UNKNOWN, STALE и INCOMPLETE не засчитываются как PASS.",
+    "no_node_values": "В паспорте нет значений узла: роли, SID учётных записей, пути, порты и кратность процессов живут в профиле узла."
+  },
+  "notes": "Источник версий и отпечатков — releases/manifest.json. Значения null означают, что версия или отпечаток ещё не подтверждены живой пробой на узле, и подставлять вместо них предположение нельзя. release_id и release_status меняются только вместе с выпуском первого тега: до него release_id равен null, а release_status равен UNKNOWN. Паспорт держит только поставляемые артефакты и не дублирует параметры узла — дубль параметра сам является дефектом."
+}

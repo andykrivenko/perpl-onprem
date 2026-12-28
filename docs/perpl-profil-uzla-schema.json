@@ -1,0 +1,237 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "perpl-profil-uzla-schema.json",
+  "title": "Профиль узла Perpl_onprem",
+  "description": "Схема документа «Профиль узла» (раздел 2 плана стабилизации). Документ заполняется на узле и описывает роли, учётные записи и их SID, службы, пути, порты, допустимую кратность процессов, перечень утверждённых точек запуска планировщика и имена секретов. В репозиторий попадает только эта схема: значения узла в репозиторий не кладутся. Значения секретов живут исключительно в AgentSecrets, в профиле допустимы только имена.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["profile_version", "host_id", "roles", "accounts", "service_map", "paths", "ports", "process_multiplicity", "task_allowlist", "secret_names", "valid_until", "owner_approval"],
+  "properties": {
+    "profile_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Версия документа профиля, поднимается при каждом изменении."
+    },
+    "host_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$",
+      "description": "Идентификатор узла в нижнем регистре. Сетевое имя и адреса сюда не входят."
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Роли узла: что этот узел исполняет в стеке.",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{1,31}$"
+      }
+    },
+    "accounts": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Учётные записи узла и их назначение. Пароли и ключи сюда не входят.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["account", "sid", "purpose", "service"],
+        "properties": {
+          "account": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sid": {
+            "type": "string",
+            "pattern": "^S-1-5-21(-\\d+){3,}$",
+            "description": "SID учётной записи. SID однозначен, поэтому имя учётной записи может меняться без потери смысла записи."
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "service": {
+            "type": "boolean",
+            "description": "true означает служебную учётную запись, под которой работают службы."
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "service_map": {
+      "type": "array",
+      "description": "Соответствие компонента стека и службы Windows.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "service_name", "account_sid", "autostart"],
+        "properties": {
+          "component": {
+            "type": "string",
+            "minLength": 1
+          },
+          "service_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "account_sid": {
+            "type": "string",
+            "pattern": "^S-1-5-21(-\\d+){3,}$",
+            "description": "SID учётной записи службы."
+          },
+          "autostart": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{1,31}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Ключевые пути узла: каталог установки, каталоги данных и журналов, расположение хранилища секретов."
+    },
+    "ports": {
+      "type": "array",
+      "description": "Порты, которые узел слушает или использует.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["port", "protocol", "component", "exposure"],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string",
+            "enum": ["tcp", "udp"]
+          },
+          "component": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exposure": {
+            "type": "string",
+            "enum": ["local", "lan", "public"],
+            "description": "local — только петля, lan — локальная сеть, public — выход наружу."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "process_multiplicity": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Допустимая кратность процессов по компонентам. Экземпляр сверх единицы описывается отдельной записью со своим назначением: например два экземпляра keychain-auth описываются двумя записями, и назначение каждого названо явно.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "allowed_instances", "purpose"],
+        "properties": {
+          "component": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowed_instances": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Назначение экземпляра. Обязательно: кратность без назначения не отличима от лишнего процесса."
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Номер экземпляра, если запись описывает один из нескольких."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "task_allowlist": {
+      "type": "array",
+      "description": "Утверждённые точки запуска планировщика и решение по каждой.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_path", "task_name", "decision"],
+        "properties": {
+          "task_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "task_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "type": "string",
+            "enum": ["KEEP", "RETIRE", "BROKEN", "UNKNOWN"]
+          },
+          "owner_function": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "secret_names": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Только имена секретов. Значения секретов в профиле не хранятся: они живут исключительно в AgentSecrets. Проверка идёт сравнением множеств Required и Allowed, а не счётом.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+      }
+    },
+    "valid_until": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Срок годности документа профиля. Просроченный профиль не засчитывается как действующий."
+    },
+    "owner_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Слово владельца на профиль узла.",
+      "required": ["status", "approved_by", "approved_at"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["APPROVED", "PENDING", "REJECTED"]
+        },
+        "approved_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approved_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "null допустим только при status PENDING."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

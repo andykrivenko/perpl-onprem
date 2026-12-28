@@ -1,0 +1,120 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "perpl-pasport-reliza-schema.json",
+  "title": "Паспорт релиза Perpl_onprem",
+  "description": "Схема документа «Паспорт релиза». Паспорт держит только версии и отпечатки поставляемых артефактов (раздел 2 плана стабилизации). Значения узла — роли, SID учётных записей, пути, порты, кратность процессов — в паспорт не попадают, они живут в профиле узла. До первого тега release_id равен null, а release_status равен UNKNOWN: это честное состояние, а не пропуск.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["passport_version", "release_id", "release_status", "created", "source", "artifacts", "policy"],
+  "properties": {
+    "passport_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Версия самого документа паспорта."
+    },
+    "release_id": {
+      "type": ["string", "null"],
+      "pattern": "^v?\\d+\\.\\d+\\.\\d+$",
+      "description": "Идентификатор релиза по первому выпущенному тегу. null до первого тега."
+    },
+    "release_status": {
+      "type": "string",
+      "enum": ["UNKNOWN", "DRAFT", "CANDIDATE", "RELEASED"],
+      "description": "UNKNOWN означает, что релиз ещё не выпущен. RELEASED допустим только при непустом release_id."
+    },
+    "created": {
+      "type": "string",
+      "format": "date",
+      "description": "Дата создания документа паспорта."
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Происхождение релиза.",
+      "required": ["repository", "tag", "commit", "artifact_manifest"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[\\w.-]+/[\\w.-]+$",
+          "description": "Репозиторий поставляемого продукта."
+        },
+        "tag": {
+          "type": ["string", "null"],
+          "description": "Тег релиза. null до первого тега."
+        },
+        "commit": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Коммит выпуска. null до первого тега: отпечаток коммита нельзя записать в тот же коммит."
+        },
+        "artifact_manifest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Файл манифеста артефактов, из которого взяты версии и отпечатки."
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Поставляемые артефакты: версия, размер, отпечаток, статус проверки.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "version", "version_status", "source_url", "size_bytes", "sha256"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{1,31}$"
+          },
+          "version": {
+            "type": ["string", "null"],
+            "description": "null означает, что версия ещё не подтверждена живой пробой, а не что версии нет."
+          },
+          "version_status": {
+            "type": "string",
+            "enum": ["locked", "pending-verify", "unknown"]
+          },
+          "source_url": {
+            "type": ["string", "null"]
+          },
+          "size_bytes": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
+          "sha256": {
+            "type": ["string", "null"],
+            "pattern": "^[A-F0-9]{64}$",
+            "description": "null означает, что отпечаток ещё не снят живой пробой либо не публикуется источником; подставлять чужое значение нельзя."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Правила, по которым паспорт читается.",
+      "required": ["verify", "unknown_rule", "no_node_values"],
+      "properties": {
+        "verify": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unknown_rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "no_node_values": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

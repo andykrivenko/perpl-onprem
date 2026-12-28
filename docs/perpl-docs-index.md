@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.27. Дата обновления: 2026-12-28 (Москва, снимок 2026-12-28T20:32:13Z UTC). Владелец: стек Perpl_onprem.
+Версия оглавления: 2.12.28. Дата обновления: 2026-12-29 (Москва, снимок 2026-12-28T21:28:42Z UTC). Владелец: стек Perpl_onprem.
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -14,6 +14,9 @@
 | perpl-plan-stabilizacii | План стабилизации Perpl_onprem: S-этапы, verifier, критерии приёмки | 1.1.0 | 2026-12-28 | 17989 | E6B8294FFA857979 |
 | perpl-s0-snapshot | Снимок состояния узла S0 для плана стабилизации: срезы служб, процессов, задач планировщика, бинарников и конфигурации, только чтение | 1.0.0 | 2026-12-28 | 16973 | 45C274BB30C5229D |
 | perpl-p4e-task1 | Задача враждебного ревью трёх коммитов для Perplexity for Engineering: цели ревью, перечень коммитов, признаки дефектов, формат ответа | 1.0.0 | 2026-12-28 | 2175 | 6319F17D3604B754 |
+| perpl-pasport-reliza | Паспорт релиза Perpl_onprem: версии и отпечатки поставляемых артефактов, release_id null до первого тега | 1.0.0 | 2026-12-29 | 4794 | 3E142AA05DF90CD1 |
+| perpl-pasport-reliza-schema | Схема паспорта релиза Perpl_onprem: поля версий, размеров и отпечатков поставляемых артефактов | 1.0.0 | 2026-12-29 | 5110 | 72AE5856600AAA56 |
+| perpl-profil-uzla-schema | Схема профиля узла Perpl_onprem: роли, учётные записи и SID, службы, пути, порты, кратность процессов, имена секретов | 1.0.0 | 2026-12-29 | 9237 | C8031D0FEC85E60F |
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
 | perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
 | perpl-as-restore-system | Perpl_onprem - fallback: run the vault login in the SYSTEM context through PsExec. | 1.0.0 | 2026-12-23 | 8034 | 99B774A424D81C73 |

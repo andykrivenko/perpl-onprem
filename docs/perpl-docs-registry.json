@@ -514,6 +514,51 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-pasport-reliza",
+      "file": "perpl-pasport-reliza.json",
+      "title": "Паспорт релиза Perpl_onprem: версии и отпечатки поставляемых артефактов, release_id null до первого тега",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 4794,
+      "sha256": "3E142AA05DF90CD1948F63ACE9C11889B6989B728C3CBDD368B1F8AF29ECE9FF",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
+    {
+      "id": "perpl-pasport-reliza-schema",
+      "file": "perpl-pasport-reliza-schema.json",
+      "title": "Схема паспорта релиза Perpl_onprem: поля версий, размеров и отпечатков поставляемых артефактов",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 5110,
+      "sha256": "72AE5856600AAA56DC39CBBA73E3D9C3C5BAD6A01449984698C1B7A3E82F3352",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
+    {
+      "id": "perpl-profil-uzla-schema",
+      "file": "perpl-profil-uzla-schema.json",
+      "title": "Схема профиля узла Perpl_onprem: роли, учётные записи и SID, службы, пути, порты, кратность процессов, имена секретов",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 9237,
+      "sha256": "C8031D0FEC85E60FB19E39DA53DA2B0F93B1812251D1950DA5C1BA9DB2849421",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
