@@ -359,11 +359,11 @@
       "id": "perpl-karta-rabot",
       "file": "perpl-karta-rabot.md",
       "title": "Карта работ стека Perpl_onprem на laptop_2",
-      "version": "1.5.10",
+      "version": "1.5.11",
       "registered": "2026-12-24",
       "revised": "2026-12-28",
-      "size": 53253,
-      "sha256": "BB6BE5BEBBA0B0AA8675D1D1B809271CE2A5A79EE7B8F5B1F26244B482EB7B30"
+      "size": 53868,
+      "sha256": "5D0BB26EC4B56F05519BC3BE1A688371821823D74EEA63391E1FBAC0BD458766"
     },
     {
       "id": "perpl-matrica-zavisimostei-sluzhb",
@@ -464,6 +464,21 @@
       "revised": "2026-12-28T15:04:25Z",
       "size": 5892,
       "sha256": "A124D2A52904E35D33DEAF711EEBA73567AAA85376A7E491739691E0C685F06D",
+      "owner": null,
+      "access": null,
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
+    {
+      "id": "perpl-plan-stabilizacii",
+      "file": "perpl-plan-stabilizacii.md",
+      "title": "План стабилизации Perpl_onprem: S-этапы, verifier, критерии приёмки",
+      "version": "1.0.0",
+      "registered": "2026-12-28",
+      "revised": "2026-12-28",
+      "size": 15901,
+      "sha256": "7DF30616CCB5C94EEBE230AE65DF4D54D1984D6B406C943E1C435B3A82813442",
       "owner": null,
       "access": null,
       "retention": null,
