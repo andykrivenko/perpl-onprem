@@ -1,5 +1,11 @@
 # Changelog документов стека Perpl_onprem
 
+[tools/narrow-rights.ps1 - 2026-12-29]
+Скрипт сужения прав по одобренному архитектором замыслу: только SID, по умолчанию план без изменений, -Apply для применения, -Restore для отката, резерв SDDL каждого объекта в папку с меткой времени до первой правки, самопроверка CHECK после применения. Цели: state\params (D33), state\pg_postgres.cred, config\opencode.jsonc и снятие perpl_eng из S-1-5-32-544 (D06).
+
+[tests/test_narrow_rights.py - 2026-12-29]
+Статические проверки скрипта сужения прав: чистый ASCII, только SID в выдачах, план по умолчанию и -Apply отдельным ключом, резерв SDDL до правки, восстановление из резерва, четыре цели одобренного объёма, самопроверка и коды возврата.
+
 [catalog/agentsecrets-webinput/flow.py - 2026-12-29]
 Синхронизация с живым фактом узла: в KEY_NAMES добавлены пять имён, которые уже были в модуле на laptop_2 — GITHUB_REPO_TOKEN, GITHUB_TOKEN_DEV, PERPL_WINRM_USER_FOK, PERPL_WINRM_PASSWORD_FOK, DYADVANYA_VPN_KEY; список стал 20 имён в том же порядке, что на узле. Рядом с KEY_NAMES появился OPTIONAL_NAMES — 10 необязательных имён: интеграционные и персональные ключи, которых службы стека не читают (три GMAIL_OAUTH, YANDEX_API_KEY, TELEGRAM_BOT_TOKEN, GITHUB_TOKEN_DEV, DYADVANYA_VPN_KEY, оба PERPL_WINRM_*_FOK как креды развёртывания FOK и PERPLEXITY_API_KEY до решения владельца по L40). Обязательные — все прочие имена KEY_NAMES.
 
