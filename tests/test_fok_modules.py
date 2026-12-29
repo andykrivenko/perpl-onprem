@@ -1158,3 +1158,96 @@ class TestWatchdogPrefectProbe(unittest.TestCase):
         t = (ROOT / "tools" / "watchdog-fok.ps1").read_bytes().decode("utf-8-sig")
         self.assertIn("http://127.0.0.1:4200/api/health", t)
         self.assertNotIn("'http://127.0.0.1:4200/api'", t)
+
+
+class TestModuleListMatchesPackage(unittest.TestCase):
+    """Список модулей оркестратора, каталог modules и состав пакета — один и тот же набор.
+
+    Шаг 19 плана, сценарий «отсутствие компонентов пакета»: модуль, забытый в списке
+    оркестратора, не установится, а модуль, забытый в пакете, уронит установку на нём.
+    Сборщик копирует каталог modules целиком по маске *.ps1, поэтому каталог и есть
+    состав пакета; проверяется равенство трёх сторон и отсутствие дублей в списке.
+    """
+
+    ORCHESTRATOR = ROOT / "installer" / "fok" / "install-fok.ps1"
+    BUILDER = ROOT / "tools" / "build-fok-package.ps1"
+
+    def orchestrator_modules(self) -> list[str]:
+        lines = self.ORCHESTRATOR.read_text(encoding="utf-8-sig").splitlines()
+        start = [i for i, line in enumerate(lines) if "$modules = @(" in line][0]
+        block = []
+        for line in lines[start + 1:]:
+            if line.strip() == ")":
+                break
+            block.append(line)
+        return re.findall(r"'modules\\([^']+)'", "\n".join(block))
+
+    def test_list_equals_directory(self):
+        listed = sorted(self.orchestrator_modules())
+        on_disk = sorted(p.name for p in MODULES.glob("*.ps1"))
+        self.assertEqual(listed, on_disk, "список модулей оркестратора расходится с каталогом modules")
+
+    def test_list_has_no_duplicates(self):
+        listed = self.orchestrator_modules()
+        self.assertEqual(len(listed), len(set(listed)), "модуль указан в списке дважды")
+
+    def test_package_copies_every_module_by_glob(self):
+        build = self.BUILDER.read_text(encoding="utf-8-sig")
+        self.assertIn(r"$modulesDir = Join-Path $RepoRoot 'installer\fok\modules'", build)
+        self.assertIn("Get-ChildItem $modulesDir -Filter '*.ps1'", build)
+        self.assertIn(r'dst = "modules\$($f.Name)"', build)
+
+    def test_orchestrator_refuses_a_module_missing_from_package(self):
+        text = self.ORCHESTRATOR.read_text(encoding="utf-8-sig")
+        self.assertIn('Fail-BeforeStart "модуль не найден: $mod"', text)
+
+
+class TestPreconditionRefusalsBeforeFirstStep(unittest.TestCase):
+    """Отказы предусловий оркестратора случаются до шагов и до регистрации откатов.
+
+    Шаг 19 плана, критерий «ни один сценарий не приводит к полусобранному состоянию
+    без отката»: отказ предусловия обязан происходить тогда, когда откатывать ещё
+    нечего, иначе отказ сам создаёт полусобранное состояние.
+    """
+
+    ORCHESTRATOR = ROOT / "installer" / "fok" / "install-fok.ps1"
+
+    def text(self) -> str:
+        return self.ORCHESTRATOR.read_text(encoding="utf-8-sig")
+
+    def test_config_validator_refusal_precedes_the_module_loop(self):
+        t = self.text()
+        self.assertLess(
+            t.index("валидатор конфигурации не найден"),
+            t.index("foreach ($mod in $modules)"),
+            "отказ по валидатору конфигурации стоит после начала шагов",
+        )
+
+    def test_manifest_refusal_precedes_the_module_loop(self):
+        t = self.text()
+        self.assertLess(
+            t.index("манифест не найден"),
+            t.index("foreach ($mod in $modules)"),
+            "отказ по манифесту стоит после начала шагов",
+        )
+
+    def test_orchestrator_registers_no_rollback_itself(self):
+        self.assertNotIn(
+            "Register-PerplRollback",
+            self.text(),
+            "откаты регистрируют модули, оркестратор не регистрирует ничего",
+        )
+
+    def test_fail_before_start_records_preconditions_and_does_not_roll_back(self):
+        body = self.text().split("function Fail-BeforeStart {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("Write-PerplJournal -Event fail -Step 'preconditions'", body)
+        self.assertIn("throw $Reason", body)
+        self.assertNotIn("Invoke-PerplRollbackAll", body, "отказ предусловия не запускает откат")
+
+    def test_module_existence_is_checked_before_that_module_runs(self):
+        t = self.text()
+        self.assertLess(
+            t.index('Fail-BeforeStart "модуль не найден: $mod"'),
+            t.index(". $path"),
+            "модуль запускается раньше проверки своего наличия",
+        )
