@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
@@ -243,6 +244,23 @@ class TestState(TempLayout):
 
 
 class TestSteps(TempLayout):
+    """Шаги установщика проверяются под интерпретатором 3.13.
+
+    installer/steps.py:161 останавливает шаг python, если установка идёт не под
+    Python 3.13: установщик запускается тем интерпретатором, который положил
+    bootstrap.ps1. Проверка версии подменяется в тестах, чтобы набор не зависел
+    от интерпретатора машины прогона; сама защита проверяется отдельным тестом.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self._version = mock.patch.object(sys, "version_info", (3, 13, 0))
+        self._version.start()
+
+    def tearDown(self):
+        self._version.stop()
+        super().tearDown()
+
     def _env(self, **kw):
         runner = FakeRunner()
         secrets = MemorySecretStore()
@@ -255,6 +273,20 @@ class TestSteps(TempLayout):
         res = run_steps(env)
         self.assertEqual(res["status"], "ok")
         self.assertTrue(any(c[0] == "download" for c in runner.calls))
+
+    def test_python_step_refuses_other_interpreter(self):
+        # Защита installer/steps.py: шаг python не идёт под чужим интерпретатором.
+        self._version.stop()
+        foreign = mock.patch.object(sys, "version_info", (3, 14, 0))
+        foreign.start()
+        try:
+            env, _ = self._env()
+            res = run_steps(env)
+        finally:
+            foreign.stop()
+            self._version.start()
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(res["step"], "python")
 
     def test_integrity_mismatch_stops(self):
         bad = [replace(c, integrity={"method": "sha256", "value": "0" * 64})
