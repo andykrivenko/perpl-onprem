@@ -82,6 +82,69 @@ TEST_KEY = "PERPL_PANEL_SELFTEST"
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 
+MASK = "<скрыто>"
+MIN_SECRET_LEN = 8
+SECRET_PREFIX_RE = re.compile(r"\b(sk-|pplx-)[A-Za-z0-9_\-]{8,}")
+
+
+def secret_values() -> list:
+    """Значения ключей из окружения, длиной от восьми символов.
+
+    Короткие значения не маскируются: замена однобуквенных строк испортила бы
+    журнал, а секретом такой длины они быть не могут.
+    """
+    values = []
+    for name in KEY_NAMES:
+        value = (os.environ.get(name) or "").strip()
+        if len(value) >= MIN_SECRET_LEN:
+            values.append(value)
+    return sorted(values, key=len, reverse=True)
+
+
+def mask_secrets(text: str) -> str:
+    """Заменить значения ключей и явные префиксы ключей меткой."""
+    for value in secret_values():
+        text = text.replace(value, MASK)
+    return SECRET_PREFIX_RE.sub(lambda m: m.group(1) + MASK, text)
+
+
+class MaskedStream:
+    """Поток, который маскирует секреты при записи.
+
+    Журнал веб-форма получает через stdout и stderr дочернего процесса, куда
+    попадает всё, что печатает сервер и его библиотеки. Перехватить значение
+    можно только на записи, поэтому маскируется сам поток.
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, data):
+        if isinstance(data, str):
+            data = mask_secrets(data)
+        return self._stream.write(data)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def log_line(method: str, path: str) -> str:
+    """Строка журнала запроса без строки параметров.
+
+    Параметры запроса в журнал не попадают: 29.12 в журнал веб-ввода так
+    попал живой ключ модели — он был в адресе запроса, а журнал писал адрес
+    целиком. Значения маскируются ещё раз на случай, если окажутся в пути.
+    """
+    return "[webinput] " + mask_secrets(str(method) + " " + str(path).split("?", 1)[0])
+
+
+def install_masking() -> None:
+    """Надеть маскировку на stdout и stderr один раз."""
+    if not isinstance(sys.stdout, MaskedStream):
+        sys.stdout = MaskedStream(sys.stdout)
+    if not isinstance(sys.stderr, MaskedStream):
+        sys.stderr = MaskedStream(sys.stderr)
+
 
 def _strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text or "")
@@ -250,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         try:
-            sys.stderr.write("[webinput] %s %s\n" % (self.command, self.path))
+            sys.stderr.write(log_line(self.command, self.path) + "\n")
             sys.stderr.flush()
         except Exception:
             pass
@@ -302,6 +365,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve() -> None:
+    install_masking()
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     sys.stderr.write("[webinput] listening on %s\n" % URL)
     sys.stderr.flush()
