@@ -8,8 +8,8 @@
 // belongs to the scenario. The expected number of passing tests is part of the
 // scenario: a run that silently lost tests is a red run, not a green one.
 //
-// Group v is the reference set of analysis 16.7 (duplicate effects). Groups a
-// and b arrive in later batches of step 18a.
+// Group v is the reference set of analysis 16.7 (duplicate effects), group a
+// is the real node failures of S4. Group b arrives in a later batch of step 18a.
 
 const PYTEST = 'tests/catalog';
 
@@ -87,7 +87,48 @@ const GROUP_V = [
   },
 ];
 
-const SCENARIOS = GROUP_V;
+const GROUP_A = [
+  {
+    id: 'a1',
+    group: 'a',
+    title: 'Падение потока живости с кодом выхода 1',
+    targets: [
+      { kind: 'pytest', ids: [`${PYTEST}/test_heartbeat_crash.py`], expected: 2 },
+    ],
+    files: ['catalog/perpl-heartbeat/flow.py', 'tests/catalog/test_heartbeat_crash.py'],
+  },
+  {
+    id: 'a2',
+    group: 'a',
+    title: 'Недоступность канала до вышестоящего сервера',
+    targets: [
+      { kind: 'node', files: ['tools/mcp-limit-upstream.test.js'], expected: 2 },
+    ],
+    files: ['tools/mcp-limit.js', 'tools/delivery-fields.js', 'tools/mcp-limit-upstream.test.js'],
+  },
+  {
+    id: 'a3',
+    group: 'a',
+    title: 'Отказ движка отдавать список сессий',
+    targets: [
+      { kind: 'pytest', ids: [`${PYTEST}/test_session_audit.py::test_refused_list_deletes_nothing`], expected: 1 },
+    ],
+    files: ['catalog/perpl-session/flow.py', 'tests/catalog/test_session_audit.py'],
+  },
+  {
+    id: 'a4',
+    group: 'a',
+    title: 'Зависшие прогоны и повтор с тем же ключом',
+    targets: [
+      { kind: 'node', files: ['tools/delivery-attempts.test.js'], expected: 7 },
+      { kind: 'node', files: ['tools/session-request.test.js'], expected: 10 },
+    ],
+    files: ['tools/delivery-attempts.js', 'tools/session-request.js', 'tools/session-map.js',
+      'tools/delivery-attempts.test.js', 'tools/session-request.test.js'],
+  },
+];
+
+const SCENARIOS = GROUP_V.concat(GROUP_A);
 
 function byGroup(group) {
   return SCENARIOS.filter((s) => s.group === group);
