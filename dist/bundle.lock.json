@@ -1,8 +1,8 @@
 ﻿{
-    "bundle_file":  "fok-installer-20261229212733.zip",
-    "ts":  "2026-12-29T18:28:09.9473432Z",
-    "size_bytes":  20372528,
-    "sha256":  "09C76F0E354449B9D70D1C4BE0E88957A148BFE011150F5571D0027A0EB8AEF7",
+    "bundle_file":  "fok-installer-20261229224009.zip",
+    "ts":  "2026-12-29T19:40:47.2493272Z",
+    "size_bytes":  20394738,
+    "sha256":  "487551A5836118F7035E585698D62B024292C48377F7B8C70D52915003598E1F",
     "manifest_locked":  true,
     "agentsecrets_svc_status":  "included",
     "agentsecrets_svc_source":  "C:\\Users\\pplx_svc\\.agentsecrets\\bin",
