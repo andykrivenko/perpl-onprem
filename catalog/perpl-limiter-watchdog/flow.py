@@ -1,4 +1,4 @@
-import os, json, time, calendar, hashlib, shutil, subprocess, urllib.request, urllib.error
+import os, json, time, calendar, hashlib, shutil, subprocess, urllib.request, urllib.error, contextlib
 from prefect import flow
 ROOT = "C:/Perpl_onprem"
 MAN = ROOT + "/state/params/limiter-watchdog-manifest.json"
@@ -14,6 +14,58 @@ POL = ROOT + "/state/params/access-policy.json"
 TPOL = ROOT + "/state/tmp/watchdog-test-policy.json"
 TACC = ROOT + "/state/tmp/watchdog-test-access.jsonl"
 PING = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+@contextlib.contextmanager
+def state_lock(p):
+    """Исключительная блокировка вокруг одного цикла сторожа.
+
+    Запуски могут наложиться: расписание срабатывает, пока прошлый цикл ещё
+    идёт, и живой перезапуск может совпасть с расписанием. Без блокировки два
+    цикла читают одно состояние, второй затирает то, что записал первый, а
+    чтение во время стирания файла видит пустой или неполный JSON, ловит
+    исключение и обнуляет счётчик отказов вместе со списком перезапусков —
+    то есть теряется память анти-осцилляции, которая не даёт перезапускать
+    лимитер слишком часто. POSIX берёт flock, Windows msvcrt.locking.
+    """
+    lp = p + ".lock"
+    d = os.path.dirname(lp)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    f = open(lp, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    finally:
+        f.close()
+def write_state_json(p, obj):
+    """Заменить файл состояния за один шаг: читатель не увидит его пустым.
+
+    Запись идёт во временный файл рядом, сбрасывается на диск и подменяет
+    целевой через os.replace, поэтому прежние счётчики исчезают только
+    вместе с появлением новых.
+    """
+    d = os.path.dirname(p)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    tmp = p + ".tmp-" + str(os.getpid())
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(json.dumps(obj, ensure_ascii=False, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
 def esc(s):
     return str(s).encode("unicode_escape").decode("ascii")
 def sha(p):
@@ -128,8 +180,7 @@ def do_restore(dry, stamp):
         return "restore_failed_reverted", os.path.basename(bak)
     subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
     return "restore_applied", os.path.basename(src)
-@flow
-def perpl_limiter_watchdog():
+def _run_cycle():
     man = json.loads(open(MAN, "r", encoding="utf-8").read())
     st = {"consecutive": 0, "cycles": 0, "restores": []}
     if os.path.isfile(STF):
@@ -191,8 +242,13 @@ def perpl_limiter_watchdog():
     rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
     with open(JRN, "a", encoding="utf-8", newline="") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
-    open(STF, "w", encoding="utf-8", newline="").write(json.dumps(st, ensure_ascii=False, indent=2))
+    write_state_json(STF, st)
     print("WD cycle=" + str(st["cycles"]) + " status=" + rec["status"] + " consec=" + str(st["consecutive"]) + " match=" + str(match) + " action=" + action + " restore_enabled=" + str(rec["restore_enabled"]) + " dry=" + str(rec["dryrun"]))
     print("RESULT " + ("ok" if ok else "fail"))
+@flow
+def perpl_limiter_watchdog():
+    """Один цикл сторожа под блокировкой: наложившиеся запуски не теряют счётчики."""
+    with state_lock(STF):
+        _run_cycle()
 if __name__ == "__main__":
     perpl_limiter_watchdog()

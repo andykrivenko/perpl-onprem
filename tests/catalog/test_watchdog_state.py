@@ -1,0 +1,144 @@
+"""perpl-limiter-watchdog: состояние под блокировкой и без стирания файла."""
+import json
+import os
+import threading
+import time
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+
+@pytest.fixture
+def wd(load_module, stack_root, monkeypatch):
+    module = load_module("perpl-limiter-watchdog")
+    state = stack_root / "ops" / "limiter-watchdog-state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(module, "STF", str(state))
+    return module
+
+
+@pytest.fixture
+def state_file(wd):
+    return wd.STF
+
+
+def seed(path, cycles=0):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"consecutive": 0, "cycles": cycles, "restores": ["2026-12-30T00:00:00Z"]}, indent=2))
+
+
+def read_state(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.loads(f.read())
+
+
+def test_a_reader_never_sees_the_state_erased(wd, state_file):
+    seed(state_file)
+    stop = threading.Event()
+    seen = {"reads": 0, "empty": 0, "invalid": 0}
+
+    def reader():
+        while not stop.is_set():
+            with open(state_file, "r", encoding="utf-8") as f:
+                text = f.read()
+            seen["reads"] += 1
+            if text.strip() == "":
+                seen["empty"] += 1
+            try:
+                json.loads(text)
+            except Exception:
+                seen["invalid"] += 1
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        for i in range(300):
+            wd.write_state_json(state_file, {"consecutive": 0, "cycles": i, "restores": ["2026-12-30T00:00:00Z"]})
+    finally:
+        stop.set()
+        thread.join()
+    assert seen["reads"] > 0
+    assert seen["empty"] == 0
+    assert seen["invalid"] == 0
+
+
+def test_the_written_state_is_the_last_one_written(wd, state_file):
+    seed(state_file)
+    wd.write_state_json(state_file, {"consecutive": 2, "cycles": 7, "restores": []})
+    st = read_state(state_file)
+    assert st == {"consecutive": 2, "cycles": 7, "restores": []}
+
+
+def test_two_writers_do_not_lose_cycles(wd, state_file):
+    seed(state_file)
+    errors = []
+
+    def worker():
+        try:
+            for i in range(100):
+                with wd.state_lock(state_file):
+                    st = read_state(state_file)
+                    st["cycles"] = int(st.get("cycles", 0)) + 1
+                    wd.write_state_json(state_file, st)
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert read_state(state_file)["cycles"] == 200
+
+
+def test_the_lock_holds_a_second_writer_out(wd, state_file):
+    held = threading.Event()
+    release = threading.Event()
+    waited = {}
+
+    def holder():
+        with wd.state_lock(state_file):
+            held.set()
+            release.wait(5)
+
+    def waiter():
+        held.wait(5)
+        start = time.monotonic()
+        with wd.state_lock(state_file):
+            waited["s"] = time.monotonic() - start
+
+    first = threading.Thread(target=holder)
+    second = threading.Thread(target=waiter)
+    first.start()
+    second.start()
+    held.wait(5)
+    time.sleep(0.2)
+    release.set()
+    first.join()
+    second.join()
+    assert waited["s"] >= 0.15
+
+
+@pytest.mark.skipif(os.name == "nt", reason="проверка блокировки через fcntl")
+def test_the_cycle_runs_under_the_lock(wd, state_file, monkeypatch):
+    import fcntl
+
+    seen = {}
+
+    def fake_cycle():
+        f = open(state_file + ".lock", "a+b")
+        try:
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen["free"] = True
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                seen["free"] = False
+        finally:
+            f.close()
+
+    monkeypatch.setattr(wd, "_run_cycle", fake_cycle)
+    wd.perpl_limiter_watchdog.fn()
+    assert seen["free"] is False
