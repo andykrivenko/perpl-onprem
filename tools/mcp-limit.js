@@ -3,6 +3,8 @@ const http = require('http');
 const fs = require('fs');
 const policy = require('./bridge-policy.js');
 const callerSource = require('./caller-source.js').callerSource;
+const deliveryFields = require('./delivery-fields.js').deliveryFields;
+const deliveryAttempts = require('./delivery-attempts.js');
 
 const CFG = {
   listen: parseInt(process.env.LIMIT_LISTEN || '8099', 10),
@@ -13,6 +15,10 @@ const CFG = {
   params: process.env.LIMIT_PARAMS || 'C:\\Perpl_onprem\\state\\params\\baseline.json'
 };
 CFG.statePath = process.env.LIMIT_STATE || 'C:\\Perpl_onprem\\state\\limit-state.json';
+// Attempt numbers of delivery keys live next to the journal they describe:
+// one file per service instance, no sharing between processes.
+CFG.deliveryAttemptsDir = process.env.LIMIT_DELIVERY_ATTEMPTS_DIR || 'C:\\Perpl_onprem\\state\\delivery-attempts';
+const ATTEMPTS = deliveryAttempts.open(CFG.deliveryAttemptsDir);
 CFG.flushMs = (function () { const v = parseInt(process.env.LIMIT_FLUSH_MS || '5000', 10); return (isFinite(v) && v > 0) ? v : 5000; })();
 // Policy enforcement is off unless the flag says enforce, so the default
 // behaviour of this forwarder and every limit above stay exactly as they are.
@@ -141,9 +147,10 @@ const server = http.createServer(function (req, res) {
   else if (b.hits.length + 1 > L.limits.requests_per_minute) { limitName = 'requests_per_minute'; retryAfter = Math.max(1, Math.ceil((b.hits[0] + WINDOW_MS - now) / 1000)); }
 
   const object = req.method + ' ' + req.url;
-  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || '') });
+  const dm = deliveryFields(req.headers, ATTEMPTS, now);
+  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || ''), ...dm });
   if (limitName) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, retry_after: retryAfter, limit_value: L.limits[limitName] });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, retry_after: retryAfter, limit_value: L.limits[limitName], ...dm });
     if (mode === 'enforce') {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(retryAfter) });
       res.end(JSON.stringify({ error: 'rate_limited', limit: limitName, retry_after: retryAfter }));
@@ -175,7 +182,7 @@ const server = http.createServer(function (req, res) {
     bytes += chunk.length;
     if (bytes > L.limits.call_bytes && !blocked) {
       blocked = true;
-      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, bytes: bytes, limit_value: L.limits.call_bytes });
+      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, bytes: bytes, limit_value: L.limits.call_bytes, ...dm });
       if (mode === 'enforce') {
         res.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' });
         res.end(JSON.stringify({ error: 'too_large', limit: 'call_bytes', limit_value: L.limits.call_bytes }));
@@ -201,7 +208,7 @@ const server = http.createServer(function (req, res) {
     pres.pipe(res);
   });
   preq.on('error', function (e) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, error: String(e && e.message ? e.message : e).slice(0, 200) });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, error: String(e && e.message ? e.message : e).slice(0, 200), ...dm });
     try { if (!res.writableEnded) { if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); } res.end(JSON.stringify({ error: 'upstream_unavailable' })); } } catch (e2) {}
     done();
   });
@@ -225,7 +232,7 @@ const server = http.createServer(function (req, res) {
     }
     denied = true;
     policy.journalRefusal(CFG.policyJournal, decision, pr, { maxBytes: CFG.policyJournalMax });
-    journal({ ts: new Date().toISOString(), who: decision.who, role: 'caller', action: 'policy', object: pr.object, decision: decision.code, result: 'rejected', session: id.label, tool: pr.tool, step: pr.step, reason: decision.reason });
+    journal({ ts: new Date().toISOString(), who: decision.who, role: 'caller', action: 'policy', object: pr.object, decision: decision.code, result: 'rejected', session: id.label, tool: pr.tool, step: pr.step, reason: decision.reason, ...dm });
     try { preq.destroy(); } catch (eD) {}
     if (!res.writableEnded) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
