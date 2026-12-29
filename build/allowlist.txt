@@ -24,6 +24,7 @@ instructions/
 manifests/
 plans/
 releases/
+requirements/
 roles/
 server/
 state/ops/
