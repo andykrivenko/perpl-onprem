@@ -88,3 +88,18 @@ test('a body that is not a JSON object is rejected, not passed silently', () => 
   assert.strictEqual(R.plan({ raw: '[1,2]', owner: OWNER, now: NOW, seen: {} }).mode, 'reject');
   assert.strictEqual(R.plan({ raw: '', owner: OWNER, now: NOW, seen: {} }).mode, 'reject');
 });
+
+test('a repeated delivery is refused after a restart when the store is on disk', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const D = require('./delivery-store.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-'));
+  const first = D.open(dir, { now: Date.parse(NOW) });
+  const p1 = R.plan({ raw: body({ params: { session_id: EXT } }), headers: {}, owner: OWNER, now: NOW, registry: registryWith(), store: first });
+  assert.strictEqual(p1.mode, 'continue');
+  const afterRestart = D.open(dir, { now: Date.parse(NOW) });
+  const p2 = R.plan({ raw: body({ params: { session_id: EXT } }), headers: {}, owner: OWNER, now: NOW, registry: registryWith(), store: afterRestart });
+  assert.strictEqual(p2.mode, 'duplicate');
+  assert.strictEqual(p2.code, 'duplicate_request');
+});

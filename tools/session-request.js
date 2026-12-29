@@ -7,6 +7,10 @@
 // Field names are part of the contract: params.session_id carries the session,
 // params.new_session asks for a new one, and the JSON-RPC id is the delivery
 // key that protects against a repeated delivery.
+//
+// The delivery key is looked up in the disk store when the caller passes one
+// (delivery-store.js), and in the in-memory map otherwise. Memory alone loses
+// the keys on restart, and that is exactly the case a repeated delivery uses.
 const S = require('./session-map.js');
 
 const BODY_LIMIT = 1024 * 1024;
@@ -60,7 +64,9 @@ function plan(input) {
     return { mode: 'reject', code: 'invalid_body', reason: 'request body is not a JSON object', refusal: '' };
   }
   const requestId = requestIdOf(body);
-  if (requestId && S.isDuplicate(i.seen, requestId)) {
+  const store = (i.store && typeof i.store.isDuplicate === 'function' && typeof i.store.remember === 'function') ? i.store : null;
+  const duplicate = store ? store.isDuplicate(requestId) : S.isDuplicate(i.seen, requestId);
+  if (requestId && duplicate) {
     return {
       mode: 'duplicate', code: 'duplicate_request', requestId: requestId,
       reason: 'this request id was already delivered: not starting a second turn', refusal: ''
@@ -74,7 +80,9 @@ function plan(input) {
     explicitNew: explicitNewOf(body),
     registry: i.registry
   });
-  if (requestId) { S.rememberRequest(i.seen, requestId); }
+  if (requestId) {
+    if (store) { store.remember(requestId); } else { S.rememberRequest(i.seen, requestId); }
+  }
   return {
     mode: decision.action === 'continue' ? 'continue' : 'new',
     code: decision.code,
