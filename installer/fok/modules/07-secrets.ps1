@@ -18,8 +18,11 @@
 # environment releases\as-venv is built from the pinned requirements of the
 # sources shipped in the package (a venv is not portable between paths), and the
 # AgentSecretsApi and AgentSecretsOpaque services are created with their
-# non-secret environment. The Api database role and database, and the start of
-# these two services, follow the database decisions recorded in the design.
+# environment: a vault:NAME marker of an existing service is resolved here from
+# the store, since the vault is up by this step. The Api database role and
+# database follow the database decisions recorded in the design, and both
+# services are started at the end of the module with a readiness probe, because
+# the Api has nothing to connect to before the role and the database exist.
 #
 # Report: presence and length only. The value never goes to the journal.
 
@@ -384,38 +387,100 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     }
     $result.services_created = $created
 
-    # 7) Environment of these two services: literals now, a vault:NAME marker is
-    # reported by name only and never set here.
+    # 7) Environment of the services. A plain value is a literal; a vault:NAME
+    #    marker is resolved here and only here, because the vault is up by this
+    #    step: the value is read from the store and set as a literal of the
+    #    service environment before the service starts. Only names go to the
+    #    result, never values. A marker whose secret is absent stops the step,
+    #    since starting a service without it would break it silently. A marker
+    #    of a service that does not exist yet is reported by name and resolved
+    #    by the module that creates that service.
     $envRecords = @{}
-    $vaultMarkers = @{}
-    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
-        $svcCfg = $null
-        foreach ($s in @($cfg.services)) {
-            if ([string]$s.name -eq $n) { $svcCfg = $s }
-        }
+    $resolvedMarkers = @{}
+    $deferredMarkers = @{}
+    foreach ($s in @($cfg.services)) {
+        $n = [string]$s.name
+        if (-not $s.environment) { continue }
         $literal = @{}
         $pending = @()
-        if ($svcCfg -and $svcCfg.environment) {
-            foreach ($p in $svcCfg.environment.PSObject.Properties) {
-                $value = [string]$p.Value
-                if ($value -like 'vault:*') {
-                    $pending += ($p.Name + '<-' + $value.Substring(6))
-                    continue
-                }
-                $literal[$p.Name] = $value
+        $markers = @()
+        foreach ($p in $s.environment.PSObject.Properties) {
+            $value = [string]$p.Value
+            if ($value -like 'vault:*') {
+                $markers += @{ name = [string]$p.Name; secret = $value.Substring(6) }
+                continue
             }
+            $literal[$p.Name] = $value
+        }
+        if ($markers.Count -eq 0 -and $literal.Count -eq 0) { continue }
+        if (-not (Get-Service -Name $n -ErrorAction SilentlyContinue)) {
+            if ($markers.Count -gt 0) {
+                $deferredMarkers[$n] = @($markers | ForEach-Object { $_.name + '<-' + $_.secret })
+            }
+            continue
+        }
+        foreach ($m in $markers) {
+            $secretValue = Read-PerplSecretValue -Name $m.secret
+            if (-not $secretValue) {
+                throw "vault marker $($m.name) of service $n has no value: secret $($m.secret) is absent from the store. The marker is resolved only after the vault is up; starting the service without it would break it silently."
+            }
+            $literal[$m.name] = $secretValue
+            $pending += ($m.name + '<-' + $m.secret)
         }
         if ($literal.Count -gt 0) {
             $set = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal
             $envRecords[$n] = $set.total
         }
-        if ($pending.Count -gt 0) { $vaultMarkers[$n] = $pending }
+        if ($pending.Count -gt 0) { $resolvedMarkers[$n] = $pending }
     }
     $result.environment_records = $envRecords
-    $result.vault_markers = $vaultMarkers
+    $result.vault_markers_resolved = $resolvedMarkers
+    $result.vault_markers_deferred = $deferredMarkers
 
-    # 8) Start is not part of this step: the Api reads the Api database, so both
-    # services start after the database role exists.
-    $result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')
+    # 8) Start of the two services this module creates, with a readiness probe
+    #    at the end. The Api reads the Api database, so nothing earlier in the
+    #    run can start them: the role and the database exist only now. A service
+    #    that is Running but silent is not ready, so the port from its own
+    #    arguments has to answer.
+    $started = @{}
+    $ready = @{}
+    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
+        $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
+        $argsText = [string]$svc[$n].arguments
+        $port = 0
+        if ($argsText -match '--port\s+(\d+)') { $port = [int]$Matches[1] }
+        elseif ($argsText -match ':(\d+)') { $port = [int]$Matches[1] }
+        if ($port -le 0) {
+            throw "service $n carries no port in its arguments: readiness cannot be proven, and a running service is not a ready one."
+        }
+        $answered = $false
+        $deadline = (Get-Date).AddSeconds(120)
+        while ((Get-Date) -lt $deadline) {
+            try {
+                $client = New-Object System.Net.Sockets.TcpClient
+                $iar = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+                if ($iar.AsyncWaitHandle.WaitOne(2000)) { $client.EndConnect($iar); $answered = $true }
+                $client.Close()
+            } catch { $answered = $false }
+            if ($answered) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" }
+        if ($n -eq 'AgentSecretsApi') {
+            $code = 0
+            try {
+                $null = Invoke-WebRequest -Uri ('http://127.0.0.1:' + $port + '/') -Method Get -TimeoutSec 10 -UseBasicParsing
+                $code = 200
+            } catch {
+                if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            }
+            if ($code -eq 0) { throw "AgentSecretsApi accepted a connection on port $port but gave no HTTP answer" }
+            $ready[$n] = 'http ' + $code
+        } else {
+            $ready[$n] = 'tcp'
+        }
+    }
+    $result.started = $started
+    $result.readiness = $ready
     return $result
 }

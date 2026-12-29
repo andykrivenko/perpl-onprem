@@ -105,17 +105,31 @@ def test_api_and_opaque_services_are_created_here():
     assert "releases\\nssm\\ssm.exe" in text
 
 
-def test_api_environment_keeps_vault_markers_named_only():
+def test_vault_markers_are_resolved_from_the_store_by_name_only():
     text = _text()
+    # Маркер vault:ИМЯ разрешается значением из хранилища только здесь, когда
+    # хранилище уже поднято; в отчёт идут имена, значения не печатаются.
     assert "if ($value -like 'vault:*')" in text
-    assert "$pending += ($p.Name + '<-' + $value.Substring(6))" in text
+    assert "$markers += @{ name = [string]$p.Name; secret = $value.Substring(6) }" in text
+    assert "Read-PerplSecretValue -Name $m.secret" in text
+    assert "vault marker $($m.name) of service $n has no value" in text
+    assert "$result.vault_markers_resolved = $resolvedMarkers" in text
+    assert "$result.vault_markers_deferred = $deferredMarkers" in text
+    assert "$pending += ($m.name + '<-' + $m.secret)" in text
     assert "Set-PerplNssmEnvironment" in text
 
 
-def test_api_start_is_deferred_until_the_database_exists():
+def test_services_start_at_the_end_with_a_readiness_probe():
     text = _text()
-    assert "$result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')" in text
-    assert "Start-PerplService" not in text, "07 не стартует службы до появления базы Api"
+    # Старт стоит после создания базы и роли и заканчивается пробой готовности:
+    # служба в состоянии Running без ответа на порту готовой не считается.
+    assert "deferred_start" not in text, "старт больше не откладывается на следующий шаг"
+    assert "$started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started" in text
+    assert "did not answer on 127.0.0.1:$port within 120 seconds after start" in text
+    assert "$result.readiness = $ready" in text
+    index_start = text.index("$started[$n] = (Start-PerplService")
+    index_role = text.index("role connection returned")
+    assert index_role < index_start, "старт идёт после создания роли и базы"
 
 
 def test_database_and_role_come_from_the_packaged_psql():
