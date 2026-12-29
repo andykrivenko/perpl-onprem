@@ -141,6 +141,50 @@ def test_owner_delivered_secrets_are_stored_and_reported_by_name():
     assert "$result.external_machine = $externalMachine" in text
 
 
+def test_opaque_token_is_generated_when_the_store_has_none():
+    text = _text()
+    # Дока вендора: OPAQUE_SIDECAR_TOKEN — случайные 32 байта в base64.
+    # Значение внутреннее и свободного формата, поэтому модуль создаёт его сам,
+    # а готовое значение хранилища переиспользует без ротации.
+    assert "$tokenName = 'OPAQUE_SIDECAR_TOKEN'" in text
+    assert "$tokenExisting = Read-PerplSecretValue -Name $tokenName" in text
+    assert "New-Object byte[] 32" in text
+    assert "[Convert]::ToBase64String($tokenBytes)" in text
+    assert "Write-PerplSecretValue -Name $tokenName -Value $tokenValue" in text
+    assert "$opaque[$tokenName] = @{ action = 'generated'; length = $tokenValue.Length }" in text
+    assert "$opaque[$tokenName] = @{ action = 'reused'; length = $tokenExisting.Length }" in text
+
+
+def test_opaque_key_material_is_reused_and_never_invented():
+    text = _text()
+    # Материал ключей — скаляр ristretto255: вендорский тест запрещает
+    # произвольные байты, поэтому своего генератора в модуле нет. Значение
+    # берётся из хранилища, а при отсутствии — от владельца через окружение.
+    assert "$materialName = 'OPAQUE_SERVER_KEY_MATERIAL'" in text
+    assert "$materialValue = Read-PerplSecretValue -Name $materialName" in text
+    assert "[Environment]::GetEnvironmentVariable($materialName, 'Process')" in text
+    assert "$materialAction = 'from-environment'" in text
+    assert "ToBase64String($material" not in text
+
+
+def test_opaque_key_material_format_is_checked_before_it_reaches_the_store():
+    text = _text()
+    # Формат вендора: одна строка sk:pk:oprf из трёх base64-полей.
+    assert "sk:pk:oprf" in text
+    assert "^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$" in text
+    assert "rejected before it reaches the store" in text
+    # В отчёт идут имя, длина и отпечаток, значение не печатается.
+    assert "fingerprint = $materialFp" in text
+
+
+def test_absent_opaque_key_material_is_named_not_silently_started():
+    text = _text()
+    # Отсутствие материала не выдумывается: имя уходит в отчёт, а маркер
+    # vault:OPAQUE_SERVER_KEY_MATERIAL останавливает шаг с именем секрета.
+    assert "$materialAbsent = @($materialName)" in text
+    assert "$result.opaque_absent = $materialAbsent" in text
+
+
 def test_vault_markers_are_resolved_from_the_store_by_name_only():
     text = _text()
     # Маркер vault:ИМЯ разрешается значением из хранилища только здесь, когда
