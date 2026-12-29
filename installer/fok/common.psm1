@@ -420,9 +420,85 @@ function Assert-PerplManifestEntry {
     }
 }
 
+function Set-PerplNssmEnvironment {
+    # Окружение службы NSSM ставится одной записью AppEnvironmentExtra.
+    # Чтение и обратное чтение nssm идут в UTF-16: без смены кодировки вывод
+    # приходит разряженным и число записей завышается (полевой урок 29.12.2026).
+    # Слияние по именам: посторонние записи сохраняются, целевые перезаписываются;
+    # -Replace стирает всё, кроме целевых. В журнал и в ошибки идут только имена
+    # переменных, значения не печатаются никогда.
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][hashtable]$Variables,
+        [switch]$Replace
+    )
+    if ($Variables.Count -eq 0) { throw "окружение $ServiceName : пустой набор переменных" }
+    if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+        throw "окружение $ServiceName : служба не найдена"
+    }
+    foreach ($k in $Variables.Keys) {
+        if ([string]::IsNullOrWhiteSpace([string]$k)) { throw "окружение $ServiceName : пустое имя переменной" }
+        if (([string]$Variables[$k]) -match "[`r`n]") { throw "окружение $ServiceName : значение $k содержит перевод строки" }
+    }
+    $oldEnc = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::Unicode
+        $current = @(& $NssmPath get $ServiceName AppEnvironmentExtra 2>$null)
+    } finally {
+        [Console]::OutputEncoding = $oldEnc
+    }
+    if ($LASTEXITCODE -ne 0) { throw "окружение $ServiceName : nssm get AppEnvironmentExtra вернул $LASTEXITCODE" }
+    # Посторонние записи сохраняются дословно и проверяются обратным чтением.
+    $kept = New-Object System.Collections.Generic.List[string]
+    if (-not $Replace) {
+        foreach ($line in $current) {
+            $t = [string]$line
+            if ([string]::IsNullOrWhiteSpace($t)) { continue }
+            $eq = $t.IndexOf('=')
+            if ($eq -lt 1) { continue }
+            $nm = $t.Substring(0, $eq)
+            if (-not $Variables.ContainsKey($nm)) { $kept.Add($t) }
+        }
+    }
+    $pairs = New-Object System.Collections.Generic.List[string]
+    foreach ($t in $kept) { $pairs.Add($t) }
+    $names = @($Variables.Keys | Sort-Object)
+    foreach ($k in $names) { $pairs.Add([string]$k + '=' + [string]$Variables[$k]) }
+    $nssmArgs = @('set', $ServiceName, 'AppEnvironmentExtra') + @($pairs.ToArray())
+    & $NssmPath @nssmArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "окружение $ServiceName : nssm set AppEnvironmentExtra вернул $LASTEXITCODE" }
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::Unicode
+        $back = @(& $NssmPath get $ServiceName AppEnvironmentExtra 2>$null)
+    } finally {
+        [Console]::OutputEncoding = $oldEnc
+    }
+    if ($LASTEXITCODE -ne 0) { throw "окружение $ServiceName : nssm get (read-back) вернул $LASTEXITCODE" }
+    $seen = @{}
+    foreach ($line in $back) {
+        $t = [string]$line
+        if ([string]::IsNullOrWhiteSpace($t)) { continue }
+        $eq = $t.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        $seen[$t.Substring(0, $eq)] = $t.Substring($eq + 1)
+    }
+    foreach ($k in $names) {
+        if (-not $seen.ContainsKey($k)) { throw "окружение $ServiceName : read-back без переменной $k" }
+        if ($seen[$k] -cne [string]$Variables[$k]) { throw "окружение $ServiceName : read-back $k не совпал" }
+    }
+    foreach ($t in $kept) {
+        $eq = $t.IndexOf('=')
+        $nm = $t.Substring(0, $eq)
+        if (-not $seen.ContainsKey($nm)) { throw "окружение $ServiceName : read-back потерял запись $nm" }
+        if ($seen[$nm] -cne $t.Substring($eq + 1)) { throw "окружение $ServiceName : read-back изменил запись $nm" }
+    }
+    return @{ service = $ServiceName; set = $names; kept = $kept.Count; total = $seen.Count }
+}
+
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
     Get-PerplAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
-    Get-PerplNssm, Install-PerplNssmService, Start-PerplService, Stop-PerplService, `
+    Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry

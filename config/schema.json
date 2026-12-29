@@ -77,6 +77,47 @@
             "minLength": 1,
             "description": "Listen address, loopback by design"
           },
+          "arguments": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Service command line as fixed on laptop_2 in the stack lock, without the executable path; nssm stores it as AppParameters and pg_ctl takes it as its own arguments. Omitted when the service needs none."
+          },
+          "environment": {
+            "type": "object",
+            "description": "Environment variables of the service. A plain value is a non-secret literal (profile paths, account names). A value that starts with vault: is a MARKER: the rest of the string is the vault secret NAME, and module 07 reads the value from the store and sets it before the service starts. Secret values are never written here.",
+            "properties": {
+              "USERPROFILE": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Profile of the service account; the vault daemon resolves its store from it"
+              },
+              "HOME": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Home directory of the service account; absent in the donor environment, which is the root cause of the SEC-403 vault refusal"
+              },
+              "APPDATA": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Roaming application data of the service account; same root cause as HOME"
+              },
+              "LOCALAPPDATA": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Local application data of the service account; same root cause as HOME"
+              },
+              "OPAQUE_SIDECAR_TOKEN": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Vault marker only: the token value comes from the store at step 07"
+              },
+              "OPAQUE_SERVER_KEY_MATERIAL": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Vault marker only: the key material comes from the store at step 07"
+              }
+            }
+          },
           "proxy_port_env": {
             "type": "string",
             "minLength": 1,

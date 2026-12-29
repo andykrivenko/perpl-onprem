@@ -97,3 +97,80 @@ class TestManifestArchiveShape(unittest.TestCase):
             self.assertEqual(has_size, has_sha, name)
             if has_sha:
                 self.assertRegex(e["sha256"], re.compile(r"^[0-9A-F]{64}$"), name)
+
+
+class TestServiceEnvironmentHelper(unittest.TestCase):
+    """Один помощник окружения службы на модули 06, 08 и 09 (решение 29.12.2026)."""
+
+    def helper_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Set-PerplNssmEnvironment {", t)
+        return t.split("function Set-PerplNssmEnvironment {", 1)[1].split("\n}\n", 1)[0]
+
+    def test_helper_is_exported(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("Install-PerplNssmService, Set-PerplNssmEnvironment", t)
+
+    def test_helper_reads_nssm_in_utf16(self):
+        block = self.helper_block()
+        # Без смены кодировки вывод nssm приходит разряженным и записи считаются неверно.
+        self.assertIn("[Console]::OutputEncoding = [Text.Encoding]::Unicode", block)
+        self.assertEqual(block.count("[Text.Encoding]::Unicode"), 2)
+
+    def test_helper_writes_one_environment_record(self):
+        block = self.helper_block()
+        self.assertIn("'AppEnvironmentExtra'", block)
+        self.assertEqual(block.count("'AppEnvironmentExtra'"), 1)
+
+    def test_helper_merges_and_keeps_foreign_records(self):
+        block = self.helper_block()
+        self.assertIn("$Variables.ContainsKey($nm)", block)
+        self.assertIn("read-back потерял запись", block)
+
+    def test_helper_rejects_empty_and_multiline_values(self):
+        block = self.helper_block()
+        self.assertIn("пустой набор переменных", block)
+        self.assertIn("содержит перевод строки", block)
+
+    def test_helper_never_prints_values(self):
+        block = self.helper_block()
+        # Значения уходят только в командную строку nssm: ни журнала, ни печати.
+        self.assertNotIn("Write-PerplJournal", block)
+        self.assertNotIn("Write-Host", block)
+
+
+class TestConfigServiceArgumentsAndEnvironment(unittest.TestCase):
+    """Схема принимает arguments и environment; секреты в конфиг не попадают."""
+
+    def schema(self) -> dict:
+        return json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
+
+    def example(self) -> dict:
+        return json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+
+    def test_schema_service_item_has_arguments_and_environment(self):
+        props = self.schema()["properties"]["services"]["items"]["properties"]
+        self.assertIn("arguments", props)
+        self.assertIn("environment", props)
+        self.assertEqual(props["arguments"]["type"], "string")
+        self.assertEqual(props["environment"]["type"], "object")
+
+    def test_example_keychain_carries_profile_paths(self):
+        svc = {s["name"]: s for s in self.example()["services"]}
+        env = svc["AgentSecretsKeychain"]["environment"]
+        for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"):
+            self.assertIn(name, env)
+            self.assertTrue(env[name].startswith("C:\\Users\\"), name)
+
+    def test_example_secret_environment_is_marker_only(self):
+        svc = {s["name"]: s for s in self.example()["services"]}
+        env = svc["AgentSecretsOpaque"]["environment"]
+        self.assertEqual(len(env), 2)
+        for name, value in env.items():
+            self.assertEqual(value, "vault:" + name)
+
+    def test_example_arguments_match_stack_lock_shapes(self):
+        svc = {s["name"]: s for s in self.example()["services"]}
+        self.assertEqual(svc["AgentSecretsApi"]["arguments"], "core.asgi:application --host 127.0.0.1 --port 8000")
+        self.assertEqual(svc["AgentSecretsOpaque"]["arguments"], "-addr 127.0.0.1:8790")
+        self.assertEqual(svc["AgentSecretsPostgres"]["arguments"].split()[0], "runservice")
