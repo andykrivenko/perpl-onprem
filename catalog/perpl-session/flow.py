@@ -345,17 +345,25 @@ def close_expired_flow(force: bool = False):
 @flow(name="perpl-session-audit", retries=2, retry_delay_seconds=15)
 def audit_sessions_flow():
     log = get_run_logger()
-    known = set()
-    for p in glob.glob(os.path.join(REG, "*.json")):
-        with open(p, encoding="utf-8") as f:
-            known.add(json.load(f).get("session_id"))
+    # Порядок важен и обратен прежнему: сначала список движка, потом реестр и
+    # журнал эффектов. Отметка reserved пишется до создания сессии, поэтому
+    # сессия, созданная до чтения списка, видна в реестре или журнале уже
+    # после него; сессия, созданная позже, в список не попала и не трогается.
     r = engine("GET", "/api/session")
     if r.get("code") != 200:
         raise RuntimeError("движок не отдал список сессий: код " + str(r.get("code")))
     items = json.loads(r["body"]).get("data") or []
     ids = [x.get("id") for x in items]
-    unknown = [x for x in ids if x not in known]
-    log.info("всего сессий в движке: " + str(len(ids)) + ", без записи диспетчера: " + str(len(unknown)))
+    known = set()
+    for p in glob.glob(os.path.join(REG, "*.json")):
+        with open(p, encoding="utf-8") as f:
+            known.add(json.load(f).get("session_id"))
+    started = {e.get("effect_id") for e in read_events() if e.get("effect") == "session"}
+    unknown = [x for x in ids if x not in known and x not in started]
+    waiting = [x for x in ids if x not in known and x in started]
+    log.info("всего сессий в движке: " + str(len(ids)) + ", без записи диспетчера: " + str(len(unknown)) + ", в работе по журналу эффектов: " + str(len(waiting)))
+    for x in waiting:
+        log.info("сессия " + str(x) + " известна по журналу эффектов, удаление отложено")
     closed = []
     for x in unknown:
         log.warning("обход диспетчера: сессия " + str(x) + " создана не потоком")
@@ -365,4 +373,4 @@ def audit_sessions_flow():
             log.warning("обход отклонён: сессия " + str(x) + " закрыта, записи диспетчера нет")
         else:
             log.error("не удалось закрыть сессию " + str(x) + ": код " + str(d.get("code")))
-    return {"total": len(ids), "unknown": unknown, "closed": closed}
+    return {"total": len(ids), "unknown": unknown, "waiting": waiting, "closed": closed}
