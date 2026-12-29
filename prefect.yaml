@@ -26,6 +26,12 @@ deployments:
       name: default
     tags: [prod, install]
 
+  - name: perpl-key-probe
+    entrypoint: catalog/perpl-key-probe/flow.py:perpl_key_probe_flow
+    work_pool:
+      name: default
+    tags: [prod, security]
+
   - name: perpl-params-validate
     entrypoint: catalog/perpl-params-validate/flow.py:perpl_params_validate_flow
     work_pool:
@@ -53,6 +59,6 @@ deployments:
 # Non-@flow catalog scripts kept in build/allowlist.txt (referenced by docs or
 # acceptance checklists; migrate to @flow or tools/ separately):
 #   agentsecrets-webinput, as-cli, as-seed, perpl-asbackup-wire,
-#   perpl-asdoctor, perpl-engsvc, perpl-filehash, perpl-key-probe,
+#   perpl-asdoctor, perpl-engsvc, perpl-filehash,
 #   perpl-limitstatus, perpl-mirror, perpl-params-edit, perpl-preflight,
 #   perpl-promote, perpl-refscan, perpl-staging, perpl-svclist, perpl-taskset

@@ -7,6 +7,8 @@ import sys
 import urllib.request
 import winreg
 
+from prefect import flow
+
 NODE = r"C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe"
 ASI = r"C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecrets\bin\agentsecrets.js"
 CLIDIR = r"C:\Perpl_onprem\releases\agentsecrets-cli"
@@ -75,6 +77,11 @@ def main():
             print(hit[0] if hit else "NOTE " + (r.stderr or r.stdout)[-300:].replace("\n", " "))
         except Exception as ex:
             print("AS_ENV " + label + " " + type(ex).__name__)
+
+
+@flow(name="perpl-key-probe")
+def perpl_key_probe_flow():
+    main()
 
 
 if __name__ == "__main__":
