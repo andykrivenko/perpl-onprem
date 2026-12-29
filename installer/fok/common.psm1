@@ -349,6 +349,32 @@ function Stop-PerplService {
     throw "служба $Name не остановилась за $TimeoutSec c (статус: $($svc.Status))"
 }
 
+function Wait-PerplHttpAnswer {
+    # Живой ответ HTTP от локального порта: возвращается код первого ответа,
+    # отказ соединения повторяется до таймаута, затем шаг падает с последним
+    # состоянием. Готовность службы доказывается ответом порта, а не статусом
+    # службы (молчащая служба готовой не считается).
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [int]$TimeoutSec = 120
+    )
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $last = 'no-answer'
+    while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        try {
+            $r = Invoke-WebRequest -Uri $Url -Method Get -TimeoutSec 10 -UseBasicParsing
+            return @{ code = [int]$r.StatusCode }
+        } catch {
+            $code = 0
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            if ($code -gt 0) { return @{ code = $code } }
+            $last = $_.Exception.Message
+        }
+        Start-Sleep -Seconds 2
+    }
+    throw "нет HTTP-ответа от $Url за $TimeoutSec c (последнее: $last)"
+}
+
 function Invoke-PerplProcess {
     # Нативный вызов с таймаутом и кодом возврата; вывод НЕ считается ошибкой PowerShell.
     # Stdin перенаправляется и сразу закрывается (неинтерактивность), на таймауте

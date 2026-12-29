@@ -117,9 +117,9 @@ $modules = @(
     'modules\03-node.ps1',
     'modules\04-nssm.ps1',
     'modules\05-ngrok.ps1',
-    # 06-agentsecrets.ps1, 07-secrets.ps1 и 08-prefect.ps1 написаны и приняты
-    # архитектором, 09-bridge.ps1 не написан. В массив проводки они не входят до
-    # шага 13 единого плана: включение модулей — его работа, массив не меняется.
+    # 06-agentsecrets.ps1, 07-secrets.ps1, 08-prefect.ps1, 09-engine.ps1 и
+    # 09-bridge.ps1 написаны; в массив проводки они не входят до шага 13 единого
+    # плана: включение модулей — его работа, массив не меняется.
     'modules\12-catalog.ps1',   # до служб: сторожу и туннелю нужны файлы tools
     'modules\10-watchdogs.ps1',
     'modules\11-tunnel.ps1',

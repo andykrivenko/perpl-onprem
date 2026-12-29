@@ -402,6 +402,87 @@ class TestNssmCanonicalPath(unittest.TestCase):
             self.assertIn(r"releases\nssm\nssm.exe", text)
 
 
+class TestEngineModule(unittest.TestCase):
+    """Модуль 09-engine: движок по живой форме службы laptop_2 (раздел 4 п.3,10)."""
+
+    def test_engine_is_a_step_named_engine(self):
+        self.assertIn("Invoke-PerplStep -Name 'engine'", module_text("09-engine.ps1"))
+
+    def test_engine_runs_the_live_wrapper(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn(r"bin\start-opencode.cmd", t)
+        self.assertIn("'/c ' + $wrapper", t)
+
+    def test_engine_verifies_binary_against_manifest(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("$m.manifest.entries.opencode", t)
+        self.assertIn("Assert-PerplManifestEntry -Entry $e -Name 'opencode'", t)
+        self.assertIn(r"releases\opencode\opencode.exe", t)
+        self.assertIn("engine binary is absent", t)
+
+    def test_engine_starts_after_keychain(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("AgentSecretsKeychain is absent", t)
+        self.assertIn("AgentSecretsKeychain is $($kc.Status)", t)
+        self.assertLess(t.index("AgentSecretsKeychain is absent"), t.index("Install-PerplCmdService"))
+
+    def test_engine_keeps_profile_quirk_of_live_stack(self):
+        # Известная особенность раздела 4 п.10: служба от perpl_eng, а профиль
+        # pplx_svc; значения сняты с laptop_2 живым nssm get 29.12.2026.
+        t = module_text("09-engine.ps1")
+        for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
+            self.assertIn(name + " = ", t)
+        self.assertIn("$profile = 'C:\\Users\\pplx_svc'", t)
+        self.assertIn("'\\.config'", t)
+
+    def test_engine_readiness_is_a_living_answer(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("Wait-PerplHttpAnswer -Url $probe", t)
+        self.assertIn("$result.readiness_status = $answer.code", t)
+
+
+class TestBridgeModule(unittest.TestCase):
+    """Модуль 09-bridge: мост, переносимая обёртка и живой ответ (раздел 4 п.10)."""
+
+    def test_bridge_is_a_step_named_bridge(self):
+        self.assertIn("Invoke-PerplStep -Name 'bridge'", module_text("09-bridge.ps1"))
+
+    def test_bridge_runs_the_live_wrapper(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn(r"bin\start-mcp-bridge.cmd", t)
+        self.assertIn("'/c ' + $wrapper", t)
+
+    def test_bridge_sets_proxy_port_from_config(self):
+        # Обёртка переносима: порт берётся из переменной, а не правкой файла.
+        t = module_text("09-bridge.ps1")
+        self.assertIn("$portVar = [string]$svc.proxy_port_env", t)
+        self.assertIn("$vars[$portVar] = [string]$port", t)
+        self.assertIn("set \"PERPL_MCP_PROXY_PORT=8100\"", (ROOT / "bin" / "start-mcp-bridge.cmd").read_text(encoding="utf-8-sig"))
+
+    def test_bridge_requires_runtime_parts_by_full_path(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn(r"releases\mcp-proxy-venv\Scripts\mcp-proxy.exe", t)
+        self.assertIn(r"releases\opencode-mcp\node_modules\opencode-mcp\dist\index.js", t)
+        self.assertIn("bridge runtime part is absent", t)
+        self.assertLess(t.index("bridge runtime part is absent"), t.index("Install-PerplCmdService"))
+
+    def test_bridge_starts_after_engine(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("perpl-engine is absent", t)
+        self.assertLess(t.index("perpl-engine is absent"), t.index("Install-PerplCmdService"))
+
+    def test_bridge_readiness_is_a_living_answer(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("Wait-PerplHttpAnswer -Url $probe", t)
+        self.assertIn("$result.readiness_status = $answer.code", t)
+
+    def test_bridge_and_engine_share_one_liveness_helper(self):
+        c = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Wait-PerplHttpAnswer", c)
+        self.assertNotIn("function Wait-PerplHttpAnswer", module_text("09-engine.ps1"))
+        self.assertNotIn("function Wait-PerplHttpAnswer", module_text("09-bridge.ps1"))
+
+
 class TestPackageCarriers(unittest.TestCase):
     """Пакет обязан нести requirements и дерево исходников API хранилища."""
 
