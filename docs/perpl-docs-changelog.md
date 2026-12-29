@@ -1,5 +1,11 @@
 # Changelog документов стека Perpl_onprem
 
+[tests/test_health_check.py - 2026-12-29]
+Шаг 16.2, правка по живому прогону: проверка компонента ждёт адрес /api/health вместо /api; добавлена проверка test_vault_wrapper_is_started_through_cmd — обёртка хранилища запускается через cmd.exe /d /s /c, вызов через @cliArgs не допускается. Обоснование из живого замера: файл agentsecrets.exe_3.4.0 в Windows PowerShell 5.1 оператором & не запускается, код возврата не возвращается.
+
+[tools/perpl-health-check.ps1 - 2026-12-29]
+Шаг 16.2, правка по живому прогону, две причины красных строк. Первое: запуск обёртки хранилища переведён с вызова & $asBin @cliArgs на строку через cmd.exe /d /s /c с кавычками вокруг пути, код возврата берётся из $LASTEXITCODE, ответ стал токен-пробой с кодом причины в строке probe_no_answer rc=. Второе: адрес проверки Prefect сменён с http://127.0.0.1:4200/api на http://127.0.0.1:4200/api/health в значении по умолчанию и в шапке — на Prefect 3.x корень /api отвечает 404, набор живости 200/401/403/405 кода 404 не содержит. Значение токена и его фрагменты по-прежнему не печатаются.
+
 [.github/workflows/pytest.yml - 2026-12-29]
 Шаг 16.2: файл tests/test_health_check.py добавлен в шаг тестов установщика и модулей FOK, потому что при testpaths = tests/catalog общий прогон pytest -m unit его не собирает. Проверка: python -m pytest tests/test_installer.py tests/test_fok_modules.py tests/test_access.py tests/test_health_check.py -q дала 223 passed и 7 subtests passed, до правки было 217 passed.
 

@@ -39,10 +39,18 @@ def test_each_component_has_one_live_probe():
     t = script_text()
     assert "Test-TcpPort" in t and "$EnginePort" in t
     assert "agentsecrets.exe_3.4.0" in t and "'doctor'" in t
-    assert "/status" in t and "/mcp" in t and "/api" in t
+    assert "/status" in t and "/mcp" in t and "/api/health" in t
     assert "api.github.com" in t
     assert "4040/api/tunnels" in t
     assert "$pubCode -eq 401" in t
+
+
+def test_vault_wrapper_is_started_through_cmd():
+    # agentsecrets.exe_3.4.0 cannot be started with the call operator in
+    # Windows PowerShell 5.1, so the wrapper goes through cmd.exe.
+    t = script_text()
+    assert "cmd.exe /d /s /c" in t
+    assert "@cliArgs" not in t
 
 
 def test_expected_key_set_comes_from_the_form_module():

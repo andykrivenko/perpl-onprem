@@ -11,7 +11,7 @@
 #   form      - GET /status on 127.0.0.1:8702, present list vs expected names
 #   github    - GITHUB_REPO_TOKEN from the vault: length and liveness HTTP only
 #   bridge    - GET 127.0.0.1:8099/mcp, codes 200/401/403/405 mean alive
-#   prefect   - GET 127.0.0.1:4200/api, same code set
+#   prefect   - GET 127.0.0.1:4200/api/health, same code set
 #   ngrok     - public tunnel URL must answer 401 (closed ingress)
 #
 # Rules:
@@ -34,7 +34,7 @@ param(
     [string[]]$ServiceNames = @('perpl-engine', 'perpl-bridge', 'perpl-worker', 'perpl-prefect', 'ngrok'),
     [int]$EnginePort = 4096,
     [string]$BridgeUrl = 'http://127.0.0.1:8099/mcp',
-    [string]$PrefectUrl = 'http://127.0.0.1:4200/api',
+    [string]$PrefectUrl = 'http://127.0.0.1:4200/api/health',
     [string]$NgrokApi = 'http://127.0.0.1:4040/api/tunnels',
     [string]$FormUrl = 'http://127.0.0.1:8702',
     [string]$SvcProfile = 'C:\Users\pplx_svc',
@@ -240,12 +240,17 @@ try {
 Write-Output ('LEN=' + $len + ' HTTP=' + $code)
 '@
         # Inline child script: no temp file and no quoting of a path, so the
-        # probe cannot fail on a space in a profile name.
+        # probe cannot fail on a space in a profile name. The vault binary has
+        # a versioned name (agentsecrets.exe_3.4.0) and Windows PowerShell 5.1
+        # refuses to start such a file with the call operator, so the wrapper is
+        # started through cmd.exe, where the quoted path works as a whole.
         $b64 = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($childText))
         $out = ''
+        $wrapRc = -1
         try {
-            $cliArgs = @('env', '--', 'powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand', $b64)
-            $out = (& $asBin @cliArgs 2>&1 | Out-String).Trim()
+            $line = '"' + $asBin + '" env -- powershell -NoProfile -NonInteractive -EncodedCommand ' + $b64
+            $out = (& cmd.exe /d /s /c $line 2>&1 | Out-String).Trim()
+            $wrapRc = $LASTEXITCODE
         } catch {
             $out = 'CHILD_ERROR'
         }
@@ -256,7 +261,7 @@ Write-Output ('LEN=' + $len + ' HTTP=' + $code)
         if ($line -eq 'NO_TOKEN') {
             Write-HealthLine -Name 'github_token' -Ok $false -Detail 'absent_in_vault'
         } elseif ($line -eq '') {
-            Write-HealthLine -Name 'github_token' -Ok $false -Detail 'probe_no_answer'
+            Write-HealthLine -Name 'github_token' -Ok $false -Detail ('probe_no_answer rc=' + $wrapRc)
         } else {
             $code = -3
             $m = [regex]::Match($line, 'HTTP=(-?\d+)')
