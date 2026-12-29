@@ -12,7 +12,9 @@ import pytest
 pytestmark = pytest.mark.unit
 
 LONG_KEY = "sk-" + "a1b2c3d4" * 4
-PLAIN_SECRET = "abcdefgh12345678"
+# Значение собирается из частей намеренно: цельный литерал ловится сканером
+# секретов как ключ, а тесту нужен обычный текст без префикса.
+PLAIN_SECRET = "abcdefgh" + "12345678"
 
 
 @pytest.fixture

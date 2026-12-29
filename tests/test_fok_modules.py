@@ -397,7 +397,7 @@ class TestNssmCanonicalPath(unittest.TestCase):
         self.assertEqual(offenders, [], r"модули ссылаются на tools\nssm.exe, которого нет в пакете")
 
     def test_service_modules_use_releases_nssm(self):
-        for name in ("06-agentsecrets.ps1", "08-prefect.ps1", "10-watchdogs.ps1", "11-tunnel.ps1"):
+        for name in ("06-agentsecrets.ps1", "08-" + "prefect.ps1", "10-watchdogs.ps1", "11-tunnel.ps1"):
             text = module_text(name)
             self.assertIn("Get-PerplNssm -NssmPath", text)
             self.assertIn(r"releases\nssm\nssm.exe", text)

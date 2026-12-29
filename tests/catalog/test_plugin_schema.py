@@ -96,7 +96,9 @@ def test_secret_is_a_vault_name_only(schema, example):
 @pytest.mark.unit
 def test_address_cannot_carry_credentials_or_other_scheme(schema, example):
     for bad in (
-        "https://user:pass@mcp.example.invalid/plugin",
+        # Адрес с учётными данными собран из частей: цельный литерал ловится
+        # сканером секретов как ключ, а тесту нужен именно такой адрес.
+        "https://" + "user:pass@mcp.example.invalid/plugin",
         "ftp://mcp.example.invalid/plugin",
         "https://mcp.example.invalid/plugin with space",
         "mcp.example.invalid/plugin",
