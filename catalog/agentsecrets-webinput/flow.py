@@ -56,6 +56,27 @@ KEY_NAMES = [
     "PERPL_SVC_PASSWORD",
     "PERPL_ENG_PASSWORD",
     "PPLX_SVC_PASSWORD",
+    "GITHUB_REPO_TOKEN",
+    "GITHUB_TOKEN_DEV",
+    "PERPL_WINRM_USER_FOK",
+    "PERPL_WINRM_PASSWORD_FOK",
+    "DYADVANYA_VPN_KEY",
+]
+# Необязательные имена: интеграционные и персональные ключи, которые службы
+# стека не читают ни при старте, ни в работе. Их отсутствие — наблюдение, а не
+# отказ, поэтому проверка здоровья показывает такие пропуски отдельной
+# информационной строкой. Обязательные — все прочие имена из KEY_NAMES.
+OPTIONAL_NAMES = [
+    "PERPLEXITY_API_KEY",
+    "GMAIL_OAUTH_CLIENT_ID",
+    "GMAIL_OAUTH_CLIENT_SECRET",
+    "GMAIL_OAUTH_REFRESH_TOKEN",
+    "YANDEX_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+    "GITHUB_TOKEN_DEV",
+    "PERPL_WINRM_USER_FOK",
+    "PERPL_WINRM_PASSWORD_FOK",
+    "DYADVANYA_VPN_KEY",
 ]
 TEST_KEY = "PERPL_PANEL_SELFTEST"
 

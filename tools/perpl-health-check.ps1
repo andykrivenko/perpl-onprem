@@ -21,6 +21,9 @@
 #   - the expected key set comes from the form module on disk
 #     (catalog\agentsecrets-webinput\flow.py, KEY_NAMES), so no second list
 #     is kept; a drift between the module and the running form is its own line;
+#   - the same module names the optional keys (OPTIONAL_NAMES): a missing
+#     required name is red, a missing optional name is an info line, because
+#     no stack service reads those keys at start or in work;
 #   - missing component is red, not skipped: an unproven stack is not healthy.
 #
 # Exit codes: 0 green, 1 red, 2 configuration error.
@@ -198,12 +201,35 @@ if ($form.code -ne 200) {
                 }
             }
         }
+        # Optional names live in the same module: an absent optional key is an
+        # info line, not a red one, because no stack service reads those keys.
+        $diskOptional = @()
         if ($diskExpected.Count -gt 0) {
-            $missing = @($diskExpected | Where-Object { $present -notcontains $_ })
+            $optBlock = [regex]::Match($text, '(?s)OPTIONAL_NAMES\s*=\s*\[(.*?)\]')
+            if (-not $optBlock.Success) {
+                Write-HealthLine -Name 'form:optional_source' -Ok $false -Detail 'optional_names_block_absent'
+            } else {
+                foreach ($m in [regex]::Matches($optBlock.Groups[1].Value, '"([A-Z0-9_]+)"')) {
+                    $diskOptional += $m.Groups[1].Value
+                }
+                $strangers = @($diskOptional | Where-Object { $diskExpected -notcontains $_ })
+                if ($strangers.Count -gt 0) {
+                    Write-HealthLine -Name 'form:optional_source' -Ok $false -Detail ('not_in_key_names=' + ($strangers -join ','))
+                }
+            }
+        }
+        if ($diskExpected.Count -gt 0) {
+            $required = @($diskExpected | Where-Object { $diskOptional -notcontains $_ })
+            $missing = @($required | Where-Object { $present -notcontains $_ })
             $ok = ($missing.Count -eq 0)
-            $detail = 'expected=' + $diskExpected.Count + ' present=' + $present.Count
+            $detail = 'required=' + $required.Count + ' expected=' + $diskExpected.Count + ' present=' + $present.Count
             if (-not $ok) { $detail = $detail + ' missing=' + ($missing -join ',') }
             Write-HealthLine -Name 'form:status' -Ok $ok -Detail $detail
+
+            $optAbsent = @($diskOptional | Where-Object { $present -notcontains $_ })
+            if ($optAbsent.Count -gt 0) {
+                Write-HealthLine -Name 'form:optional_absent' -Ok $true -Detail ('count=' + $optAbsent.Count + ' names=' + ($optAbsent -join ','))
+            }
 
             $extra = @($present | Where-Object { $diskExpected -notcontains $_ })
             if ($extra.Count -gt 0) {

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "perpl-health-check.ps1"
+FORM_MODULE = ROOT / "catalog" / "agentsecrets-webinput" / "flow.py"
 
 
 def script_text() -> str:
@@ -83,3 +85,32 @@ def test_verdict_lines_and_exit_codes():
     assert "HEALTH summary green=" in t
     assert "exit 0" in t and "exit 1" in t and "exit 2" in t
     assert "perpl-health-check.log" in t
+
+
+def test_optional_names_come_from_the_same_module():
+    t = script_text()
+    assert "OPTIONAL_NAMES" in t
+    assert "form:optional_absent" in t
+    assert "form:optional_source" in t
+    # Обязательные считаются как эталон минус необязательные: второго списка нет.
+    assert "$diskOptional -notcontains $_" in t
+
+
+def module_name_lists() -> dict:
+    found = {}
+    for node in ast.parse(FORM_MODULE.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in ("KEY_NAMES", "OPTIONAL_NAMES"):
+                found[target.id] = ast.literal_eval(node.value)
+    return found
+
+
+def test_form_module_has_twenty_names_and_ten_optional():
+    lists = module_name_lists()
+    keys = lists["KEY_NAMES"]
+    optional = lists["OPTIONAL_NAMES"]
+    assert len(keys) == len(set(keys)) == 20
+    assert len(optional) == len(set(optional)) == 10
+    # Необязательное имя, которого нет в эталоне, — ошибка модуля, а не данных.
+    assert set(optional) <= set(keys)
