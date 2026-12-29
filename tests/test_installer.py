@@ -129,6 +129,25 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(c.integrity["method"], "pkg")
         self.assertEqual(c.integrity["value"], "4.0.0")
 
+    def test_components_json_mirrors_the_authoritative_manifest(self):
+        # manifests/components.json ships in the package and nothing reads it at
+        # run time, so it can only be trusted while it equals installer/manifest.py.
+        # Drift here once carried a wrong integrity proof: opencode had no proof at
+        # all and opencode-mcp labelled an npm sha1 shasum as sha256.
+        path = Path(__file__).resolve().parents[1] / "manifests" / "components.json"
+        self.assertTrue(path.exists(), f"mirror manifest is absent: {path}")
+        authoritative = load_manifest()
+        mirrored = load_manifest(path)
+        self.assertEqual([c.name for c in mirrored], [c.name for c in authoritative])
+        for want, got in zip(authoritative, mirrored):
+            with self.subTest(component=want.name):
+                self.assertEqual(got.version, want.version)
+                self.assertEqual(got.kind, want.kind)
+                self.assertEqual(got.source, want.source)
+                self.assertEqual(got.install, want.install)
+                self.assertEqual(got.integrity, want.integrity)
+                self.assertEqual(got.required, want.required)
+
 
 class TestPythonBuildStandalone(unittest.TestCase):
     def test_asset_name_format(self):

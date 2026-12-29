@@ -1,5 +1,14 @@
 # Changelog документов стека Perpl_onprem
 
+[manifests/components.json - 2026-12-29]
+Зеркало манифеста выровнено по авторитетному installer/manifest.py: у opencode появилось доверенное доказательство sha256 7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760 вместо method none, у opencode-mcp поле sha256 с sha1-суммой npm заменено на method pkg с пином 4.0.0 и правильным ключом shasum dbd7044b82603c137b8e35a5e7598cd212be4418, у node доказательство sha256 4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366, у ngrok method manual. Причина: файл едет в пакет и расходился с авторитетным манифестом, а расхождение в доказательстве подлинности — дефект, а не косметика. Ни один код файл не читает, поэтому защита поставлена тестом на совпадение с авторитетным манифестом.
+
+[manifests/components.md - 2026-12-29]
+Таблица приведена к фактам авторитетного манифеста: Node.js sha256 4263b6f7…e3366 вместо shasums-official, OpenCode sha256 пина архива 7c414402…d7b760 вместо none со стопом, opencode-mcp pkg с пином 4.0.0 и npm shasum dbd7044b…be4418 вместо sha256, ngrok manual как необязательный. Добавлена строка о том, что совпадение зеркала с installer/manifest.py проверяется тестом и зеркало правится только вместе с ним.
+
+[tests/test_installer.py - 2026-12-29]
+Добавлен тест test_components_json_mirrors_the_authoritative_manifest: сверяет имя, версию, вид, источник, установку, доказательство подлинности и обязательность каждой записи manifests/components.json с installer/manifest.py. Тест проверен живой подменой доказательства opencode на none — падает с указанием компонента opencode, после возврата файла проходит. Файл тестов вырос на 19 строк.
+
 [installer/fok/modules/09-engine.ps1 - 2026-12-29]
 Снабжение движка переведено с проверки наличия на поставку из закреплённого источника. Модуль скачивает архив opencode-windows-x64.zip 130741810 байт, сверяет размер и sha256 7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760, распаковывает, сверяет opencode.exe 272583048 байт с sha256 4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7 и кладёт его в releases\opencode\opencode.exe; расхождение останавливает шаг полным путём, прежний файл уходит в state\backup и возвращается откатом. Там же ставится AgentSecrets CLI: npm-пакет @the-17/agentsecrets@3.4.0 в releases\agentsecrets-cli из пина requirements\package.json, с проверкой integrity tarball. Дерево другой версии уводится в state\backup и возвращается откатом. Причина правки: обёртка bin\start-opencode.cmd без обеих частей не стартует, а пакет их не несёт.
 
