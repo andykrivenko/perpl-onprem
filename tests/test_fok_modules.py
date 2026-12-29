@@ -782,6 +782,7 @@ class TestInstallWiring(unittest.TestCase):
         "09-bridge.ps1",
         "10-watchdogs.ps1",
         "11-tunnel.ps1",
+        "13-profile.ps1",
         "90-acceptance.ps1",
     ]
 
@@ -917,3 +918,215 @@ class TestSupplyFromPinnedInputs(unittest.TestCase):
         for fn in ("Assert-PerplPinEntry", "Assert-PerplPinnedInput", "Get-PerplJsonPin", "Install-PerplNpmTree"):
             self.assertIn("function " + fn + " {", t)
             self.assertIn(fn, t.split("Export-ModuleMember -Function")[1])
+
+
+def _pwsh() -> str | None:
+    """Путь к PowerShell 7, если он есть в окружении прогона тестов."""
+    import shutil
+
+    found = shutil.which("pwsh")
+    if found:
+        return found
+    fallback = Path("/tmp/pwsh/pwsh")
+    return str(fallback) if fallback.exists() else None
+
+
+def _ps_literal(value) -> str:
+    """Литерал PowerShell для простого значения: строки, числа, флаги, списки, хэши."""
+    if value is None:
+        return "$null"
+    if isinstance(value, bool):
+        return "$true" if value else "$false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    if isinstance(value, list):
+        return "@(" + ", ".join(_ps_literal(item) for item in value) + ")"
+    if isinstance(value, dict):
+        return "@{" + "; ".join(f"{k} = {_ps_literal(v)}" for k, v in value.items()) + "}"
+    raise TypeError(f"нет литерала для {type(value)!r}")
+
+
+class TestNodeProfileWriter(unittest.TestCase):
+    """Сборщик профиля узла (шаг 17): живая сборка, схема, отказ от выдумок."""
+
+    SCHEMA = ROOT / "docs" / "perpl-profil-uzla-schema.json"
+
+    # Фиктивные значения: форма настоящая, значения вымышленные намеренно,
+    # чтобы тест не зависел от узла и ничего узлового в репозиторий не тянул.
+    FACTS = {
+        "profile_version": "1.0.0",
+        "host_id": "test-node",
+        "roles": ["opencode-engine", "mcp-bridge", "agentsecrets"],
+        "accounts": [
+            {
+                "account": "perpl_eng",
+                "sid": "S-1-5-21-1111111111-2222222222-3333333333-1001",
+                "purpose": "opencode engine runtime",
+                "service": True,
+            },
+            {
+                "account": "pplx_svc",
+                "sid": "S-1-5-21-1111111111-2222222222-3333333333-1002",
+                "purpose": "AgentSecrets services",
+                "service": True,
+                "notes": "fictive",
+            },
+        ],
+        "service_map": [
+            {
+                "component": "opencode-engine",
+                "service_name": "perpl-engine",
+                "account_sid": "S-1-5-21-1111111111-2222222222-3333333333-1001",
+                "autostart": True,
+            },
+            {
+                "component": "agentsecrets",
+                "service_name": "AgentSecretsKeychain",
+                "account_sid": "S-1-5-21-1111111111-2222222222-3333333333-1002",
+                "autostart": True,
+                "note": "fictive",
+            },
+        ],
+        "paths": {
+            "install_root": "C:\\Perpl_test",
+            "secrets": "C:\\Perpl_test\\state\\secrets",
+        },
+        "ports": [
+            {"port": 4096, "protocol": "tcp", "component": "opencode-engine", "exposure": "local"},
+            {"port": 5985, "protocol": "tcp", "component": "ngrok-control", "exposure": "lan", "note": "fictive"},
+        ],
+        "process_multiplicity": [
+            {"component": "opencode-engine", "allowed_instances": 1, "purpose": "single engine"},
+        ],
+        "task_allowlist": [
+            {"task_path": "\\", "task_name": "PerplInitdb", "decision": "KEEP"},
+        ],
+        "secret_names": ["API_KEY", "BRIDGE_TOKEN"],
+        "valid_until": "2027-03-29T00:00:00Z",
+        "owner_approval": {"status": "PENDING", "approved_by": "owner", "approved_at": None},
+    }
+
+    def module(self) -> str:
+        return module_text("13-profile.ps1")
+
+    def run_ps(self, body: str) -> str:
+        """Выполняет тело PowerShell с импортированным common.psm1, возвращает stdout."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая сборка профиля не проверяется")
+        script = "$ErrorActionPreference = 'Stop'\n"
+        script += f"Import-Module '{COMMON}' -Force\n"
+        script += body
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+            )
+        if proc.returncode != 0:
+            self.fail(f"pwsh вернул {proc.returncode}: {proc.stderr.strip()[:500]}")
+        return proc.stdout
+
+    def test_module_is_pure_ascii(self):
+        raw = (MODULES / "13-profile.ps1").read_bytes()
+        self.assertEqual([b for b in raw if b > 0x7F], [], "пакетный код .ps1 обязан быть чистым ASCII")
+
+    def test_profile_is_written_under_state_and_never_into_repo(self):
+        t = self.module()
+        self.assertIn(r"node_profile = (Join-Path $root 'state\perpl-profil-uzla.json')", t)
+        self.assertIn("[string]$paths['node_profile']", t)
+        self.assertIn("[System.IO.File]::WriteAllText($target", t)
+        self.assertNotIn("Join-Path $root 'docs", t, "профиль не пишется в каталоги репозитория")
+
+    def test_sids_come_from_the_node_not_from_the_module(self):
+        t = self.module()
+        self.assertNotIn("S-1-5-21", t, "SID учётных записей узла не может быть литералом модуля")
+        self.assertIn("Get-LocalUser -Name $name", t)
+        self.assertIn("Get-CimInstance Win32_Service -Filter", t)
+        self.assertIn("$acct.Translate([System.Security.Principal.SecurityIdentifier])", t)
+
+    def test_secret_values_are_never_read_only_names(self):
+        t = self.module()
+        self.assertIn("-Filter '*.bin'", t)
+        self.assertIn("$_.BaseName", t)
+        self.assertNotIn("Get-Content -LiteralPath $secretFile", t)
+
+    def test_writer_uses_the_shared_builder_with_all_schema_fields(self):
+        t = self.module()
+        self.assertIn("New-PerplNodeProfile -Facts $facts", t)
+        schema = json.loads(self.SCHEMA.read_text(encoding="utf-8"))
+        for field in schema["required"]:
+            self.assertIn(f"        {field} ", t, f"поле {field} не заполняется сборщиком")
+        common = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function New-PerplNodeProfile {", common)
+        self.assertIn("New-PerplNodeProfile", common.split("Export-ModuleMember -Function")[1])
+
+    def test_writer_refuses_to_run_on_an_incomplete_install(self):
+        t = self.module()
+        self.assertIn('throw "profile: local account $name is absent, install is incomplete"', t)
+        self.assertIn("if (-not $svc) { continue }", t)
+        self.assertIn("if ($serviceMap.Count -eq 0) { throw 'profile: no stack service is installed, install is incomplete' }", t)
+
+    def test_builder_output_passes_the_registered_schema(self):
+        from jsonschema import Draft7Validator
+
+        body = f"$facts = {_ps_literal(self.FACTS)}\n"
+        body += "$profile = New-PerplNodeProfile -Facts $facts\n"
+        body += "$profile | ConvertTo-Json -Depth 8\n"
+        doc = json.loads(self.run_ps(body))
+        schema = json.loads(self.SCHEMA.read_text(encoding="utf-8"))
+        validator = Draft7Validator(schema, format_checker=Draft7Validator.FORMAT_CHECKER)
+        errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.path))
+        self.assertEqual([e.message for e in errors], [], "документ профиля расходится со схемой")
+        # Ничего не выдумано: значения вернулись ровно те, что дали на вход.
+        self.assertEqual([a["sid"] for a in doc["accounts"]], [a["sid"] for a in self.FACTS["accounts"]])
+        self.assertEqual(doc["host_id"], self.FACTS["host_id"])
+        self.assertEqual(sorted(doc["secret_names"]), sorted(self.FACTS["secret_names"]))
+        self.assertEqual([p["port"] for p in doc["ports"]], [p["port"] for p in self.FACTS["ports"]])
+        self.assertIsNone(doc["owner_approval"]["approved_at"])
+
+    def test_builder_refuses_missing_and_invalid_values(self):
+        cases = {
+            "no-valid-until": ("valid_until", "fact 'valid_until' is missing"),
+            "no-sid": ("accounts", "fact 'sid' is missing"),
+            "bad-sid": ("bad-sid", "accounts[].sid has an unexpected format"),
+            "port-range": ("port-range", "ports[].port is out of range"),
+            "secret-lower": ("secret-lower", "secret_names[] has an unexpected format"),
+            "approved-without-date": ("approved-without-date", "approved_at is required unless status is PENDING"),
+            "pending-with-date": ("pending-with-date", "approved_at must be null while status is PENDING"),
+        }
+        body = "function Try-Profile([string]$Name, [hashtable]$Facts) {\n"
+        body += "  try { $null = New-PerplNodeProfile -Facts $Facts; Write-Output \"NOFAIL $Name\" }\n"
+        body += "  catch { Write-Output (\"FAIL \" + $Name + ' :: ' + $_.Exception.Message) }\n}\n"
+        for name, (mutation, _) in cases.items():
+            facts = json.loads(json.dumps(self.FACTS))
+            if mutation == "valid_until":
+                facts.pop("valid_until")
+            elif mutation == "accounts":
+                facts["accounts"] = [{"account": "perpl_eng", "purpose": "p", "service": True}]
+            elif mutation == "bad-sid":
+                facts["accounts"][0]["sid"] = "1001"
+            elif mutation == "port-range":
+                facts["ports"][0]["port"] = 70000
+            elif mutation == "secret-lower":
+                facts["secret_names"] = ["lower"]
+            elif mutation == "approved-without-date":
+                facts["owner_approval"] = {"status": "APPROVED", "approved_by": "owner", "approved_at": None}
+            elif mutation == "pending-with-date":
+                facts["owner_approval"] = {"status": "PENDING", "approved_by": "owner", "approved_at": "2027-01-01T00:00:00Z"}
+            body += f"Try-Profile '{name}' {_ps_literal(facts)}\n"
+        out = self.run_ps(body)
+        self.assertNotIn("NOFAIL", out, "сборщик принял негодные данные")
+        for name, (_, expected) in cases.items():
+            line = [ln for ln in out.splitlines() if ln.startswith(f"FAIL {name} ::")]
+            self.assertEqual(len(line), 1, f"случай {name} не отработал: {out}")
+            self.assertIn(expected, line[0], f"случай {name} упал с чужим сообщением")

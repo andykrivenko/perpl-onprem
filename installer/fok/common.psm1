@@ -672,10 +672,204 @@ function Set-PerplNssmEnvironment {
     return @{ service = $ServiceName; set = $names; kept = $kept.Count; total = $seen.Count }
 }
 
+# --- Профиль узла ---------------------------------------------------------
+# Сборка документа «Профиль узла» из фактов узла. Значения берутся только из
+# переданного набора: отсутствующее или негодное поле — ошибка, а не подстановка
+# по умолчанию. Требования полей — по схеме docs/perpl-profil-uzla-schema.json
+# (v1.1.0). Сам документ создаётся на узле и в репозиторий не кладётся
+# (решение архитектора 29.12.2026, вариант «а»).
+
+function Get-PerplProfileFact {
+    # Факт из набора. Отсутствие факта — ошибка: сборщик ничего не выдумывает.
+    param([hashtable]$Facts, [string]$Name)
+    if (-not $Facts.ContainsKey($Name)) { throw "node profile: fact '$Name' is missing" }
+    return $Facts[$Name]
+}
+
+function Assert-PerplProfileText {
+    param($Value, [string]$Field)
+    if (-not ($Value -is [string])) { throw "node profile: $Field must be a string" }
+    $s = [string]$Value
+    if ($s.Trim().Length -eq 0) { throw "node profile: $Field must not be empty" }
+    return $s
+}
+
+function Assert-PerplProfilePattern {
+    param($Value, [string]$Field, [string]$Pattern)
+    $s = Assert-PerplProfileText -Value $Value -Field $Field
+    if (-not ($s -cmatch $Pattern)) { throw "node profile: $Field has an unexpected format" }
+    return $s
+}
+
+function Assert-PerplProfileEnum {
+    param($Value, [string]$Field, [string[]]$Allowed)
+    $s = Assert-PerplProfileText -Value $Value -Field $Field
+    if ($Allowed -cnotcontains $s) { throw "node profile: $Field must be one of " + ($Allowed -join '|') }
+    return $s
+}
+
+function Assert-PerplProfileBool {
+    param($Value, [string]$Field)
+    if (-not ($Value -is [bool])) { throw "node profile: $Field must be a boolean" }
+    return [bool]$Value
+}
+
+function Assert-PerplProfileInt {
+    param($Value, [string]$Field, [int]$Min, [int]$Max)
+    if (-not ($Value -is [int]) -and -not ($Value -is [long])) { throw "node profile: $Field must be an integer" }
+    $n = [int]$Value
+    if ($n -lt $Min -or $n -gt $Max) { throw "node profile: $Field is out of range" }
+    return $n
+}
+
+function Assert-PerplProfileDateTime {
+    param($Value, [string]$Field)
+    $s = Assert-PerplProfileText -Value $Value -Field $Field
+    if (-not ($s -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$')) {
+        throw "node profile: $Field must be an ISO-8601 date-time"
+    }
+    return $s
+}
+
+function New-PerplNodeProfile {
+    # Возвращает объект профиля узла по схеме. Ошибка вместо подстановки: любое
+    # незаполненное поле останавливает сборку, выдуманных значений не бывает.
+    param([Parameter(Mandatory=$true)][hashtable]$Facts)
+
+    $sidPattern = '^S-1-5-21(-\d+){3,}$|^S-1-5-(18|19|20)$'
+    $profileVersion = Assert-PerplProfilePattern -Value (Get-PerplProfileFact -Facts $Facts -Name 'profile_version') -Field 'profile_version' -Pattern '^\d+\.\d+\.\d+$'
+    $hostId = Assert-PerplProfilePattern -Value (Get-PerplProfileFact -Facts $Facts -Name 'host_id') -Field 'host_id' -Pattern '^[a-z0-9][a-z0-9_-]{1,62}$'
+
+    $roles = @(Get-PerplProfileFact -Facts $Facts -Name 'roles')
+    if ($roles.Count -lt 1) { throw "node profile: roles must contain at least one role" }
+    $roleSeen = @{}
+    foreach ($r in $roles) {
+        $rv = Assert-PerplProfilePattern -Value $r -Field 'roles[]' -Pattern '^[a-z][a-z0-9-]{1,31}$'
+        if ($roleSeen.ContainsKey($rv)) { throw "node profile: role '$rv' is duplicated" }
+        $roleSeen[$rv] = $true
+    }
+
+    $accountFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'accounts')
+    if ($accountFacts.Count -lt 1) { throw "node profile: accounts must contain at least one account" }
+    $accounts = @()
+    foreach ($a in $accountFacts) {
+        if (-not ($a -is [hashtable])) { throw "node profile: accounts[] must be a hashtable" }
+        $acct = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $a -Name 'account') -Field 'accounts[].account'
+        $asid = Assert-PerplProfilePattern -Value (Get-PerplProfileFact -Facts $a -Name 'sid') -Field 'accounts[].sid' -Pattern $sidPattern
+        $apurpose = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $a -Name 'purpose') -Field 'accounts[].purpose'
+        $aservice = Assert-PerplProfileBool -Value (Get-PerplProfileFact -Facts $a -Name 'service') -Field 'accounts[].service'
+        $entry = [ordered]@{ account = $acct; sid = $asid; purpose = $apurpose; service = $aservice }
+        if ($a.ContainsKey('notes')) { $entry['notes'] = (Assert-PerplProfileText -Value $a['notes'] -Field 'accounts[].notes') }
+        $accounts += [pscustomobject]$entry
+    }
+
+    $serviceFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'service_map')
+    $serviceMap = @()
+    foreach ($s in $serviceFacts) {
+        if (-not ($s -is [hashtable])) { throw "node profile: service_map[] must be a hashtable" }
+        $comp = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $s -Name 'component') -Field 'service_map[].component'
+        $sname = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $s -Name 'service_name') -Field 'service_map[].service_name'
+        $ssid = Assert-PerplProfilePattern -Value (Get-PerplProfileFact -Facts $s -Name 'account_sid') -Field 'service_map[].account_sid' -Pattern $sidPattern
+        $auto = Assert-PerplProfileBool -Value (Get-PerplProfileFact -Facts $s -Name 'autostart') -Field 'service_map[].autostart'
+        $sentry = [ordered]@{ component = $comp; service_name = $sname; account_sid = $ssid; autostart = $auto }
+        if ($s.ContainsKey('note')) { $sentry['note'] = (Assert-PerplProfileText -Value $s['note'] -Field 'service_map[].note') }
+        $serviceMap += [pscustomobject]$sentry
+    }
+
+    $pathFacts = Get-PerplProfileFact -Facts $Facts -Name 'paths'
+    if (-not ($pathFacts -is [hashtable])) { throw "node profile: paths must be a hashtable" }
+    if ($pathFacts.Count -lt 1) { throw "node profile: paths must contain at least one path" }
+    $paths = [ordered]@{}
+    foreach ($k in ($pathFacts.Keys | Sort-Object)) {
+        $key = Assert-PerplProfilePattern -Value $k -Field 'paths key' -Pattern '^[a-z][a-z0-9_]{1,31}$'
+        if ($paths.Contains($key)) { throw "node profile: path '$key' is duplicated" }
+        $paths[$key] = (Assert-PerplProfileText -Value $pathFacts[$k] -Field ('paths.' + $key))
+    }
+
+    $portFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'ports')
+    $ports = @()
+    foreach ($p in $portFacts) {
+        if (-not ($p -is [hashtable])) { throw "node profile: ports[] must be a hashtable" }
+        $pn = Assert-PerplProfileInt -Value (Get-PerplProfileFact -Facts $p -Name 'port') -Field 'ports[].port' -Min 1 -Max 65535
+        $pproto = Assert-PerplProfileEnum -Value (Get-PerplProfileFact -Facts $p -Name 'protocol') -Field 'ports[].protocol' -Allowed @('tcp', 'udp')
+        $pcomp = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $p -Name 'component') -Field 'ports[].component'
+        $pexp = Assert-PerplProfileEnum -Value (Get-PerplProfileFact -Facts $p -Name 'exposure') -Field 'ports[].exposure' -Allowed @('local', 'lan', 'public')
+        $pentry = [ordered]@{ port = $pn; protocol = $pproto; component = $pcomp; exposure = $pexp }
+        if ($p.ContainsKey('note')) { $pentry['note'] = (Assert-PerplProfileText -Value $p['note'] -Field 'ports[].note') }
+        $ports += [pscustomobject]$pentry
+    }
+
+    $multFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'process_multiplicity')
+    $multiplicity = @()
+    foreach ($m in $multFacts) {
+        if (-not ($m -is [hashtable])) { throw "node profile: process_multiplicity[] must be a hashtable" }
+        $mcomp = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $m -Name 'component') -Field 'process_multiplicity[].component'
+        $mcount = Assert-PerplProfileInt -Value (Get-PerplProfileFact -Facts $m -Name 'allowed_instances') -Field 'process_multiplicity[].allowed_instances' -Min 1 -Max 1024
+        $mpurpose = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $m -Name 'purpose') -Field 'process_multiplicity[].purpose'
+        $mentry = [ordered]@{ component = $mcomp; allowed_instances = $mcount; purpose = $mpurpose }
+        if ($m.ContainsKey('instance')) { $mentry['instance'] = (Assert-PerplProfileInt -Value $m['instance'] -Field 'process_multiplicity[].instance' -Min 1 -Max 1024) }
+        if ($m.ContainsKey('note')) { $mentry['note'] = (Assert-PerplProfileText -Value $m['note'] -Field 'process_multiplicity[].note') }
+        $multiplicity += [pscustomobject]$mentry
+    }
+
+    $taskFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'task_allowlist')
+    $tasks = @()
+    foreach ($t in $taskFacts) {
+        if (-not ($t -is [hashtable])) { throw "node profile: task_allowlist[] must be a hashtable" }
+        $tpath = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $t -Name 'task_path') -Field 'task_allowlist[].task_path'
+        $tname = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $t -Name 'task_name') -Field 'task_allowlist[].task_name'
+        $tdec = Assert-PerplProfileEnum -Value (Get-PerplProfileFact -Facts $t -Name 'decision') -Field 'task_allowlist[].decision' -Allowed @('KEEP', 'RETIRE', 'BROKEN', 'UNKNOWN')
+        $tentry = [ordered]@{ task_path = $tpath; task_name = $tname; decision = $tdec }
+        if ($t.ContainsKey('owner_function')) { $tentry['owner_function'] = (Assert-PerplProfileText -Value $t['owner_function'] -Field 'task_allowlist[].owner_function') }
+        if ($t.ContainsKey('note')) { $tentry['note'] = (Assert-PerplProfileText -Value $t['note'] -Field 'task_allowlist[].note') }
+        $tasks += [pscustomobject]$tentry
+    }
+
+    $secretFacts = @(Get-PerplProfileFact -Facts $Facts -Name 'secret_names')
+    $secretSeen = @{}
+    foreach ($n in $secretFacts) {
+        $nv = Assert-PerplProfilePattern -Value $n -Field 'secret_names[]' -Pattern '^[A-Z][A-Z0-9_]{0,63}$'
+        if ($secretSeen.ContainsKey($nv)) { throw "node profile: secret name '$nv' is duplicated" }
+        $secretSeen[$nv] = $true
+    }
+
+    $validUntil = Assert-PerplProfileDateTime -Value (Get-PerplProfileFact -Facts $Facts -Name 'valid_until') -Field 'valid_until'
+
+    $ownerFacts = Get-PerplProfileFact -Facts $Facts -Name 'owner_approval'
+    if (-not ($ownerFacts -is [hashtable])) { throw "node profile: owner_approval must be a hashtable" }
+    $status = Assert-PerplProfileEnum -Value (Get-PerplProfileFact -Facts $ownerFacts -Name 'status') -Field 'owner_approval.status' -Allowed @('APPROVED', 'PENDING', 'REJECTED')
+    $approvedBy = Assert-PerplProfileText -Value (Get-PerplProfileFact -Facts $ownerFacts -Name 'approved_by') -Field 'owner_approval.approved_by'
+    $null = Get-PerplProfileFact -Facts $ownerFacts -Name 'approved_at'
+    $approvedAt = $null
+    if ($null -ne $ownerFacts['approved_at']) {
+        $approvedAt = Assert-PerplProfileDateTime -Value $ownerFacts['approved_at'] -Field 'owner_approval.approved_at'
+    }
+    if ($status -eq 'PENDING' -and $null -ne $approvedAt) { throw "node profile: owner_approval.approved_at must be null while status is PENDING" }
+    if ($status -ne 'PENDING' -and $null -eq $approvedAt) { throw "node profile: owner_approval.approved_at is required unless status is PENDING" }
+    $owner = [ordered]@{ status = $status; approved_by = $approvedBy; approved_at = $approvedAt }
+    if ($ownerFacts.ContainsKey('note')) { $owner['note'] = (Assert-PerplProfileText -Value $ownerFacts['note'] -Field 'owner_approval.note') }
+
+    $profile = [ordered]@{
+        profile_version = $profileVersion
+        host_id = $hostId
+        roles = @($roles)
+        accounts = @($accounts)
+        service_map = @($serviceMap)
+        paths = $paths
+        ports = @($ports)
+        process_multiplicity = @($multiplicity)
+        task_allowlist = @($tasks)
+        secret_names = @($secretSeen.Keys | Sort-Object)
+        valid_until = $validUntil
+        owner_approval = [pscustomobject]$owner
+    }
+    return [pscustomobject]$profile
+}
+
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
-    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree
+    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile
