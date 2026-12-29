@@ -11,6 +11,7 @@ pytestmark = pytest.mark.unit
 def session(load_module, stack_root, monkeypatch):
     module = load_module("perpl-session")
     monkeypatch.setattr(module, "REG", str(stack_root / "sessions"))
+    monkeypatch.setattr(module, "EFFECTS", str(stack_root / "effects"))
     calls = []
 
     def engine(method, path, body=None):

@@ -1,5 +1,6 @@
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,13 @@ import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+try:
+    import fcntl
+    msvcrt = None
+except ImportError:  # Windows: межпроцессная блокировка через msvcrt
+    fcntl = None
+    import msvcrt
+
 from prefect import flow, get_run_logger
 
 NODE = r"C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe"
@@ -15,6 +23,9 @@ ASI = r"C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecr
 CLIDIR = r"C:\Perpl_onprem\releases\agentsecrets-cli"
 BASE = "http://127.0.0.1:4096"
 REG = r"C:\Perpl_onprem\state\sessions"
+EFFECTS = r"C:\Perpl_onprem\state\effects"
+JOURNAL = "effects.jsonl"
+MARK_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 
 
 def engine(method, path, body=None):
@@ -86,6 +97,158 @@ def thread_field(thread_id):
     return t
 
 
+def delivery_key(task_id):
+    """Ключ доставки поручения: единица различения повторов.
+
+    Пустая строка означает «ключ не задан»: это отдельное состояние, а не
+    догадка, и повтор в нём идемпотентности не обещает.
+    """
+    t = (task_id or "").strip()
+    return "task:" + t if t else ""
+
+
+def effect_id_for(key):
+    """Идентификатор эффекта, выведенный из ключа доставки.
+
+    Движок принимает id при создании сессии и возвращает существующую сессию
+    с тем же id без изменений, поэтому повтор с тем же ключом не создаёт
+    вторую сессию: идемпотентность обеспечивает целевая система.
+    """
+    return "ses_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+
+
+def title_for(task_id):
+    """Метка поручения для человека: печатная форма task_id в поле title."""
+    t = MARK_RE.sub("_", (task_id or "").strip())[:120]
+    return "perpl-session " + t if t else ""
+
+
+def attempt_number():
+    """Номер попытки из контекста запуска; вне запуска — первая."""
+    try:
+        from prefect.runtime import flow_run
+        return int(flow_run.run_count or 1)
+    except Exception:
+        return 1
+
+
+class journal_lock:
+    """Межпроцессная блокировка журнала эффектов.
+
+    Потоков создания сессии может быть несколько одновременно, поэтому
+    строка журнала пишется под блокировкой файла. Доказать единственного
+    писателя для диспетчера нельзя: писателей столько, сколько запусков.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.fh = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.fh = open(self.path, "a+b")
+        if fcntl is not None:
+            fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)
+        else:
+            self.fh.seek(0)
+            msvcrt.locking(self.fh.fileno(), msvcrt.LK_LOCK, 1)
+        return self.fh
+
+    def __exit__(self, *exc):
+        try:
+            if fcntl is not None:
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+            else:
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            self.fh.close()
+            self.fh = None
+        return False
+
+
+def journal_path():
+    return os.path.join(EFFECTS, JOURNAL)
+
+
+def append_event(record):
+    """Дописать событие реестра эффектов: только добавление, без правок."""
+    line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+    with journal_lock(journal_path()) as fh:
+        fh.write(line.encode("utf-8"))
+        fh.flush()
+        os.fsync(fh.fileno())
+    return record
+
+
+def read_events():
+    """Прочитать журнал эффектов; битая строка помечается, а не скрывается."""
+    path = journal_path()
+    out = []
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                out.append({"event": "broken", "raw": line[:200]})
+    return out
+
+
+def journal_state(key):
+    """Последнее событие по ключу доставки: reserved, done или failed."""
+    last = {}
+    for e in read_events():
+        if e.get("delivery_id") == key and e.get("event") in ("reserved", "done", "failed"):
+            last = e
+    return last
+
+
+def session_record(sid, owner, task_id, ttl_minutes, tool_limit, name, process, thread_id):
+    """Запись диспетчера по форме, которая уже лежит в state\\sessions."""
+    now = datetime.now(timezone.utc)
+    return {
+        "session_id": sid,
+        "owner": owner,
+        "task_id": task_id or "",
+        "created": now.isoformat(),
+        "expires": (now + timedelta(minutes=ttl_minutes)).isoformat(),
+        "tool_limit": tool_limit,
+        "state": "open",
+        "name": name,
+        "process": process,
+        "thread_id": thread_id,
+    }
+
+
+def write_session_record(rec):
+    """Запись диспетчера пишется до подтверждения эффекта и не перезаписывается."""
+    os.makedirs(REG, exist_ok=True)
+    path = os.path.join(REG, rec["session_id"] + ".json")
+    if os.path.exists(path):
+        return path
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False)
+    return path
+
+
+def session_exists(sid):
+    """Спросить целевой системе, существует ли эффект.
+
+    Список сессий — готовый запрос движка, им уже пользуется обход
+    диспетчера. Отказ движка не выдаётся за отсутствие эффекта.
+    """
+    r = engine("GET", "/api/session")
+    if r.get("code") != 200:
+        raise RuntimeError("движок не отдал список сессий: код " + str(r.get("code")))
+    items = json.loads(r["body"]).get("data") or []
+    return sid in [x.get("id") for x in items]
+
+
 @flow(name="perpl-session-create", retries=2, retry_delay_seconds=15)
 def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int = 0, task_id: str = "", directory: str = "", name: str = "", process: str = "", thread_id: str = ""):
     log = get_run_logger()
@@ -105,30 +268,52 @@ def create_session_flow(owner: str = "", ttl_minutes: int = 0, tool_limit: int =
     except ValueError as e:
         log.error("отказ: " + str(e))
         raise
+    key = delivery_key(task_id)
+    attempt = attempt_number()
+    planned = effect_id_for(key) if key else ""
     body = {}
     if directory:
         body["location"] = {"directory": directory}
+    if planned:
+        body["id"] = planned
+        mark = title_for(task_id)
+        if mark:
+            body["title"] = mark
+    else:
+        log.warning("ключ поручения не задан: повтор создания сессии может дать вторую сессию")
+    rec = session_record(planned, owner, task_id, ttl_minutes, tool_limit, name, process, thread_id)
+    if key:
+        state = journal_state(key)
+        if state.get("event") == "done" and state.get("record"):
+            log.info("повтор по ключу " + key + ": эффект уже подтверждён, сессия " + str(state.get("effect_id")))
+            return state["record"]
+        if state.get("event") == "reserved":
+            if session_exists(planned):
+                rec = state.get("record") or rec
+                write_session_record(rec)
+                append_event({"ts": datetime.now(timezone.utc).isoformat(), "delivery_id": key,
+                              "attempt": attempt, "event": "done", "effect": "session",
+                              "effect_id": planned, "found": True, "record": rec})
+                log.info("повтор по ключу " + key + ": эффект найден в движке, сессия " + planned)
+                return rec
+            log.info("повтор по ключу " + key + ": эффекта в движке нет, создание с тем же id")
+    append_event({"ts": datetime.now(timezone.utc).isoformat(), "delivery_id": key, "attempt": attempt,
+                  "event": "reserved", "effect": "session", "effect_id": planned, "record": rec})
     r = engine("POST", "/api/session", body)
     log.info("ответ движка на создание сессии: " + json.dumps(r, ensure_ascii=False))
     if r.get("code") != 200:
+        if r.get("code"):
+            append_event({"ts": datetime.now(timezone.utc).isoformat(), "delivery_id": key,
+                          "attempt": attempt, "event": "failed", "effect": "session",
+                          "effect_id": planned, "error": "код " + str(r.get("code"))})
         raise RuntimeError("движок отказал: код " + str(r.get("code")))
     sid = json.loads(r["body"])["data"]["id"]
-    now = datetime.now(timezone.utc)
-    rec = {
-        "session_id": sid,
-        "owner": owner,
-        "task_id": task_id or "",
-        "created": now.isoformat(),
-        "expires": (now + timedelta(minutes=ttl_minutes)).isoformat(),
-        "tool_limit": tool_limit,
-        "state": "open",
-        "name": name,
-        "process": process,
-        "thread_id": thread_id,
-    }
-    os.makedirs(REG, exist_ok=True)
-    with open(os.path.join(REG, sid + ".json"), "w", encoding="utf-8") as f:
-        json.dump(rec, f, ensure_ascii=False)
+    if planned and sid != planned:
+        log.warning("движок вернул другой идентификатор: " + sid + " вместо " + planned)
+    rec["session_id"] = sid
+    write_session_record(rec)
+    append_event({"ts": datetime.now(timezone.utc).isoformat(), "delivery_id": key, "attempt": attempt,
+                  "event": "done", "effect": "session", "effect_id": sid, "found": False, "record": rec})
     log.info("сессия " + sid + " создана, владелец " + owner + ", срок до " + rec["expires"] + ", лимит " + str(tool_limit))
     return rec
 
