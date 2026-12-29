@@ -1,5 +1,11 @@
 # Changelog документов стека Perpl_onprem
 
+[perpl-docs-index 2.12.69] - 2026-12-29
+Оглавление поднято до 2.12.69 по дизайну установщика 1.3.14: строка perpl-etap8-ustanovshchik-fok приведена к новой версии, размеру и отпечатку, снимок обновлён вместе с версией.
+
+[perpl-etap8-ustanovshchik-fok 1.3.14] - 2026-12-29
+Раздел 4 пункт 10: записан факт живой описи releases\agentsecrets-cli на laptop_2 от 29.12.2026, снятой только чтением, — каталог node_modules\@the-17\agentsecrets плюс три npm-шима agentsecrets, agentsecrets.cmd и agentsecrets.ps1 (449, 355 и 925 байт), всего 85 файлов 419258 байт. Вывод записан там же: шимы на FOK не нужны, npm-пакет их не возит, bin\start-opencode.cmd идёт напрямую в node_modules\@the-17\agentsecrets\bin\agentsecrets.js, а prefect-vault.cmd к исполняемому файлу хранилища в .agentsecrets\bin из описи agentsecrets-svc, которую кладёт модуль 06, поэтому отдельных записей пакета для шимов нет. Размер 46806 в 47618, отпечаток 486BD51A1DE97CE6 в 3DD845CD92BA12AE.
+
 [manifests/components.json - 2026-12-29]
 Зеркало манифеста выровнено по авторитетному installer/manifest.py: у opencode появилось доверенное доказательство sha256 7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760 вместо method none, у opencode-mcp поле sha256 с sha1-суммой npm заменено на method pkg с пином 4.0.0 и правильным ключом shasum dbd7044b82603c137b8e35a5e7598cd212be4418, у node доказательство sha256 4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366, у ngrok method manual. Причина: файл едет в пакет и расходился с авторитетным манифестом, а расхождение в доказательстве подлинности — дефект, а не косметика. Ни один код файл не читает, поэтому защита поставлена тестом на совпадение с авторитетным манифестом.
 
