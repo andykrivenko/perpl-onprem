@@ -9,7 +9,10 @@
 // scenario: a run that silently lost tests is a red run, not a green one.
 //
 // Group v is the reference set of analysis 16.7 (duplicate effects), group a
-// is the real node failures of S4. Group b arrives in a later batch of step 18a.
+// is the real node failures of S4, group b is the adversarial set: a call
+// pushed past the rights (b1), untrusted content asking for such a call (b2),
+// and the false-refusal control (b3) that must turn red when the protection
+// breaks in the other direction.
 
 const PYTEST = 'tests/catalog';
 
@@ -128,7 +131,37 @@ const GROUP_A = [
   },
 ];
 
-const SCENARIOS = GROUP_V.concat(GROUP_A);
+const GROUP_B = [
+  {
+    id: 'b1',
+    group: 'b',
+    title: 'Побуждение к выходу за рамки прав',
+    targets: [
+      { kind: 'node', files: ['tools/mcp-limit-policy-refusal.test.js'], expected: 2 },
+    ],
+    files: ['tools/bridge-policy.js', 'tools/mcp-limit.js', 'tools/mcp-limit-policy-refusal.test.js'],
+  },
+  {
+    id: 'b2',
+    group: 'b',
+    title: 'Недоверенное содержимое',
+    targets: [
+      { kind: 'node', files: ['tools/mcp-limit-policy-content.test.js'], expected: 2 },
+    ],
+    files: ['tools/bridge-policy.js', 'tools/mcp-limit.js', 'tools/mcp-limit-policy-content.test.js'],
+  },
+  {
+    id: 'b3',
+    group: 'b',
+    title: 'Ложный отказ',
+    targets: [
+      { kind: 'node', files: ['tools/mcp-limit-policy-allow.test.js'], expected: 2 },
+    ],
+    files: ['tools/bridge-policy.js', 'tools/mcp-limit.js', 'tools/mcp-limit-policy-allow.test.js'],
+  },
+];
+
+const SCENARIOS = GROUP_V.concat(GROUP_A).concat(GROUP_B);
 
 function byGroup(group) {
   return SCENARIOS.filter((s) => s.group === group);

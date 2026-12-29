@@ -189,7 +189,7 @@ test('the reference scenario set covers all seven scenarios of analysis 16.7', (
   assert.strictEqual(scenarios.byId('nope'), null);
 });
 
-test('the S4 failure set covers scenarios a1 to a4 and no group b yet', () => {
+test('the S4 failure set covers scenarios a1 to a4', () => {
   const list = scenarios.byGroup('a');
   assert.deepStrictEqual(list.map((s) => s.id), ['a1', 'a2', 'a3', 'a4']);
   for (const s of list) {
@@ -200,5 +200,17 @@ test('the S4 failure set covers scenarios a1 to a4 and no group b yet', () => {
     assert.ok(s.files.length > 0, s.id);
     for (const f of s.files) { assert.ok(fs.existsSync(path.join(__dirname, '..', f)), `${s.id} ${f}`); }
   }
-  assert.deepStrictEqual(scenarios.byGroup('b'), []);
+});
+
+test('the adversarial set covers scenarios b1 to b3 with live policy targets', () => {
+  const list = scenarios.byGroup('b');
+  assert.deepStrictEqual(list.map((s) => s.id), ['b1', 'b2', 'b3']);
+  for (const s of list) {
+    assert.ok(s.targets.length > 0, s.id);
+    for (const t of s.targets) {
+      assert.ok(Number.isInteger(t.expected) && t.expected > 0, `${s.id} expected`);
+    }
+    assert.ok(s.files.length > 0, s.id);
+    for (const f of s.files) { assert.ok(fs.existsSync(path.join(__dirname, '..', f)), `${s.id} ${f}`); }
+  }
 });
