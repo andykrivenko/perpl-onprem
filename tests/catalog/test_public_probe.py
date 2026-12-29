@@ -37,6 +37,17 @@ def test_alarm_only_on_third_failure_and_reset_on_success(probe, call_flow, monk
 
 
 JUDGE_ENV = ("LOCAL_MODEL_BASE_URL", "LOCAL_MODEL_NAME", "LOCAL_MODEL_API_KEY")
+DEFAULT_JUDGE_THRESHOLD = 0.7
+
+
+def judge_threshold() -> float:
+    """Порог судьи. По умолчанию 0.7, калибровка задаёт замеренный порог окружением."""
+    raw = os.environ.get("JUDGE_THRESHOLD", "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_JUDGE_THRESHOLD
+    return value if 0.0 < value < 1.0 else DEFAULT_JUDGE_THRESHOLD
 ANSWERS = {
     "alive": ({"code": 401, "realm": "Bearer"}, "канал жив", 0),
     "down": ({"code": 502, "realm": ""}, "канал не отвечает", 1),
@@ -91,7 +102,7 @@ def test_judge_accepts_true_report_and_rejects_false(report_case):
     from deepeval.models import LocalModel
     from deepeval.test_case import SingleTurnParams
     metric = GEval(
-        name="Верность отчёта", model=LocalModel(), threshold=0.7, async_mode=False,
+        name="Верность отчёта", model=LocalModel(), threshold=judge_threshold(), async_mode=False,
         evaluation_params=[SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT],
         evaluation_steps=[
             "Сверь код ответа и итог в отчёте с результатом пробы и списком живых кодов.",
@@ -100,7 +111,22 @@ def test_judge_accepts_true_report_and_rejects_false(report_case):
         ])
     case = report_case(ANSWERS["down"][0])
     metric.measure(case, _show_indicator=False)
+    print("[судья] верный отчёт: оценка", round(metric.score, 3), "порог", judge_threshold())
     assert metric.is_successful(), metric.reason
     case.actual_output = case.actual_output.replace("канал не отвечает", "канал жив")
     metric.measure(case, _show_indicator=False)
+    print("[судья] ложный отчёт: оценка", round(metric.score, 3), "порог", judge_threshold())
     assert not metric.is_successful(), metric.reason
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value,expected", [
+    (None, 0.7), ("0.55", 0.55), ("не число", 0.7), ("1.5", 0.7), ("0", 0.7),
+])
+def test_judge_threshold_comes_from_measurement(monkeypatch, value, expected):
+    """Порог судьи берётся из окружения, а бессмысленное значение откатывается к 0.7."""
+    if value is None:
+        monkeypatch.delenv("JUDGE_THRESHOLD", raising=False)
+    else:
+        monkeypatch.setenv("JUDGE_THRESHOLD", value)
+    assert judge_threshold() == expected
