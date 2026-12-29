@@ -280,6 +280,14 @@ class TestPrefectModule(unittest.TestCase):
         self.assertIn("-Arguments '--version'", t)
         self.assertIn("prefect version mismatch", t)
 
+    def test_builder_ships_the_vault_wrapper_template(self):
+        # Шаблон обёртки живёт в tools рядом со сборщиком и обязан ехать в
+        # пакет: без него модуль 07 остановится на отсутствии шаблона.
+        text = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8")
+        assert "'prefect-vault.cmd.template'" in text
+        template = ROOT / "tools" / "prefect-vault.cmd.template"
+        assert template.is_file(), "шаблон обёртки обязан лежать рядом со сборщиком"
+
     def test_missing_vault_wrapper_is_a_hard_stop(self):
         t = self.text()
         self.assertIn("prefect-vault\\.cmd", t)

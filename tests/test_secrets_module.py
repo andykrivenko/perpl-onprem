@@ -74,13 +74,18 @@ def test_only_lengths_go_to_report():
     assert "present = $present" in text
 
 
-def test_manual_owner_secrets_are_not_touched():
-    # Упоминание в комментарии допустимо, обработки значения быть не должно.
+def test_manual_owner_input_is_not_asked_for_here():
+    # Ручной ввод владельца остаётся в secrets.py: модуль 07 ничего не
+    # спрашивает. По решению 29.12.2026 NGROK_AUTHTOKEN берётся из окружения
+    # процесса установщика, поэтому имя появляется в коде ровно одной строкой
+    # разбора окружения, а MCP_BEARER этим путём не идёт вовсе.
     text = _text()
-    code_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
-    hits = [ln for ln in code_lines if "NGROK_AUTHTOKEN" in ln or "MCP_BEARER" in ln]
-    assert hits == [], f"ручной секрет владельца попал в код: {hits}"
     assert "getpass" not in text.lower(), "ручной ввод остаётся в secrets.py"
+    code_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    assert [ln for ln in code_lines if "MCP_BEARER" in ln] == []
+    hits = [ln for ln in code_lines if "NGROK_AUTHTOKEN" in ln]
+    assert len(hits) == 1, f"ожидалась одна строка с именем туннельного токена: {hits}"
+    assert "Write-PerplSecretValue" not in hits[0] and "SetEnvironmentVariable" not in hits[0]
 
 
 def test_api_venv_is_built_from_shipped_sources():
@@ -103,6 +108,37 @@ def test_api_and_opaque_services_are_created_here():
     assert "Install-PerplNssmService" in text
     assert "installer config has no arguments for service $n" in text
     assert "releases\\nssm\\ssm.exe" in text
+
+
+def test_vault_wrapper_is_generated_from_the_live_template():
+    text = _text()
+    # Обёртка bin\prefect-vault.cmd ставится этим модулем из шаблона в пакете.
+    # Шаблон — живой файл laptop_2 байт в байт, поэтому отпечаток закреплён:
+    # подменённый шаблон останавливает шаг, а не ставит непроверенную обёртку.
+    assert "'tools\\prefect-vault.cmd.template'" in text
+    assert "2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07" in text
+    assert "if ($templateBytes.Length -ne 416 -or $templateHash -ne" in text
+    assert "[System.IO.File]::WriteAllBytes($wrapperPath, $templateBytes)" in text
+    assert "wrapper template differs from the live file of laptop_2" in text
+    assert "wrapper template is absent in the package" in text
+    assert "$result.wrapper = @{ path = $wrapperPath; size = $templateBytes.Length; sha256 = $templateHash }" in text
+
+
+def test_owner_delivered_secrets_are_stored_and_reported_by_name():
+    text = _text()
+    # DEEPSEEK_API_KEY и NGROK_AUTHTOKEN приходят из окружения процесса
+    # установщика, генерировать их нельзя; в отчёт идут имена и длины.
+    assert "[Environment]::GetEnvironmentVariable($m.variable, 'Process')" in text
+    assert "Write-PerplSecretValue -Name $secretName -Value $value" in text
+    assert "$externalStored += ($secretName + ':' + $value.Length)" in text
+    # Отсутствие значения не стоп: имя уходит в отчёт, установка продолжается.
+    assert "$externalAbsent += $secretName" in text
+    assert "$result.external_absent = $externalAbsent" in text
+    # Только туннельный токен попадает в машинное окружение службы туннеля.
+    assert "[Environment]::SetEnvironmentVariable($m.variable, $value, 'Machine')" in text
+    assert text.count("machine = $true") == 1
+    assert text.count("machine = $false") == 1
+    assert "$result.external_machine = $externalMachine" in text
 
 
 def test_vault_markers_are_resolved_from_the_store_by_name_only():

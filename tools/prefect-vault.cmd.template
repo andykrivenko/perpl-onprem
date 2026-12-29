@@ -1,0 +1,13 @@
+@echo off
+setlocal
+set "AS_PROFILE=C:\Users\pplx_svc"
+set "AS_BIN=%AS_PROFILE%\.agentsecrets\bin\agentsecrets.exe_3.4.0"
+set "USERPROFILE=%AS_PROFILE%"
+set "HOME=%AS_PROFILE%"
+set "APPDATA=%AS_PROFILE%\AppData\Roaming"
+set "LOCALAPPDATA=%AS_PROFILE%\AppData\Local"
+set "NO_COLOR=1"
+set "TERM=dumb"
+if not exist "%AS_BIN%" ( echo VAULT_CLI_MISSING & exit /b 4 )
+"%AS_BIN%" env -- %*
+exit /b %ERRORLEVEL%

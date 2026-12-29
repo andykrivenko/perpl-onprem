@@ -218,6 +218,45 @@ Invoke-PerplStep -Name 'secrets' -Body {
     }
     $result.present = $present
 
+    # 3b) Owner-delivered external secrets. The loader passes DEEPSEEK_API_KEY
+    #     and NGROK_AUTHTOKEN in the WinRM process environment of this run, and
+    #     the configuration carries only their names: the installer neither
+    #     generates nor asks for these values. A present value goes to the
+    #     store, and NGROK_AUTHTOKEN also to the machine environment that the
+    #     tunnel service reads. An absent value is reported by name and is not a
+    #     stop: these are the owner's values, their absence must not block the
+    #     rest of the install, and it stays visible in the report and at
+    #     acceptance. The report carries names and lengths only.
+    $externalStored = @()
+    $externalAbsent = @()
+    $externalMachine = @()
+    $externalMap = @(
+        @{ property = 'deepseek_api_key'; variable = 'DEEPSEEK_API_KEY'; machine = $false },
+        @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN'; machine = $true }
+    )
+    foreach ($m in $externalMap) {
+        $prop = $null
+        if ($cfg.secrets) { $prop = $cfg.secrets.PSObject.Properties[$m.property] }
+        if (-not $prop -or [string]::IsNullOrWhiteSpace([string]$prop.Value)) {
+            throw ('installer config has no secret name for ' + $m.property)
+        }
+        $secretName = [string]$prop.Value
+        $value = [Environment]::GetEnvironmentVariable($m.variable, 'Process')
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            $externalAbsent += $secretName
+            continue
+        }
+        Write-PerplSecretValue -Name $secretName -Value $value | Out-Null
+        $externalStored += ($secretName + ':' + $value.Length)
+        if ($m.machine) {
+            [Environment]::SetEnvironmentVariable($m.variable, $value, 'Machine')
+            $externalMachine += $secretName
+        }
+    }
+    $result.external_secrets = $externalStored
+    $result.external_absent = $externalAbsent
+    $result.external_machine = $externalMachine
+
     # 4) Api sources and virtual environment. The sources travel in the package
     # as an inventoried catalog; the venv is built here from their pinned
     # requirements with the base interpreter of module 02.
@@ -386,6 +425,40 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         $created[$n] = $r.created
     }
     $result.services_created = $created
+
+    # 6b) Wrapper bin\prefect-vault.cmd from the repository template. Every
+    #     prefect command line of the live stack goes through it, and module 08
+    #     treats its absence as a hard stop, so this module is the one that puts
+    #     it in place, before any service starts. The template travels in the
+    #     package as tools\prefect-vault.cmd.template and is the live file of
+    #     laptop_2 byte for byte: 416 bytes, sha256 2E95E51A...D455BD07. The
+    #     bytes are copied, never re-rendered, and the fingerprint of the written
+    #     file goes to the step report, which is the install journal. A template
+    #     that drifted from the live file stops the step instead of installing a
+    #     wrapper nobody has run.
+    $templateCandidates = @()
+    if ($env:PERPL_INSTALLER_DIR) {
+        $templateCandidates += (Join-Path $env:PERPL_INSTALLER_DIR 'tools\prefect-vault.cmd.template')
+        $templateCandidates += (Join-Path $env:PERPL_INSTALLER_DIR '..\..\tools\prefect-vault.cmd.template')
+    }
+    $template = $null
+    foreach ($c in $templateCandidates) {
+        if (Test-Path -LiteralPath $c) { $template = (Resolve-Path -LiteralPath $c).Path }
+    }
+    if (-not $template) {
+        throw ('wrapper template is absent in the package: ' + ($templateCandidates -join ' or ') + '. Module 07 installs bin\prefect-vault.cmd, so a package without the template is broken, not a reason to skip.')
+    }
+    $templateBytes = [System.IO.File]::ReadAllBytes($template)
+    $wrapperSha = [System.Security.Cryptography.SHA256]::Create()
+    $templateHash = -join ($wrapperSha.ComputeHash($templateBytes) | ForEach-Object { $_.ToString('X2') })
+    if ($templateBytes.Length -ne 416 -or $templateHash -ne '2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07') {
+        throw ('wrapper template differs from the live file of laptop_2: size ' + $templateBytes.Length + ', sha256 ' + $templateHash + ', expected 416 and 2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07')
+    }
+    $binDir = Join-Path $root 'bin'
+    if (-not (Test-Path -LiteralPath $binDir)) { New-Item -ItemType Directory -Path $binDir -Force | Out-Null }
+    $wrapperPath = Join-Path $binDir 'prefect-vault.cmd'
+    [System.IO.File]::WriteAllBytes($wrapperPath, $templateBytes)
+    $result.wrapper = @{ path = $wrapperPath; size = $templateBytes.Length; sha256 = $templateHash }
 
     # 7) Environment of the services. A plain value is a literal; a vault:NAME
     #    marker is resolved here and only here, because the vault is up by this

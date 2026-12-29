@@ -236,6 +236,25 @@ function Get-PerplConfigCrossIssues {
                 [void]$Errors.Add('services[' + $i + '].account (' + $aname + ' is not in accounts)')
             }
         }
+        # The vault lesson of 29.12.2026: Keychain resolves its store from the
+        # profile of its service account, and without HOME, APPDATA and
+        # LOCALAPPDATA it refuses with SEC-403. The schema cannot say it,
+        # because the draft-07 subset has no per-service-name condition, so the
+        # requirement lives here, in the same place as the other cross-field
+        # checks: a configuration without these three is red before the first
+        # step, not half way through the install.
+        if ($nm.has -and ([string]$nm.value -eq 'AgentSecretsKeychain')) {
+            $envProp = Get-PerplJsonProp -Obj $s -Name 'environment'
+            $envNames = @()
+            if ($envProp.has -and $null -ne $envProp.value) {
+                $envNames = @(Get-PerplKeyNames -Obj $envProp.value)
+            }
+            foreach ($need in @('HOME', 'APPDATA', 'LOCALAPPDATA')) {
+                if ($envNames -notcontains $need) {
+                    [void]$Errors.Add('services[' + $i + '].environment (' + $need + ' is required for AgentSecretsKeychain: the vault daemon resolves its store from the profile of the service account and refuses without it)')
+                }
+            }
+        }
         $i++
     }
 }
