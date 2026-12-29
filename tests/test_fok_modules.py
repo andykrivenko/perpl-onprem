@@ -427,6 +427,17 @@ class TestPackageCarriers(unittest.TestCase):
         self.assertIn(r"'^\.env($|\.)'", t)
         self.assertIn(".env.example", t)
 
+    def test_builder_excludes_service_logs_from_api_sources(self):
+        # Живой журнал службы — изменяемый файл узла, а не исходник: django
+        # держит logs\django.log с режимом совместного доступа, который
+        # Get-FileHash не проходит (прогон 29.12.2026 встал на этом файле).
+        # Каталог logs исключается тем же механизмом, что venv и __pycache__,
+        # и исключение видно в протоколе сборки и в bundle.lock.json.
+        t = self.builder()
+        self.assertIn(r"(__pycache__|\.venv|venv|node_modules|\.git|logs)", t)
+        self.assertIn("$asSkipped += $rel", t)
+        self.assertIn("as_server_src_skipped = @($asSkipped)", t)
+
     def test_builder_takes_opaque_sidecar_from_live_stack_bin(self):
         # Решение архитектора 29.12.2026: opaque-sidecar.exe входит в пакет из
         # bin живого стека, путь задаётся параметром, а ожидаемые размер и

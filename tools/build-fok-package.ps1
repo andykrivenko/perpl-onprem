@@ -133,7 +133,11 @@ Write-Host ("бинарник opaque-sidecar.exe сверен с замком с
 # пункт 6): venv непереносим между путями, поэтому модуль 07 строит его на узле
 # из этих исходников. Дерево едет рядом с описью as-server-src\files.json.
 # Секреты в пакет не попадают: файлы .env исключаются, а служебные каталоги
-# сборки не копируются. Исключение видно в протоколе сборки, а не молчит.
+# сборки не копируются. Каталог журналов logs тоже не копируется: живой журнал
+# службы — изменяемый файл узла, а не исходник, и django держит свой журнал с
+# режимом совместного доступа, который Get-FileHash не проходит (прогон
+# 29.12.2026 остановился на logs\\django.log). Исключение видно в протоколе
+# сборки и в bundle.lock.json полем as_server_src_skipped, а не молчит.
 $asStatus = 'included'
 $asInventory = @()
 $asSkipped = @()
@@ -142,7 +146,7 @@ $asFiles = @(Get-ChildItem $AsServerSrc -Recurse -File)
 if ($asFiles.Count -eq 0) { throw "каталог исходников API хранилища пуст: $AsServerSrc" }
 foreach ($af in $asFiles) {
     $rel = $af.FullName.Substring($AsServerSrc.Length + 1)
-    if ($rel -match '(^|[\\/])(__pycache__|\.venv|venv|node_modules|\.git)([\\/]|$)') {
+    if ($rel -match '(^|[\\/])(__pycache__|\.venv|venv|node_modules|\.git|logs)([\\/]|$)') {
         $asSkipped += $rel
         continue
     }
