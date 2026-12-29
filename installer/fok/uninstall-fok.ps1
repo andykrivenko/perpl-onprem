@@ -1,7 +1,12 @@
 ﻿# uninstall-fok.ps1 — полное снятие стека Perpl_onprem с FOK (дизайн, раздел 7).
-# КАТАЛОГИ: снимается ФИКСИРОВАННЫЙ список окна 8.1 (см. ниже), а не разбор
-# журнала построчно; журнал установки читается ДО удаления каталогов и служит
-# предусловием и источником факта про учётки.
+# КАТАЛОГИ: снимается ФИКСИРОВАННЫЙ список (см. ниже), а не разбор журнала
+# построчно; журнал установки читается ДО удаления каталогов и служит
+# предусловием и источником факта про учётки. Список покрывает всё, что создаёт
+# установщик (решение архитектора 30.12.2026), кроме двух замороженных владельцем
+# позиций: каталог config с config\ngrok-policy.yml и ngrok\ngrok.exe не
+# снимаются, их остаток документируется в прогоне.
+# ПРОВЕРКА: сообщение «чисто» печатается только после проверки обещанных позиций
+# (службы, каталоги снятого списка, учётки), поэтому при остатках оно не звучит.
 # ВАЖНО про pplx_svc: в его профиле лежит хранилище (.agentsecrets). Удаление
 # учётки без удаления профиля оставит данные без доступа. Учётки удаляются
 # только со сверкой журнала; pplx_svc дополнительно требует -ForceAccounts.
@@ -24,6 +29,8 @@ Import-Module (Join-Path $installerDir 'common.psm1') -Force
 Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
 
 $exitCode = 0
+$dirsRemoved = @()
+$accountsRemoved = @()
 
 # Предусловия: администратор, журнал установки, nssm.
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -73,11 +80,25 @@ if (-not $KeepState) {
         'releases\python', 'releases\node', 'releases\nssm', 'releases\installer',
         'releases\agentsecrets-cli', 'releases\prefect-venv',
         'state\install', 'state\ops', 'state\backup', 'state\prefect-home',
-        'catalog', 'bin', 'tools'
+        'catalog', 'bin', 'tools',
+        # Остальное, что создаёт установщик: без этого второй цикл видит остатки
+        # первого (база хранилища, блобы DPAPI, профиль узла, собранные venv).
+        'releases\as-server-src', 'releases\as-venv', 'releases\mcp-proxy-venv',
+        'releases\opencode', 'releases\opencode-mcp', 'releases\pgsql',
+        'state\secrets', 'state\pgsql-data', 'state\perpl-profil-uzla.json',
+        'logs'
     )
     foreach ($rel in $dirs) {
         $p = Join-Path $Root $rel
-        if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+        if (-not (Test-Path $p)) { continue }
+        try {
+            # ErrorAction Stop: неудача удаления должна попасть в предупреждение,
+            # а не остаться молчаливой при общем Continue.
+            Remove-Item $p -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "каталог ${rel}: $($_.Exception.Message)"
+        }
+        $dirsRemoved += $rel
     }
 }
 
@@ -98,6 +119,7 @@ if (-not $KeepAccounts) {
             }
             if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
                 Remove-LocalUser -Name $n
+                $accountsRemoved += $n
                 if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
                     Write-Warning "учётка $n не удалилась"
                     $exitCode = 2
@@ -111,10 +133,26 @@ if (-not $KeepAccounts) {
 try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } catch { }
 [Environment]::SetEnvironmentVariable('NGROK_AUTHTOKEN', $null, 'Machine')
 
-Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
+# 5. Проверка чистоты по позициям, которые удаление обещает: службы стека,
+#    каталоги снятого списка, учётки, снятые на шаге 3. Раньше сообщение
+#    печаталось до проверки и каталоги с учётками не проверялись вовсе, поэтому
+#    «чисто» могло звучать при остатках.
+$problems = @()
 $left = @((Get-Service | Where-Object { $_.Name -match '^perpl-|^AgentSecrets' }))
+if ($left.Count -gt 0) { $problems += ('службы остались: ' + (($left | ForEach-Object { $_.Name }) -join ', ')) }
+$dirsLeft = @()
+foreach ($rel in $dirsRemoved) { if (Test-Path (Join-Path $Root $rel)) { $dirsLeft += $rel } }
+if ($dirsLeft.Count -gt 0) { $problems += ('каталоги остались: ' + ($dirsLeft -join ', ')) }
+$accountsLeft = @()
+foreach ($n in $accountsRemoved) { if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { $accountsLeft += $n } }
+if ($accountsLeft.Count -gt 0) { $problems += ('учётки остались: ' + ($accountsLeft -join ', ')) }
+foreach ($msg in $problems) { Write-Warning $msg }
+if ($problems.Count -gt 0) { $exitCode = 2 }
+
+Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
 Write-Host ('services_left=' + $left.Count)
+Write-Host ('dirs_left=' + $dirsLeft.Count)
+Write-Host ('accounts_left=' + $accountsLeft.Count)
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
-if ($left.Count -gt 0) { $exitCode = 2 }
 exit $exitCode

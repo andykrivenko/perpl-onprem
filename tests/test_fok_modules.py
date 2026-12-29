@@ -1374,3 +1374,185 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         self.assertEqual(events[-1]["event"], "ok")
         self.assertEqual(events[-1]["step"], "install-fok.complete", "установка не дошла до конца")
         self.assertEqual(len(made), len(orchestrator_module_list()), "отработали не все модули")
+
+
+UNINSTALL = ROOT / "installer" / "fok" / "uninstall-fok.ps1"
+
+
+def uninstall_text() -> str:
+    return UNINSTALL.read_text(encoding="utf-8-sig")
+
+
+def uninstall_dirs() -> list[str]:
+    """Пути из фиксированного списка удаления, в порядке файла."""
+    lines = uninstall_text().splitlines()
+    start = [i for i, line in enumerate(lines) if "$dirs = @(" in line][0]
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() == ")":
+            break
+        if line.strip().startswith("#"):
+            continue
+        block.append(line)
+    return re.findall(r"'([^']+)'", "\n".join(block))
+
+
+def module_root_paths() -> set[str]:
+    """Пути под корнем установки, которые модули собирают литералом.
+
+    Второй аргумент Join-Path в части модулей — переменная, такие пути сюда не
+    попадают: множество ниже — нижняя граница, а не полный перечень.
+    """
+    pattern = re.compile(r"Join-Path\s+(\$root|\$script:Root|\$Root)\s+'([^']+)'")
+    found: set[str] = set()
+    for path in sorted(MODULES.glob("*.ps1")):
+        text = path.read_text(encoding="utf-8-sig")
+        for match in pattern.finditer(text):
+            rel = match.group(2).replace("\\\\", "\\")
+            parts = rel.split("\\")
+            key = "\\".join(parts[:2]) if parts[0] in ("releases", "state") and len(parts) > 1 else parts[0]
+            found.add(key)
+    return found
+
+
+class TestUninstallCoversInstallerFootprint(unittest.TestCase):
+    """Список удаления покрывает то, что создаёт установщик.
+
+    Разбор шага 20 показал расхождение: удаление снимало тринадцать путей окна
+    8.1, а установщик создаёт больше, поэтому второй цикл видел остатки первого
+    (база хранилища, блобы DPAPI, профиль узла, собранные venv). Решение
+    архитектора 30.12.2026: снимать всё созданное, кроме замороженных владельцем
+    config\\ngrok-policy.yml и ngrok\\ngrok.exe.
+    """
+
+    ADDED = [
+        "releases\\as-server-src", "releases\\as-venv", "releases\\mcp-proxy-venv",
+        "releases\\opencode", "releases\\opencode-mcp", "releases\\pgsql",
+        "state\\secrets", "state\\pgsql-data", "state\\perpl-profil-uzla.json",
+        "logs",
+    ]
+
+    def test_list_has_twenty_three_paths_and_the_ten_added(self):
+        dirs = uninstall_dirs()
+        self.assertEqual(len(dirs), 23, dirs)
+        for rel in self.ADDED:
+            self.assertIn(rel, dirs)
+
+    def test_every_literal_module_path_is_covered(self):
+        frozen_or_parent = {"ngrok", "config", "releases", "state"}
+        uncovered = module_root_paths() - frozen_or_parent - set(uninstall_dirs())
+        self.assertEqual(uncovered, set(), f"не покрыто удалением: {sorted(uncovered)}")
+
+    def test_frozen_positions_are_not_removed(self):
+        dirs = uninstall_dirs()
+        self.assertNotIn("config", dirs)
+        self.assertNotIn("ngrok", dirs)
+        self.assertIn("config\\ngrok-policy.yml", uninstall_text())
+
+    def test_journal_is_read_before_state_install_is_deleted(self):
+        text = uninstall_text()
+        self.assertLess(text.index("$accountsOk = $false"), text.index("$dirs = @("))
+        self.assertLess(text.index("$accountsOk = $false"), text.index("Remove-Item $p -Recurse"))
+
+    def test_removal_failure_is_not_silent(self):
+        self.assertIn("Remove-Item $p -Recurse -Force -ErrorAction Stop", uninstall_text())
+        self.assertIn('Write-Warning "каталог ${rel}: $($_.Exception.Message)"', uninstall_text())
+
+    def test_clean_message_follows_the_checks(self):
+        text = uninstall_text()
+        message_at = text.index("Write-Host ('Откат завершён'")
+        for marker in ("$dirsLeft = @()", "$accountsLeft = @()", "$problems.Count -gt 0) { $exitCode = 2 }"):
+            self.assertLess(text.index(marker), message_at, marker)
+
+
+class TestUninstallCleanlinessLive(unittest.TestCase):
+    """Живой прогон удаления на временном корне: остатки ловятся, чистый итог правдив.
+
+    До правки удаление проверяло только службы, корень и ngrok.exe, а сообщение
+    печатало до проверки: прогон 30.12.2026 на временном корне оставлял каталоги
+    на диске и всё равно печатал «Откат завершён чисто» с кодом 0. После правки
+    тот же прогон с подменой Remove-Item на пустышку даёт предупреждение о
+    каталогах, dirs_left и код 2, а прогон с настоящим удалением — код 0 и
+    отсутствие каталогов на диске.
+
+    Пути с обратным слэшем (releases\\..., state\\...) на POSIX не разрешаются,
+    поэтому живьём здесь проверяются каталоги без слэша (catalog, logs); покрытие
+    остальных путей проверяет статический тест выше. Подмены: Get-Service,
+    Get-LocalUser, Remove-LocalUser и при нужде Remove-Item — на Linux этих
+    командлетов нет, без подмен скрипт до проверки чистоты не доходит.
+    """
+
+    HARNESS = """param([string]$Script,[string]$Root,[string]$JournalDir,[switch]$NoRemove,[switch]$ServiceLeft,[switch]$AccountLeft,[switch]$ForceAccounts)
+function global:Get-Service { param([string]$Name, $ErrorAction)
+    if ($ServiceLeft) { return [pscustomobject]@{ Name = $(if ($Name) { $Name } else { 'perpl-engine' }); Status = 'Stopped' } }
+    return $(if ($Name) { $null } else { @() }) }
+function global:Get-LocalUser { param([string]$Name, $ErrorAction)
+    if ($AccountLeft -and $Name) { return [pscustomobject]@{ Name = $Name } }
+    return $null }
+function global:Remove-LocalUser { param([string]$Name) }
+$global:RemoveCalls = 0
+if ($NoRemove) { function global:Remove-Item { param($Path, [switch]$Recurse, [switch]$Force, $ErrorAction) $global:RemoveCalls++ } }
+$p = @{ Root = $Root; JournalDir = $JournalDir }
+if ($ForceAccounts) { $p['ForceAccounts'] = $true }
+$out = & $Script @p *>&1
+$out | ForEach-Object { $_.ToString() }
+"REMOVECALLS=$global:RemoveCalls"
+"EXIT=$LASTEXITCODE"
+"""
+
+    def run_uninstall(self, **flags) -> tuple[str, Path]:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой прогон удаления не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-uninstall-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        root = tmp / "root"
+        root.mkdir()
+        for name in ("catalog", "logs"):
+            (root / name).mkdir()
+        journal_dir = tmp / "state"
+        journal_dir.mkdir()
+        (journal_dir / "install-journal.jsonl").write_text(
+            '{"step":"accounts","event":"ok"}\n', encoding="utf-8"
+        )
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        argv = [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(UNINSTALL),
+                "-Root", str(root), "-JournalDir", str(journal_dir)]
+        for name, value in flags.items():
+            if value:
+                argv.append("-" + name)
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
+        return proc.stdout + proc.stderr, root
+
+    def test_real_removal_reaches_a_true_clean_state(self):
+        out, root = self.run_uninstall()
+        self.assertIn("EXIT=0", out, out)
+        self.assertIn("Откат завершён чисто", out)
+        self.assertIn("dirs_left=0", out)
+        self.assertFalse((root / "catalog").exists())
+        self.assertFalse((root / "logs").exists())
+
+    def test_leftovers_are_reported_and_change_the_exit_code(self):
+        out, root = self.run_uninstall(NoRemove=True)
+        self.assertIn("EXIT=2", out, out)
+        self.assertIn("каталоги остались: catalog, logs", out)
+        self.assertIn("dirs_left=2", out)
+        self.assertIn("с замечаниями", out)
+        self.assertNotIn("Откат завершён чисто", out)
+        self.assertTrue((root / "logs").exists())
+
+    def test_leftover_service_is_reported(self):
+        out, _ = self.run_uninstall(ServiceLeft=True)
+        self.assertIn("EXIT=2", out, out)
+        self.assertIn("службы остались: perpl-engine", out)
+        self.assertIn("services_left=1", out)
+
+    def test_leftover_account_is_reported(self):
+        out, _ = self.run_uninstall(AccountLeft=True, ForceAccounts=True)
+        self.assertIn("EXIT=2", out, out)
+        self.assertIn("учётки остались: perpl_eng, perpl_svc, pplx_svc", out)
+        self.assertIn("accounts_left=3", out)
