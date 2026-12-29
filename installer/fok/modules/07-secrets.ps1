@@ -90,6 +90,63 @@ function New-PerplPrefectAuthString {
     return $value
 }
 
+function Get-PerplApiDatabaseSetting {
+    # Non-secret connection setting of the Api from the .env of the shipped
+    # sources: a database name or a role name. Secret values never travel this
+    # way. An empty result means the key is absent, and the caller falls back
+    # to the default the application itself declares (core\settings\base.py,
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$Key
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    foreach ($line in (Get-Content -LiteralPath $Path -ErrorAction Stop)) {
+        if ($line -match ('^\s*' + [regex]::Escape($Key) + '\s*=\s*(.*)$')) {
+            $value = $Matches[1].Trim()
+            $value = $value.Trim('"').Trim("'")
+            if ($value.Length -eq 0) { return $null }
+            return $value
+        }
+    }
+    return $null
+}
+
+function Assert-PerplPostgresName {
+    # Role and database names are substituted into SQL, so only safe names
+    # pass: a letter or underscore first, then letters, digits and underscores.
+    # A name that fails stops the step with the key name, never with the value.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [Parameter(Mandatory=$true)][string]$Source
+    )
+    if ($Name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        throw "unsafe PostgreSQL name from $Source`: '$Name'. Expected letters, digits and underscore only."
+    }
+    return $Name
+}
+
+function Invoke-PerplPsqlScript {
+    # psql with the script on stdin. The password lives inside the script, so a
+    # failing statement can echo it back in the psql error context: the caught
+    # message is scrubbed of the secret before it can reach a journal or a chat.
+    param(
+        [Parameter(Mandatory=$true)][string]$Psql,
+        [Parameter(Mandatory=$true)][string]$Arguments,
+        [Parameter(Mandatory=$true)][string]$Root,
+        [Parameter(Mandatory=$true)][string]$Script,
+        [int]$TimeoutSec = 120,
+        [hashtable]$Environment,
+        [string]$Secret
+    )
+    try {
+        return Invoke-PerplProcess -FilePath $Psql -Arguments $Arguments -WorkingDirectory $Root -TimeoutSec $TimeoutSec -StandardInput $Script -Environment $Environment
+    } catch {
+        $message = [string]$_.Exception.Message
+        if (-not [string]::IsNullOrEmpty($Secret)) { $message = $message.Replace($Secret, '***') }
+        throw ('psql failed: ' + $message)
+    }
+}
+
 Invoke-PerplStep -Name 'secrets' -Body {
     $root = $script:Root
     $result = @{}
@@ -188,7 +245,121 @@ Invoke-PerplStep -Name 'secrets' -Body {
         $result.api_venv = 'created'
     }
 
-    # 5) AgentSecretsApi and AgentSecretsOpaque. Their program exists only now,
+    # 5) Api database and role. Both are created here: after initdb of module 06
+    #    and before the Api service exists, because the Api has nowhere to
+    #    connect before this point. Non-secret connection parameters come from
+    #    the .env of the shipped sources when that file is present, otherwise
+    #    from the defaults the application declares itself (core\settings\base.py
+    #    checked on the node 29.12.2026: POSTGRES_DB agentsecrets, POSTGRES_USER
+    #    postgres, POSTGRES_HOST localhost, POSTGRES_PORT 5432). The role
+    #    password is generated here and stored in the vault; when the node
+    #    already has the application .env, its password is taken instead, so a
+    #    running Api keeps the credentials it starts with. The vendor reads
+    #    settings through python-decouple, whose Config.get checks os.environ
+    #    before the repository file (decouple.py lines 86-89, read on the node),
+    #    so an environment value wins over the file wherever it is provided.
+    #
+    #    psql runs as a child of the installer with the password inside the SQL
+    #    on stdin: the connection arguments never carry a secret, and the child
+    #    environment carries the password only for the verification call.
+    $psql = Join-Path $root 'releases\pgsql\bin\psql.exe'
+    if (-not (Test-Path -LiteralPath $psql)) {
+        throw "psql.exe is absent: $psql. Module 06 unpacks releases\pgsql; this is a step order fault, not a reason to skip."
+    }
+    $svc = @{}
+    foreach ($s in @($cfg.services)) { $svc[[string]$s.name] = $s }
+    $pgAccount = [string]$svc['AgentSecretsPostgres'].account
+    if ([string]::IsNullOrWhiteSpace($pgAccount)) { throw 'installer config has no account for AgentSecretsPostgres' }
+    $envFile = Join-Path $apiSrc '.env'
+    $dbName = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_DB'
+    $dbRole = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_USER'
+    $paramsSource = 'env'
+    if (-not $dbName) { $dbName = 'agentsecrets'; $paramsSource = 'defaults' }
+    if (-not $dbRole) { $dbRole = 'postgres'; $paramsSource = 'defaults' }
+    $null = Assert-PerplPostgresName -Name $dbName -Source 'POSTGRES_DB'
+    $null = Assert-PerplPostgresName -Name $dbRole -Source 'POSTGRES_USER'
+
+    # The vault value is authoritative: rotating the role password on every run
+    # would break a working Api, so a new password is generated only when the
+    # vault has none.
+    $dbPassword = Read-PerplSecretValue -Name 'POSTGRES_PASSWORD'
+    $passwordAction = 'reused'
+    if (-not $dbPassword) {
+        # A node that already carries the application .env has a password the
+        # running Api may be using right now. Taking that value keeps password
+        # authentication working instead of silently breaking it; the value goes
+        # to the vault and is never printed or journalled.
+        $dbPassword = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_PASSWORD'
+        if ($dbPassword) { $passwordAction = 'reused-from-env' }
+    }
+    if (-not $dbPassword) {
+        $bytes = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $dbPassword = [Convert]::ToBase64String($bytes)
+        $passwordAction = 'generated'
+    }
+    if ($passwordAction -ne 'reused') {
+        Write-PerplSecretValue -Name 'POSTGRES_PASSWORD' -Value $dbPassword | Out-Null
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fpBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($dbPassword))
+    $fingerprint = -join ($fpBytes[0..7] | ForEach-Object { $_.ToString('X2') })
+    $pwSql = $dbPassword.Replace("'", "''")
+    # An existing role keeps its password unless this run generated a new one:
+    # the ALTER branch exists only so a fresh vault and an old role converge.
+    if ($passwordAction -eq 'generated') {
+        $alterLine = 'ALTER ROLE "' + $dbRole + '" WITH LOGIN PASSWORD ' + "'" + $pwSql + "';"
+    } else {
+        $alterLine = 'NULL;'
+    }
+    $applySql = @'
+\set ON_ERROR_STOP on
+DO $do$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{0}') THEN
+        CREATE ROLE "{0}" LOGIN PASSWORD '{2}';
+    ELSE
+        {3}
+    END IF;
+END
+$do$;
+SELECT format('CREATE DATABASE %I OWNER %I', '{1}', '{0}')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
+\gexec
+'@ -f $dbRole, $dbName, $pwSql, $alterLine
+
+    $psqlArgs = '-X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $pgAccount + ' -d postgres'
+    # Superuser of a fresh cluster is the account that ran initdb, and initdb of
+    # module 06 runs without auth flags, so loopback is trusted. A different
+    # configuration stops here with the psql error rather than guessing a
+    # password nobody generated.
+    $probe = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 120 -Script 'SELECT current_user;'
+    $superUser = $probe.stdout.Trim()
+    if ($superUser -cne $pgAccount) { throw "psql connected as '$superUser', expected '$pgAccount'. Check pg_hba.conf and the service account of AgentSecretsPostgres." }
+    $null = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 300 -Script $applySql -Secret $dbPassword
+    $readBack = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 120 -Secret $dbPassword -Script ("SELECT 'role=' || count(*) FROM pg_roles WHERE rolname = '" + $dbRole + "';" + "`n" + "SELECT 'db=' || count(*) FROM pg_database WHERE datname = '" + $dbName + "';" + "`n")
+    $roleSeen = ($readBack.stdout -match 'role=1') -as [bool]
+    $dbSeen = ($readBack.stdout -match 'db=1') -as [bool]
+    if (-not $roleSeen) { throw "role $dbRole is absent after the create step (read-back)" }
+    if (-not $dbSeen) { throw "database $dbName is absent after the create step (read-back)" }
+    # Live proof that the role and database work: connect as the role itself.
+    # The password reaches only this child process through PGPASSWORD, never the
+    # command line and never the installer environment.
+    $roleArgs = '-X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $dbRole + ' -d ' + $dbName
+    $roleProbe = Invoke-PerplPsqlScript -Psql $psql -Arguments $roleArgs -Root $root -TimeoutSec 120 -Environment @{ 'PGPASSWORD' = $dbPassword } -Secret $dbPassword -Script ('SELECT current_user || ' + "'@'" + ' || current_database();')
+    $roleConn = $roleProbe.stdout.Trim()
+    if ($roleConn -cne ($dbRole + '@' + $dbName)) { throw "role connection returned '$roleConn', expected '$dbRole@$dbName'" }
+    $result.api_database = @{
+        database = $dbName
+        role = $dbRole
+        parameters = $paramsSource
+        password = $passwordAction
+        password_length = $dbPassword.Length
+        password_fingerprint = $fingerprint
+        verified = $roleConn
+    }
+
+    # 6) AgentSecretsApi and AgentSecretsOpaque. Their program exists only now,
     # which is why module 06 leaves them out.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\ssm.exe')
     $targets = @{
@@ -211,7 +382,7 @@ Invoke-PerplStep -Name 'secrets' -Body {
     }
     $result.services_created = $created
 
-    # 6) Environment of these two services: literals now, a vault:NAME marker is
+    # 7) Environment of these two services: literals now, a vault:NAME marker is
     # reported by name only and never set here.
     $envRecords = @{}
     $vaultMarkers = @{}
@@ -241,7 +412,7 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $result.environment_records = $envRecords
     $result.vault_markers = $vaultMarkers
 
-    # 7) Start is not part of this step: the Api reads the Api database, so both
+    # 8) Start is not part of this step: the Api reads the Api database, so both
     # services start after the database role exists.
     $result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')
     return $result

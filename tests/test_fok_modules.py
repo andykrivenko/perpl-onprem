@@ -450,3 +450,34 @@ class TestSingleAccountPasswordRegistry(unittest.TestCase):
         transfer = t.split("$storedAccounts = @()", 1)[1].split("$result.account_secrets", 1)[0]
         self.assertIn("Get-PerplKnownAccountPassword", transfer)
         self.assertNotIn("Get-PerplAccountPassword", transfer)
+
+
+class TestProcessHelperCarriesSecretsSafely(unittest.TestCase):
+    """Окружение только дочернего процесса и stdin для секретов (решение 29.12.2026)."""
+
+    def helper_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Invoke-PerplProcess {", t)
+        return t.split("function Invoke-PerplProcess {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_helper_accepts_child_environment_and_stdin(self):
+        block = self.helper_block()
+        self.assertIn("[hashtable]$Environment", block)
+        self.assertIn("[string]$StandardInput", block)
+
+    def test_environment_is_set_on_the_child_only(self):
+        block = self.helper_block()
+        self.assertIn("$psi.EnvironmentVariables[[string]$key] = [string]$Environment[$key]", block)
+        self.assertNotIn("$env:", block, "окружение установщика меняться не должно")
+
+    def test_stdin_is_written_before_closing(self):
+        block = self.helper_block()
+        write_at = block.index("$p.StandardInput.Write($StandardInput)")
+        close_at = block.index("$p.StandardInput.Close()")
+        self.assertLess(write_at, close_at)
+        self.assertIn("$PSBoundParameters.ContainsKey('StandardInput')", block)
+
+    def test_timeout_message_carries_arguments_only(self):
+        block = self.helper_block()
+        self.assertIn('throw "таймаут ${TimeoutSec}s: $FilePath $Arguments"', block)
+        self.assertNotIn("$StandardInput", block.split("таймаут", 1)[1].split("\n", 1)[0])

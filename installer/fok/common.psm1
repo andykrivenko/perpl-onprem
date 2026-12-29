@@ -358,7 +358,14 @@ function Invoke-PerplProcess {
         [string]$Arguments,
         [Parameter(Mandatory=$true)][string]$WorkingDirectory,
         [int]$TimeoutSec = 300,
-        [int]$ExpectedExitCode = 0
+        [int]$ExpectedExitCode = 0,
+        # Переменные окружения ТОЛЬКО дочернего процесса: пароль подключения не
+        # попадает ни в аргументы, ни в окружение установщика, ни в журнал.
+        [hashtable]$Environment,
+        # Текст, подаваемый на stdin дочернего процесса. Секреты в SQL уходят
+        # этим путём, а не через -c, потому что аргументы видны в сообщениях
+        # таймаутов и в журналах.
+        [string]$StandardInput
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -368,11 +375,17 @@ function Invoke-PerplProcess {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $true
+    if ($Environment) {
+        foreach ($key in $Environment.Keys) {
+            $psi.EnvironmentVariables[[string]$key] = [string]$Environment[$key]
+        }
+    }
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     $out = New-Object System.Text.StringBuilder
     $err = New-Object System.Text.StringBuilder
     $null = $p.Start()
+    if ($PSBoundParameters.ContainsKey('StandardInput')) { $p.StandardInput.Write($StandardInput) }
     $p.StandardInput.Close()
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()

@@ -116,3 +116,104 @@ def test_api_start_is_deferred_until_the_database_exists():
     text = _text()
     assert "$result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')" in text
     assert "Start-PerplService" not in text, "07 не стартует службы до появления базы Api"
+
+
+def test_database_and_role_come_from_the_packaged_psql():
+    # База и роль Api создаются после initdb модуля 06 и до службы Api:
+    # psql лежит в распакованном архиве PostgreSQL пакета.
+    text = _text()
+    assert "releases\\pgsql\\bin\\psql.exe" in text
+    assert "Module 06 unpacks releases\\pgsql" in text
+    assert "Invoke-PerplPsqlScript" in text
+
+
+def test_sql_and_password_never_travel_on_the_command_line():
+    # Решение архитектора 29.12.2026: пароль не в аргументах процесса.
+    # Сценарий SQL со паролем роли уходит на stdin, пароль подключения — только
+    # в окружение дочернего процесса.
+    text = _text()
+    args_lines = [ln for ln in text.splitlines() if "$psqlArgs =" in ln or "$roleArgs =" in ln]
+    assert len(args_lines) == 2, args_lines
+    for line in args_lines:
+        assert "$dbPassword" not in line, f"пароль попал в аргументы: {line.strip()}"
+        assert "PGPASSWORD" not in line, f"пароль подключения попал в аргументы: {line.strip()}"
+    # Сценарий уходит в помощник, который подаёт его на stdin процесса.
+    assert "-Script $applySql" in text
+    assert "-StandardInput $Script -Environment $Environment" in text
+    assert "-Environment @{ 'PGPASSWORD' = $dbPassword }" in text
+    assert "'-c '" not in text, "SQL через -c запрещён"
+
+
+def test_no_temporary_file_carries_the_password():
+    # Вариант stdin (pipe) выбран вместо временного файла, поэтому удалять после
+    # прогона нечего: файлового носителя пароля в модуле нет вовсе.
+    text = _text()
+    assert "$env:TEMP" not in text
+    assert "Set-Content" in text, "Set-Content остаётся только для хранилища секретов"
+    storage = [ln for ln in text.splitlines() if "Set-Content" in ln]
+    assert all("Get-PerplSecretPath" in ln or "-LiteralPath $path" in ln for ln in storage), storage
+    # Сценарий живёт только в памяти: присваивание и передача помощнику.
+    uses = [ln.strip() for ln in text.splitlines() if "$applySql" in ln]
+    assert len(uses) == 2, uses
+
+
+def test_psql_error_output_is_scrubbed_of_the_secret():
+    # psql печатает текст упавшей инструкции, а в ней пароль роли: сообщение
+    # вычищается до того, как попасть в журнал или письмо.
+    text = _text()
+    assert "$message.Replace($Secret, '***')" in text
+    assert "throw ('psql failed: ' + $message)" in text
+
+
+def test_role_password_is_reused_and_never_rotated_silently():
+    text = _text()
+    assert "$dbPassword = Read-PerplSecretValue -Name 'POSTGRES_PASSWORD'" in text
+    assert "Write-PerplSecretValue -Name 'POSTGRES_PASSWORD'" in text
+    assert "$passwordAction = 'reused'" in text
+    assert "$passwordAction = 'reused-from-env'" in text
+    assert "$passwordAction = 'generated'" in text
+    # ALTER выдаётся только когда пароль создан заново: у существующей роли
+    # пароль не меняется молча.
+    branch = text.index("if ($passwordAction -eq 'generated') {")
+    alter_at = text.index("$alterLine = 'ALTER ROLE", branch)
+    else_at = text.index("} else {", branch)
+    assert alter_at < else_at, "ALTER должен стоять в ветке generated"
+
+
+def test_connection_parameters_follow_the_application_defaults():
+    # Значения по умолчанию сняты с core\settings\base.py на узле 29.12.2026.
+    text = _text()
+    assert "Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_DB'" in text
+    assert "Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_USER'" in text
+    assert "$dbName = 'agentsecrets'" in text
+    assert "$dbRole = 'postgres'" in text
+    assert "releases\\as-server-src" in text, "источник параметров — .env исходников в пакете"
+
+
+def test_role_and_database_names_are_validated_before_sql():
+    text = _text()
+    assert "function Assert-PerplPostgresName {" in text
+    assert "^[A-Za-z_][A-Za-z0-9_]*$" in text
+    assert "Assert-PerplPostgresName -Name $dbName" in text
+    assert "Assert-PerplPostgresName -Name $dbRole" in text
+
+
+def test_creation_is_read_back_and_the_role_connects():
+    text = _text()
+    assert "FROM pg_roles WHERE rolname = '" in text
+    assert "FROM pg_database WHERE datname = '" in text
+    assert "role $dbRole is absent after the create step (read-back)" in text
+    assert "database $dbName is absent after the create step (read-back)" in text
+    assert "SELECT current_user || " in text
+    assert "$roleConn -cne ($dbRole + '@' + $dbName)" in text
+
+
+def test_report_carries_fingerprint_not_the_password():
+    text = _text()
+    assert "password_fingerprint = $fingerprint" in text
+    assert "password = $passwordAction" in text
+    fields = text.split("$result.api_database = @{", 1)[1].split("}", 1)[0]
+    # Длина и отпечаток допустимы, само значение — нет.
+    for line in fields.splitlines():
+        assert not line.strip().endswith("= $dbPassword"), f"значение пароля в отчёте: {line.strip()}"
+    assert "$dbPassword.Length" in fields
