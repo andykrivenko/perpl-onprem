@@ -32,28 +32,56 @@ $services = @(
     'ngrok', 'perpl-heartbeat', 'perpl-limit'
 )
 
-function Get-EnvNames([string]$svc) {
-    # Только имена переменных из AppEnvironmentExtra, значения не выгружаем.
-    if (-not (Test-Path $nssm)) { return @() }
-    $raw = Convert-NssmText ((& $nssm get $svc AppEnvironmentExtra 2>$null) -join '')
-    if (-not $raw) { return @() }
+function ConvertTo-EnvNames([string[]]$lines) {
+    # Чистый разбор: только имена переменных, значения не выгружаются.
+    # Имя берётся как текст строки до первого '=', поэтому значение с '='
+    # внутри (base64-хвост вида "...=") именем стать не может. Живой дефект
+    # 29.12: прежний разбор склеивал строки через -join '' и искал шаблон
+    # '([A-Za-z_][A-Za-z0-9_]*)=' по всему снимку, из-за чего в имена попадали
+    # фрагменты значений секретов. Имя принимается только в виде
+    # ЗАГЛАВНЫЕ_И_ПОДЧЁРКИВАНИЯ: если формат вывода не позволил выделить имя,
+    # список остаётся пустым — это честный отказ, а не утечка.
     $names = @()
-    foreach ($m in [regex]::Matches($raw, '([A-Za-z_][A-Za-z0-9_]*)=')) { $names += $m.Groups[1].Value }
+    foreach ($line in @($lines)) {
+        $clean = Convert-NssmText $line
+        if (-not $clean) { continue }
+        $eq = $clean.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        $name = $clean.Substring(0, $eq).Trim()
+        if ($name -match '^[A-Z_][A-Z0-9_]*$' -and $names -notcontains $name) { $names += $name }
+    }
     return $names
 }
 
-function Get-ParamKeys([string]$svc) {
-    # AppParameters выгружаются ТОЛЬКО именами ключей и флагов, без значений:
-    # секрет может стоять отдельным аргументом после --token или --api-key,
-    # и маскирование пар не покрывает этот случай. Значения не выгружаем вовсе.
-    if (-not (Test-Path $nssm)) { return @() }
-    $raw = Convert-NssmText ((& $nssm get $svc AppParameters 2>$null) -join '')
-    if (-not $raw) { return @('<empty>') }
+function ConvertTo-ParamKeys([string[]]$lines) {
+    # Чистый разбор AppParameters: ТОЛЬКО имена ключей и флагов, без значений.
+    # Секрет может стоять отдельным аргументом после --token или --api-key,
+    # поэтому значения не выгружаются вовсе. Пары вида ИМЯ=значение разбираются
+    # по одному аргументу: имя берётся до первого '=' и принимается только в
+    # виде ЗАГЛАВНЫЕ_И_ПОДЧЁРКИВАНИЯ, чтобы хвост значения с '=' внутри не попал
+    # в имена (тот же живой дефект 29.12).
+    $raw = @($lines) -join ' '
+    if ([string]::IsNullOrWhiteSpace(($raw -replace [char]0, ''))) { return @('<empty>') }
     $keys = @()
     foreach ($m in [regex]::Matches($raw, '(--?[A-Za-z_][A-Za-z0-9_\-]*)')) { $keys += $m.Groups[1].Value }
-    foreach ($m in [regex]::Matches($raw, '([A-Za-z_][A-Za-z0-9_]*)=')) { $keys += ($m.Groups[1].Value + '=') }
+    foreach ($token in ($raw -split '\s+')) {
+        $eq = $token.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        $name = $token.Substring(0, $eq)
+        if ($name -match '^[A-Z_][A-Z0-9_]*$') { $keys += ($name + '=') }
+    }
     if ($keys.Count -eq 0) { return @('<no-keys:значения опущены>') }
     return $keys
+}
+
+function Get-EnvNames([string]$svc) {
+    if (-not (Test-Path $nssm)) { return @() }
+    return ConvertTo-EnvNames @(& $nssm get $svc AppEnvironmentExtra 2>$null)
+}
+
+function Get-ParamKeys([string]$svc) {
+    if (-not (Test-Path $nssm)) { return @() }
+    return ConvertTo-ParamKeys @(& $nssm get $svc AppParameters 2>$null)
 }
 
 function Get-NssmValue([string]$svc, [string]$key) {
