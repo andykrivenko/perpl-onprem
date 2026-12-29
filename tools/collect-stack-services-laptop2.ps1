@@ -60,8 +60,12 @@ function ConvertTo-ParamKeys([string[]]$lines) {
     # по одному аргументу: имя берётся до первого '=' и принимается только в
     # виде ЗАГЛАВНЫЕ_И_ПОДЧЁРКИВАНИЯ, чтобы хвост значения с '=' внутри не попал
     # в имена (тот же живой дефект 29.12).
-    $raw = @($lines) -join ' '
-    if ([string]::IsNullOrWhiteSpace(($raw -replace [char]0, ''))) { return @('<empty>') }
+    # nssm отдаёт значения в UTF-16LE: между символами остаются NUL, и без их
+    # вырезания шаблон флагов не совпадает вовсе (живой прогон 29.12: у служб
+    # с флагами --host/--port ключи пропали). Поэтому строка очищается тем же
+    # Convert-NssmText, что и остальные чтения nssm.
+    $raw = Convert-NssmText (@($lines) -join ' ')
+    if ([string]::IsNullOrWhiteSpace($raw)) { return @('<empty>') }
     $keys = @()
     foreach ($m in [regex]::Matches($raw, '(--?[A-Za-z_][A-Za-z0-9_\-]*)')) { $keys += $m.Groups[1].Value }
     foreach ($token in ($raw -split '\s+')) {

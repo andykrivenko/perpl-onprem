@@ -50,3 +50,13 @@ def test_param_keys_accept_only_uppercase_names():
     body = text[start:end]
     assert "'^[A-Z_][A-Z0-9_]*$'" in body
     assert "$token.IndexOf('=')" in body
+
+
+def test_param_keys_strip_nul_before_matching_flags():
+    # Живой дефект 29.12: nssm отдаёт UTF-16LE, без вырезания NUL шаблон флагов
+    # не совпадал и у служб с --host/--port ключи пропадали из снимка.
+    text = _text()
+    start = text.index("function ConvertTo-ParamKeys")
+    end = text.index("function Get-EnvNames")
+    body = text[start:end]
+    assert "Convert-NssmText (@($lines) -join ' ')" in body
