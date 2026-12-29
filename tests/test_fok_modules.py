@@ -283,7 +283,9 @@ class TestPrefectModule(unittest.TestCase):
     def test_missing_vault_wrapper_is_a_hard_stop(self):
         t = self.text()
         self.assertIn("prefect-vault\\.cmd", t)
-        self.assertIn("the carrier of this wrapper is not decided yet", t)
+        self.assertIn("module 07 creates this wrapper from the repository template", t)
+        self.assertIn("its absence at this step is a wrong step order", t)
+        self.assertNotIn("not decided yet", t)
 
     def test_services_run_cmd_exe_with_arguments_from_config(self):
         t = self.text()

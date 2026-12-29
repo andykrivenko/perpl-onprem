@@ -19,9 +19,9 @@
 #
 # Every prefect command line of the live stack goes through bin\prefect-vault.cmd,
 # the wrapper that exports the vault profile and runs the command under
-# agentsecrets env. Its carrier is not decided yet (module 07 or this module),
-# so a missing wrapper stops the step with its full path instead of being
-# silently skipped.
+# agentsecrets env. Module 07 creates that wrapper from the repository template,
+# so a missing wrapper here means the steps ran out of order and stops the step
+# with its full path instead of being silently skipped.
 #
 # Report: names, statuses, counters, versions, file paths. Values are never read
 # or printed, and secret values never reach the journal.
@@ -169,12 +169,13 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $result.prefect_version = $ver
 
     # 3) The vault wrapper is a live part of bin and every prefect command line
-    #    of the stack goes through it. Its carrier is undecided, so its absence
-    #    is a hard stop that names the file.
+    #    of the stack goes through it. Module 07 creates it from the template in
+    #    the repository, so its absence here is a wrong step order, a hard stop
+    #    that names the file.
     $wrapper = Join-Path $root 'bin\prefect-vault.cmd'
     foreach ($n in $names) {
         if (([string]$svc[$n].arguments) -match 'prefect-vault\.cmd' -and -not (Test-Path -LiteralPath $wrapper)) {
-            throw "prefect vault wrapper is absent: $wrapper. Service $n goes through it; the carrier of this wrapper is not decided yet."
+            throw "prefect vault wrapper is absent: $wrapper. Service $n goes through it; module 07 creates this wrapper from the repository template, so its absence at this step is a wrong step order."
         }
     }
     $result.vault_wrapper = (Test-Path -LiteralPath $wrapper)

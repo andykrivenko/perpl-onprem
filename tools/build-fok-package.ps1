@@ -1,7 +1,12 @@
 ﻿# build-fok-package.ps1 — сборка пакета установщика FOK (dist/fok-installer-<ts>.zip
 # + dist/bundle.lock.json). Запускается на машине сборки (laptop_2 или сессия
-# сборки), результат коммитится в репозиторий. Бинарники вендоров в пакет не
-# входят: установщик тянет их по releases/manifest.json со сверкой size+sha256.
+# сборки), результат коммитится в репозиторий. Бинарники хранилища в пакет
+# входят: они едут плоским каталогом agentsecrets-svc с описью files.json, где
+# размер и отпечаток каждого файла. Исходники API хранилища едут так же
+# обязательным носителем в as-server-src. Остальные компоненты вендоров —
+# python, node, nssm, opencode, agentsecrets-cli, keychain-auth, prefect, ngrok,
+# pgsql — в пакет не входят: установщик тянет их по releases/manifest.json со
+# сверкой size+sha256.
 #
 # powershell -ExecutionPolicy Bypass -File tools\build-fok-package.ps1
 
