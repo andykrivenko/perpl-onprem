@@ -48,6 +48,43 @@ def judge_threshold() -> float:
     except (TypeError, ValueError):
         return DEFAULT_JUDGE_THRESHOLD
     return value if 0.0 < value < 1.0 else DEFAULT_JUDGE_THRESHOLD
+
+
+# Судья на жёстком правиле: без модели, детерминированный. Порог 0.7 у языковой
+# оценки выше назначен и не откалиброван замером; этот судья от порога не зависит.
+LIVE_CODES = (200, 401, 403, 405)
+
+
+def report_problems(text: str, answer: dict) -> list:
+    """Сверить отчёт с фактом: код ответа, итог, провалы, строка ошибки."""
+    problems = []
+    def field(name):
+        found = re.search(r"^- " + name + r": (.+)$", text, re.MULTILINE)
+        return found.group(1).strip() if found else None
+    code = field("Код ответа")
+    outcome = field("Итог")
+    fails = field("Провалов подряд")
+    error = field("Ошибка")
+    if code is None or str(answer["code"]) != code:
+        problems.append("код ответа не совпал: " + str(code))
+    alive = answer["code"] in LIVE_CODES
+    expected = "канал жив" if alive else "канал не отвечает"
+    if outcome != expected:
+        problems.append("итог не соответствует коду: " + str(outcome))
+    if fails is None or fails.isdigit() is False:
+        problems.append("провалы не числом: " + str(fails))
+    elif alive and fails != "0":
+        problems.append("у живого канала провалы не ноль: " + fails)
+    elif not alive and fails == "0":
+        problems.append("у мёртвого канала провалы ноль")
+    if "error" in answer:
+        if error != answer["error"]:
+            problems.append("строка ошибки не совпала: " + str(error))
+    elif error is not None:
+        problems.append("лишняя строка ошибки: " + error)
+    return problems
+
+
 ANSWERS = {
     "alive": ({"code": 401, "realm": "Bearer"}, "канал жив", 0),
     "down": ({"code": 502, "realm": ""}, "канал не отвечает", 1),
@@ -70,6 +107,34 @@ def report_case(probe, call_flow, monkeypatch):
                   + ". Живыми считаются коды 200, 401, 403, 405.",
             actual_output=probe.REPORT.read_text(encoding="utf-8"))
     return build
+
+
+@pytest.fixture
+def report_text(probe, call_flow, monkeypatch):
+    """Отчёт модуля как текст: без DeepEval, для судьи на жёстком правиле."""
+    def build(answer):
+        monkeypatch.setattr(probe, "URL", "https://probe.example/mcp")
+        monkeypatch.setattr(probe, "probe", lambda: answer)
+        call_flow(probe.perpl_public_probe_flow)
+        return probe.REPORT.read_text(encoding="utf-8")
+    return build
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ANSWERS)
+def test_hard_rule_judge_accepts_true_report(report_text, name):
+    """Судья на жёстком правиле принимает верный отчёт по всем трём исходам."""
+    answer = ANSWERS[name][0]
+    assert report_problems(report_text(answer), answer) == []
+
+
+@pytest.mark.unit
+def test_hard_rule_judge_rejects_false_report(report_text):
+    """Тот же судья не принимает отчёт с подменённым итогом."""
+    answer = ANSWERS["down"][0]
+    text = report_text(answer).replace("канал не отвечает", "канал жив")
+    problems = report_problems(text, answer)
+    assert problems and "итог не соответствует коду" in problems[0]
 
 
 @pytest.mark.quality
