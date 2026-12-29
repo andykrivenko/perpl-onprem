@@ -1,7 +1,7 @@
 {
-  "passport_version": 1,
+  "passport_version": 2,
   "release_id": null,
-  "release_status": "UNKNOWN",
+  "release_status": "DRAFT",
   "created": "2026-12-29",
   "source": {
     "repository": "andykrivenko/perpl-onprem",
@@ -12,48 +12,66 @@
   "artifacts": [
     {
       "name": "python",
-      "version": null,
-      "version_status": "pending-verify",
-      "source_url": null,
+      "version": "3.13.17",
+      "version_status": "locked",
+      "source_url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe",
       "size_bytes": null,
       "sha256": null,
-      "note": "Интерпретатор для venv Prefect: версия берётся с рабочего стека узла живой пробой, до неё значение не выдумывается."
+      "note": "Версия из манифеста, установщик python.org: python-3.13.17-amd64.exe, 29941280 байт, sha256 5DA012101BA2E17113A9A1CD901E9CE1441086F2B7ECB5DE06EC94163899A190. Размер и отпечаток установленного интерпретатора в манифесте пусты до первого замера на площадке, поэтому здесь null: сверка идёт по версии и по отпечатку архива. На laptop_2 стоит переносимая сборка 3.13.18, отклонение записано долгом D38."
     },
     {
       "name": "node",
       "version": "22.24.0",
-      "version_status": "pending-verify",
+      "version_status": "locked",
       "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
-      "size_bytes": null,
-      "sha256": null,
-      "note": "Дистрибутив node-v22.24.0-win-x64; размер и отпечаток снимаются при выпуске."
+      "size_bytes": 87428936,
+      "sha256": "F691BE7921D1E32D13307F3ED4EF16958D2EA36B69586C5A51043CBD220CA825",
+      "note": "size_bytes и sha256 описывают установленный node.exe. Архив node-v22.24.0-win-x64.zip — 35732120 байт, sha256 4263B6F719B291CEEC663D4416100E745429F3981E76EB97D362409E635E3366, сверен 29.12.2026 с официальным SHASUMS256.txt, распаковка даёт каталог node-v22.24.0-win-x64."
     },
     {
       "name": "nssm",
       "version": "2.24",
-      "version_status": "pending-verify",
+      "version_status": "locked",
       "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/nssm.exe",
       "size_bytes": 331264,
       "sha256": "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97",
-      "note": "Отпечаток уже снят, живая сверка версии на узле ещё не сделана."
+      "note": "Бинарь выложен в GitHub Releases binaries-v1 из tools\\nssm.exe; size_bytes и sha256 сняты с этого файла, проверка Get-FileHash на установке обязательна."
     },
     {
       "name": "opencode",
-      "version": null,
-      "version_status": "pending-verify",
-      "source_url": null,
-      "size_bytes": null,
-      "sha256": null,
-      "note": "Версия и источник снимаются с рабочего стека узла живой пробой."
+      "version": "2.6.4",
+      "version_status": "locked",
+      "source_url": "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-windows-x64.zip",
+      "size_bytes": 272583048,
+      "sha256": "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7",
+      "note": "Версия снята живой пробой opencode.exe --version на laptop_2 29.12.2026; size_bytes и sha256 описывают установленный opencode.exe. Архив opencode-windows-x64.zip — 130741810 байт, sha256 7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760, внутри ровно один opencode.exe, оба отпечатка сверены живой загрузкой 29.12.2026."
     },
     {
       "name": "agentsecrets-cli",
       "version": "3.4.0",
       "version_status": "locked",
-      "source_url": null,
+      "source_url": "https://registry.npmjs.org/@the-17/agentsecrets/-/agentsecrets-3.4.0.tgz",
       "size_bytes": 17632256,
       "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
-      "note": "Отпечаток снят живой пробой 26.12.2026. Прямого дистрибутива вендор не публикует: артефакт копируется из закрытого источника владельца при локах манифеста."
+      "note": "Прямого дистрибутива вендор не публикует. size_bytes и sha256 — опись базового бинаря laptop_2 от 26.12.2026, а не условие установки: на FOK пакет ставится на месте из npm @the-17/agentsecrets@3.4.0 с проверкой integrity tarball по записи реестра npm."
+    },
+    {
+      "name": "opencode-mcp",
+      "version": "4.0.0",
+      "version_status": "locked",
+      "source_url": "https://registry.npmjs.org/opencode-mcp/-/opencode-mcp-4.0.0.tgz",
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Готового бинаря нет: ставится на месте из npm opencode-mcp@4.0.0 с проверкой integrity tarball. npm shasum dbd7044b82603c137b8e35a5e7598cd212be4418 — это sha1-сумма npm, а не sha256, поэтому поле sha256 пусто."
+    },
+    {
+      "name": "mcp-proxy",
+      "version": "0.15.2",
+      "version_status": "locked",
+      "source_url": "https://files.pythonhosted.org/packages/90/9b/01a42a124b19597a69c3aef562d152c25cf942e0d243a3577c87d7306d63/mcp_proxy-0.15.2-py3-none-any.whl",
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Готового бинаря нет: собирается venv из пина mcp-proxy==0.15.2, транзитивные зависимости разрешаются при установке. Колесо PyPI 0.15.2 — 41414 байт, sha256 2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2; в манифесте оно записано полями pypi_wheel_*, поэтому size_bytes и sha256 паспорта пусты."
     },
     {
       "name": "keychain-auth",
@@ -62,31 +80,40 @@
       "source_url": null,
       "size_bytes": null,
       "sha256": null,
-      "note": "Версия подтверждена живым вердиктом doctor 26.12.2026; отпечаток файла не снимался."
+      "note": "Поставляется пакетом: agentsecrets-svc\\keychain-auth.exe с описью agentsecrets-svc\\files.json, отпечаток сверяет модуль 06 при установке. Вендор дистрибутив не публикует, поэтому source_url, size_bytes и sha256 пусты; версия 4.1.0 получена живым вердиктом doctor --check-only на laptop_2 26.12.2026."
     },
     {
       "name": "prefect",
-      "version": null,
-      "version_status": "pending-verify",
+      "version": "3.9.8",
+      "version_status": "locked",
       "source_url": "pypi",
-      "size_bytes": null,
-      "sha256": null,
-      "note": "Пакет ставится с PyPI в venv Prefect; версия равна рабочему стеку узла и снимается живой пробой."
+      "size_bytes": 108348,
+      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1",
+      "note": "pip-пакет ставится в releases\\prefect-venv с PyPI, версия равна prod-стеку laptop_2. В манифесте адрес источника записан строкой pypi, а size_bytes и sha256 перенесены в паспорт из манифеста без пересчёта."
     },
     {
       "name": "ngrok",
-      "version": null,
-      "version_status": "pending-verify",
-      "source_url": null,
-      "size_bytes": 32714056,
+      "version": "3.39.11-msix-stable",
+      "version_status": "locked",
+      "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
+      "size_bytes": 33266688,
+      "sha256": "6CCA51C969E13AD038A608B015000815135A3148CE4BB6A6F63C8AA536198E16",
+      "note": "size_bytes и sha256 — живой замер ngrok.exe на laptop_2 29.12.2026; архив ngrok-v3-stable-windows-amd64.zip — 12326476 байт, sha256 B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7. Версия записана как 3.39.11-msix-stable по манифесту; прежнее значение размера 32714056 расходилось с живым замером."
+    },
+    {
+      "name": "pgsql",
+      "version": "17.2",
+      "version_status": "locked",
+      "source_url": "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip",
+      "size_bytes": null,
       "sha256": null,
-      "note": "Размер снят инвентаризацией 26.12.2026, отпечаток файла ещё не снят. Архив для установки: 12326476 байт, sha256 B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7."
+      "note": "Официальный архив бинарников EnterpriseDB для Windows x64: 311277532 байта, sha256 115EB69FA92430F162BDDA2ECED073B60FED538715FB3A19CE0BB8C2D8738D01, отпечаток снят с этого адреса дважды независимо 29.12.2026. Размер и отпечаток установленного дерева в манифесте пусты, поэтому здесь null."
     }
   ],
   "policy": {
-    "verify": "Размер и sha256 обязательны для каждого поставляемого артефакта; несовпадение отпечатка — блокер выпуска.",
-    "unknown_rule": "UNKNOWN, STALE и INCOMPLETE не засчитываются как PASS.",
-    "no_node_values": "В паспорте нет значений узла: роли, SID учётных записей, пути, порты и кратность процессов живут в профиле узла."
+    "verify": "Значения переносятся из releases/manifest.json без пересчёта: version, version_status, size_bytes и sha256 берутся из одноимённых полей записи манифеста. Если поле манифеста пусто, в паспорте стоит null, а отпечаток архива, tarball или колеса указан в note. source_url берётся из поля source_url манифеста, а при его пустоте — из адреса приобретения: archive_url, npm_tarball или pypi_wheel_url.",
+    "unknown_rule": "null в version означает, что версия не подтверждена живой пробой; null в size_bytes или sha256 означает, что значение не снято либо источник его не публикует. Подставлять расчётное или чужое значение запрещено.",
+    "no_node_values": "Значения узла — роли, SID учётных записей, пути, порты, кратность процессов — в паспорт не попадают, они живут в профиле узла. Значений секретов в паспорте нет: только имена и отпечатки артефактов."
   },
-  "notes": "Источник версий и отпечатков — releases/manifest.json. Значения null означают, что версия или отпечаток ещё не подтверждены живой пробой на узле, и подставлять вместо них предположение нельзя. release_id и release_status меняются только вместе с выпуском первого тега: до него release_id равен null, а release_status равен UNKNOWN. Паспорт держит только поставляемые артефакты и не дублирует параметры узла — дубль параметра сам является дефектом."
+  "notes": "Паспорт собран из releases/manifest.json с отпечатком B63AC4298005B5C4A7E9EB9B7D59012C678BAB26091D0BFA3E0573FA0D094B02 по замку releases/manifest.lock.json, locked 2026-12-29T19:15:09Z. release_id остаётся null: тег релиза не выпущен, а отпечаток коммита нельзя записать в тот же коммит. Версия документа 1.0.0 несла преимущественно pending-verify значения и не опиралась на замок манифеста; версия 2.0.0 заполнена по манифесту и замку."
 }
