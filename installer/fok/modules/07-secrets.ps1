@@ -258,18 +258,19 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $result.external_machine = $externalMachine
 
     # 3c) OPAQUE sidecar secrets. The vendor sidecar refuses to run without
-    #     both values and never generates key material itself: a record
+    #     both values and never generates key material when it starts: a record
     #     enrolled under one key set cannot authenticate under another, and the
     #     OPRF key must be a ristretto255 scalar, so arbitrary bytes are
     #     refused. The token is free-form, random 32 bytes in base64, and this
-    #     module generates it when the store has none. The key material can be
-    #     produced only by the vendor binary, which does not travel in the
-    #     package, so that value is the owner's: it comes from the process
-    #     environment of this run, goes to the store whole, and a value already
-    #     in the store is reused as is. An absent value is reported by name and
-    #     stops later at its vault marker, which names it: a sidecar started
-    #     without key material is a dead service, not a degraded one. Report
-    #     and journal carry names, lengths and fingerprints only.
+    #     module generates it when the store has none. Key material resolves in
+    #     three steps: a value already in the store is reused as is; a value in
+    #     the process environment of this run is the owner's delivery, which
+    #     stays an override for carrying accounts from a previous host;
+    #     otherwise the packaged vendor binary generates it once with
+    #     -print-keys, which prints sk:pk:oprf to stdout, writes no files and
+    #     needs no Go toolchain. The output stays in memory, is checked for the
+    #     documented form before it reaches the store and is stored whole. The
+    #     report carries the action, length and a fingerprint, never the value.
     $opaque = @{}
     $tokenName = 'OPAQUE_SIDECAR_TOKEN'
     $tokenExisting = Read-PerplSecretValue -Name $tokenName
@@ -283,31 +284,33 @@ Invoke-PerplStep -Name 'secrets' -Body {
         $opaque[$tokenName] = @{ action = 'generated'; length = $tokenValue.Length }
     }
     $materialName = 'OPAQUE_SERVER_KEY_MATERIAL'
-    $materialAbsent = @()
     $materialValue = Read-PerplSecretValue -Name $materialName
     $materialAction = 'reused'
     if (-not $materialValue) {
         $materialValue = [Environment]::GetEnvironmentVariable($materialName, 'Process')
-        $materialAction = 'from-environment'
+        $materialAction = 'owner-delivered'
     }
     if ([string]::IsNullOrWhiteSpace($materialValue)) {
-        $materialAction = 'absent'
-        $materialAbsent = @($materialName)
-    } else {
-        # Vendor format: one line, sk:pk:oprf, three base64 fields.
-        if ($materialValue -notmatch '^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$') {
-            throw 'OPAQUE_SERVER_KEY_MATERIAL is not in the documented sk:pk:oprf form: three base64 fields separated by colons. The sidecar refuses arbitrary bytes, so the value is rejected before it reaches the store.'
+        $sidecarExe = Join-Path $root 'bin\opaque-sidecar.exe'
+        if (-not (Test-Path -LiteralPath $sidecarExe)) {
+            throw "opaque-sidecar.exe is absent: $sidecarExe. Module 06 places it from the package inventory; a package without it is a build fault, not a reason to skip key material."
         }
-        if ($materialAction -ne 'reused') {
-            Write-PerplSecretValue -Name $materialName -Value $materialValue | Out-Null
-        }
-        $materialSha = [System.Security.Cryptography.SHA256]::Create()
-        $materialFpBytes = $materialSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($materialValue))
-        $materialFp = -join ($materialFpBytes[0..7] | ForEach-Object { $_.ToString('X2') })
-        $opaque[$materialName] = @{ action = $materialAction; length = $materialValue.Length; fingerprint = $materialFp }
+        $generated = Invoke-PerplProcess -FilePath $sidecarExe -Arguments '-print-keys' -WorkingDirectory $root -TimeoutSec 120
+        $materialValue = $generated.stdout.Trim()
+        $materialAction = 'generated'
     }
+    # Vendor format: one line, sk:pk:oprf, three base64 fields.
+    if ($materialValue -notmatch '^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$') {
+        throw 'OPAQUE_SERVER_KEY_MATERIAL is not in the documented sk:pk:oprf form: three base64 fields separated by colons. The sidecar refuses arbitrary bytes, so the value is rejected before it reaches the store.'
+    }
+    if ($materialAction -ne 'reused') {
+        Write-PerplSecretValue -Name $materialName -Value $materialValue | Out-Null
+    }
+    $materialSha = [System.Security.Cryptography.SHA256]::Create()
+    $materialFpBytes = $materialSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($materialValue))
+    $materialFp = -join ($materialFpBytes[0..7] | ForEach-Object { $_.ToString('X2') })
+    $opaque[$materialName] = @{ action = $materialAction; length = $materialValue.Length; fingerprint = $materialFp }
     $result.opaque_secrets = $opaque
-    $result.opaque_absent = $materialAbsent
 
     # 4) Api sources and virtual environment. The sources travel in the package
     # as an inventoried catalog; the venv is built here from their pinned

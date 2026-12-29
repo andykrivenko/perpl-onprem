@@ -155,34 +155,46 @@ def test_opaque_token_is_generated_when_the_store_has_none():
     assert "$opaque[$tokenName] = @{ action = 'reused'; length = $tokenExisting.Length }" in text
 
 
-def test_opaque_key_material_is_reused_and_never_invented():
+def test_opaque_key_material_resolution_order_store_owner_generation():
     text = _text()
     # Материал ключей — скаляр ristretto255: вендорский тест запрещает
-    # произвольные байты, поэтому своего генератора в модуле нет. Значение
-    # берётся из хранилища, а при отсутствии — от владельца через окружение.
+    # произвольные байты, поэтому своего генератора в модуле нет. Порядок
+    # разрешения: хранилище (переиспользование) -> окружение процесса
+    # (явная доставка владельцем) -> однократный вызов -print-keys упакованного
+    # бинарника.
     assert "$materialName = 'OPAQUE_SERVER_KEY_MATERIAL'" in text
     assert "$materialValue = Read-PerplSecretValue -Name $materialName" in text
     assert "[Environment]::GetEnvironmentVariable($materialName, 'Process')" in text
-    assert "$materialAction = 'from-environment'" in text
+    assert "$materialAction = 'owner-delivered'" in text
+    assert "$materialAction = 'generated'" in text
     assert "ToBase64String($material" not in text
+    store = text.index("$materialValue = Read-PerplSecretValue -Name $materialName")
+    owner = text.index("[Environment]::GetEnvironmentVariable($materialName, 'Process')")
+    generate = text.index("Invoke-PerplProcess -FilePath $sidecarExe -Arguments '-print-keys'")
+    assert store < owner < generate
 
 
-def test_opaque_key_material_format_is_checked_before_it_reaches_the_store():
+def test_opaque_key_material_is_generated_by_the_packaged_binary():
     text = _text()
-    # Формат вендора: одна строка sk:pk:oprf из трёх base64-полей.
-    assert "sk:pk:oprf" in text
-    assert "^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$" in text
-    assert "rejected before it reaches the store" in text
-    # В отчёт идут имя, длина и отпечаток, значение не печатается.
-    assert "fingerprint = $materialFp" in text
+    # Единственный штатный генератор материала — сам бинарник вендора: он
+    # печатает sk:pk:oprf в stdout, файлов не пишет и Go не требует. Вывод
+    # остаётся в памяти, проверяется на форму до записи в хранилище.
+    assert "$sidecarExe = Join-Path $root 'bin\\opaque-sidecar.exe'" in text
+    assert "'-print-keys'" in text
+    assert "$materialValue = $generated.stdout.Trim()" in text
+    generate = text.index("Invoke-PerplProcess -FilePath $sidecarExe")
+    check = text.index("^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$")
+    store = text.index("Write-PerplSecretValue -Name $materialName -Value $materialValue")
+    assert generate < check < store
 
 
-def test_absent_opaque_key_material_is_named_not_silently_started():
+def test_absent_opaque_key_material_is_generated_not_left_blocking():
     text = _text()
-    # Отсутствие материала не выдумывается: имя уходит в отчёт, а маркер
-    # vault:OPAQUE_SERVER_KEY_MATERIAL останавливает шаг с именем секрета.
-    assert "$materialAbsent = @($materialName)" in text
-    assert "$result.opaque_absent = $materialAbsent" in text
+    # Отсутствие владельца больше не блокирует свежую установку: материал
+    # генерируется упакованным бинарником и пишется в хранилище.
+    assert "$materialAction = 'generated'" in text
+    assert "$result.opaque_absent" not in text
+    assert "$materialAbsent" not in text
 
 
 def test_vault_markers_are_resolved_from_the_store_by_name_only():

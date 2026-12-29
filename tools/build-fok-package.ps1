@@ -13,7 +13,9 @@
 param(
     [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)),
     [string]$VaultBin = 'C:\Users\pplx_svc\.agentsecrets\bin',
-    [string]$AsServerSrc = 'C:\Perpl_onprem\releases\as-server-src'
+    [string]$AsServerSrc = 'C:\Perpl_onprem\releases\as-server-src',
+    [string]$OpaqueSidecar = 'C:\Perpl_onprem\bin\opaque-sidecar.exe',
+    [string]$ServicesLock = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -93,6 +95,40 @@ if (Test-Path $VaultBin) {
     Write-Host ("ВНИМАНИЕ: каталог бинарников хранилища не найден: " + $VaultBin + " - пакет собран БЕЗ бинарников хранилища, модулю 06 ставить нечего")
 }
 
+# opaque-sidecar.exe — закреплённый бинарник вендора из живого стека. В каталоге
+# бинарников хранилища его нет, а без него модуль 06 останавливает свежую
+# установку: служба AgentSecretsOpaque без своего бинарника не ставится.
+# Источник по умолчанию — bin живого стека на машине сборки; размер и sha256
+# сверяются с замком служб стека (stack-services-lock.json) ДО копирования.
+# Отсутствие источника и расхождение отпечатка — ошибка сборки, а не
+# предупреждение. Файл едет тем же механизмом, что и бинарники хранилища:
+# плоский каталог agentsecrets-svc рядом с описью files.json, по которой модуль
+# 06 сверяет файл и кладёт его в bin стека, откуда его запускает модуль 07.
+$opaqueName = 'opaque-sidecar.exe'
+$lockPath = $ServicesLock
+if ([string]::IsNullOrWhiteSpace($lockPath)) { $lockPath = Join-Path $RepoRoot 'installer\fok\stack-services-lock.json' }
+if (-not (Test-Path -LiteralPath $lockPath)) { throw "нет замка служб стека: $lockPath" }
+$lockDoc = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
+$lockEntry = $null
+foreach ($b in @($lockDoc.bin_files)) {
+    if ([string]$b.name -eq $opaqueName) { $lockEntry = $b }
+}
+if (-not $lockEntry) { throw "в замке служб стека нет записи $opaqueName : $lockPath" }
+if (-not (Test-Path -LiteralPath $OpaqueSidecar)) {
+    throw "нет бинарника $opaqueName : $OpaqueSidecar - без него модуль 06 останавливает свежую установку"
+}
+$opaqueSize = (Get-Item -LiteralPath $OpaqueSidecar).Length
+$opaqueHash = (Get-FileHash -LiteralPath $OpaqueSidecar -Algorithm SHA256).Hash
+$wantSize = [long]$lockEntry.size
+$wantHash = ([string]$lockEntry.sha256).ToUpper()
+if ($opaqueSize -ne $wantSize -or $opaqueHash -ne $wantHash) {
+    throw ("$opaqueName не совпадает с замком служб стека: размер " + $opaqueSize + " против " + $wantSize + ", sha256 " + $opaqueHash + " против " + $wantHash + ". Сборка остановлена до копирования.")
+}
+$vaultFiles += @{ name = $opaqueName; size = $opaqueSize; sha256 = $opaqueHash; origin = $OpaqueSidecar }
+$items += @{ src = ("agentsecrets-svc\" + $opaqueName); dst = ("agentsecrets-svc\" + $opaqueName); from = $OpaqueSidecar }
+$opaqueStatus = 'included'
+Write-Host ("бинарник opaque-sidecar.exe сверен с замком служб стека: " + $opaqueSize + " " + $opaqueHash)
+
 # Исходники API хранилища — обязательный носитель пакета (дизайн, раздел 4,
 # пункт 6): venv непереносим между путями, поэтому модуль 07 строит его на узле
 # из этих исходников. Дерево едет рядом с описью as-server-src\files.json.
@@ -138,6 +174,7 @@ if ($vaultFiles.Count -gt 0) {
     $inventory = [ordered]@{
         generated_by = 'tools/build-fok-package.ps1'
         source = $VaultBin
+        opaque_sidecar_source = $OpaqueSidecar
         files = @($vaultFiles)
     }
     $inventory | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $invDir 'files.json') -Encoding UTF8
@@ -183,6 +220,10 @@ $lock = [ordered]@{
     agentsecrets_svc_status = $vaultStatus
     agentsecrets_svc_source = $VaultBin
     agentsecrets_svc_files = @($vaultFiles)
+    opaque_sidecar_status = $opaqueStatus
+    opaque_sidecar_source = $OpaqueSidecar
+    opaque_sidecar_size = $opaqueSize
+    opaque_sidecar_sha256 = $opaqueHash
     as_server_src_status = $asStatus
     as_server_src_source = $AsServerSrc
     as_server_src_files = @($asInventory)
@@ -193,6 +234,7 @@ $lock | ConvertTo-Json | Set-Content -Path (Join-Path $dist 'bundle.lock.json') 
 Remove-Item $staging -Recurse -Force
 Write-Host "пакет собран: $bundlePath"
 Write-Host ("бинарники хранилища: " + $vaultStatus + ", файлов " + $vaultFiles.Count)
+Write-Host ("opaque-sidecar.exe: " + $opaqueStatus + ", " + $opaqueSize + " " + $opaqueHash)
 Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"

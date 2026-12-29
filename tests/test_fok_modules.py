@@ -427,6 +427,40 @@ class TestPackageCarriers(unittest.TestCase):
         self.assertIn(r"'^\.env($|\.)'", t)
         self.assertIn(".env.example", t)
 
+    def test_builder_takes_opaque_sidecar_from_live_stack_bin(self):
+        # Решение архитектора 29.12.2026: opaque-sidecar.exe входит в пакет из
+        # bin живого стека, путь задаётся параметром, а ожидаемые размер и
+        # отпечаток берутся из замка служб стека.
+        t = self.builder()
+        self.assertIn("[string]$OpaqueSidecar = 'C:\\Perpl_onprem\\bin\\opaque-sidecar.exe'", t)
+        self.assertIn("[string]$ServicesLock = ''", t)
+        self.assertIn(r"'installer\fok\stack-services-lock.json'", t)
+        self.assertIn("$lockDoc = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json", t)
+
+    def test_builder_stops_when_opaque_sidecar_source_is_absent(self):
+        # Отсутствие источника — ошибка сборки, а не предупреждение, и она
+        # срабатывает до чтения размера и до записи в опись.
+        t = self.builder()
+        missing = 'throw "нет бинарника $opaqueName'
+        self.assertIn(missing, t)
+        self.assertLess(t.index("if (-not (Test-Path -LiteralPath $OpaqueSidecar))"), t.index("$opaqueSize = (Get-Item"))
+        self.assertLess(t.index(missing), t.index("$vaultFiles += @{ name = $opaqueName"))
+
+    def test_builder_stops_on_opaque_sidecar_fingerprint_mismatch(self):
+        # Расхождение размера или отпечатка останавливает сборку до копирования.
+        t = self.builder()
+        self.assertIn("if ($opaqueSize -ne $wantSize -or $opaqueHash -ne $wantHash)", t)
+        self.assertIn("Сборка остановлена до копирования", t)
+        self.assertLess(t.index("if ($opaqueSize -ne $wantSize"), t.index("$vaultFiles += @{ name = $opaqueName"))
+
+    def test_builder_puts_verified_opaque_sidecar_into_vault_inventory(self):
+        # Совпадение с замком: файл едет в agentsecrets-svc и попадает в опись
+        # пакета тем же механизмом, что и бинарники хранилища.
+        t = self.builder()
+        self.assertIn("$vaultFiles += @{ name = $opaqueName; size = $opaqueSize; sha256 = $opaqueHash; origin = $OpaqueSidecar }", t)
+        self.assertIn('("agentsecrets-svc\\" + $opaqueName)', t)
+        self.assertIn("opaque_sidecar_status = $opaqueStatus", t)
+
 
 class TestSingleAccountPasswordRegistry(unittest.TestCase):
     """Один реестр паролей учёток в common.psm1 (шаг 9 плана установщика).
@@ -460,7 +494,6 @@ class TestSingleAccountPasswordRegistry(unittest.TestCase):
         transfer = t.split("$storedAccounts = @()", 1)[1].split("$result.account_secrets", 1)[0]
         self.assertIn("Get-PerplKnownAccountPassword", transfer)
         self.assertNotIn("Get-PerplAccountPassword", transfer)
-
 
 class TestProcessHelperCarriesSecretsSafely(unittest.TestCase):
     """Окружение только дочернего процесса и stdin для секретов (решение 29.12.2026)."""
