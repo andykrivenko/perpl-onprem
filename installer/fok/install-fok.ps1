@@ -136,9 +136,25 @@ $modules = @(
     'modules\90-acceptance.ps1'
 )
 
+# Предполётный проход: наличие всех модулей проверяется до первого шага. Проверка
+# внутри цикла ниже для этого не годится: модули до пропуска уже отработали бы,
+# а Fail-BeforeStart откат не запускает, поэтому отказ оставил бы полусобранное
+# состояние без отката (находка живого прогона шага 19, сценарий «отсутствие
+# компонентов пакета»).
+$missing = @()
+foreach ($mod in $modules) {
+    if (-not (Test-Path (Join-Path $installerDir $mod))) { $missing += $mod }
+}
+if ($missing.Count -gt 0) {
+    Fail-BeforeStart ("модули не найдены: " + ($missing -join ', '))
+}
+
 foreach ($mod in $modules) {
     $path = Join-Path $installerDir $mod
     if (-not (Test-Path $path)) {
+        # Гонка между предполётным проходом и запуском: откатываем уже сделанное,
+        # иначе отказ сам создаёт полусобранное состояние.
+        if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
         Fail-BeforeStart "модуль не найден: $mod"
     }
     try {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -1251,3 +1252,125 @@ class TestPreconditionRefusalsBeforeFirstStep(unittest.TestCase):
             t.index(". $path"),
             "модуль запускается раньше проверки своего наличия",
         )
+
+
+def orchestrator_module_list() -> list[str]:
+    """Имена модулей из списка оркестратора, в порядке исполнения."""
+    lines = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig").splitlines()
+    start = [i for i, line in enumerate(lines) if "$modules = @(" in line][0]
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() == ")":
+            break
+        block.append(line)
+    return re.findall(r"'modules\\([^']+)'", "\n".join(block))
+
+
+class TestModulePreflightRefusalLive(unittest.TestCase):
+    """Живой прогон оркестратора на временном пакете с подставными модулями.
+
+    Шаг 19 плана, сценарий «отсутствие компонентов пакета». До правки отсутствие
+    модуля в середине списка давало полусобранное состояние без отката: живой
+    прогон 30.12.2026 на пакете без modules\\03-node.ps1 дал start и ok для трёх
+    первых модулей, три созданных файла на месте, затем fail preconditions и ни
+    одной записи rollback. После правки отказ приходит до первого шага.
+
+    Пакет временный: оркестратор, common.psm1 и валидатор берутся из репозитория,
+    конфигурация и манифест — минимальные, модули — подставные, они только пишут
+    файл-свидетель и регистрируют его удаление как откат. Проверяются обе стороны:
+    пакет без модуля (отказ до шагов) и полный пакет (установка доходит до конца).
+    """
+
+    INSTALLER = ROOT / "installer" / "fok"
+
+    STUB = """# probe stub module {ident}
+Invoke-PerplStep -Name 'stub-{ident}' -Body {{
+    $m = Join-Path $env:PROBE_DIR 'made-{ident}.txt'
+    [System.IO.File]::WriteAllText($m, 'made by {ident}')
+    Register-PerplRollback -Undo {{ param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} -UndoArgs @($m)
+    return @{{ made = $m }}
+}}
+"""
+
+    def build_package(self, tmp: Path, missing: str | None) -> Path:
+        """Собирает временный пакет установщика; возвращает его корень."""
+        pkg = tmp / "pkg"
+        for name in ("install-fok.ps1", "common.psm1", "config-validate.ps1"):
+            (pkg).mkdir(parents=True, exist_ok=True)
+            (pkg / name).write_bytes((self.INSTALLER / name).read_bytes())
+        (pkg / "config").mkdir(parents=True, exist_ok=True)
+        for name in ("schema.json", "example.json"):
+            data = (ROOT / "config" / name).read_bytes()
+            (pkg / "config" / name).write_bytes(data)
+            if os.name != "nt":
+                # Оркестратор собирает путь как config\\schema.json: на Windows это тот
+                # же файл, на POSIX обратный слэш — часть имени. Кладём копию с таким
+                # именем, чтобы прогон шёл по той же ветке кода, что и на FOK.
+                (pkg / ("config\\" + name)).write_bytes(data)
+        (pkg / "releases").mkdir(parents=True, exist_ok=True)
+        (pkg / "releases" / "manifest.json").write_text(
+            json.dumps({"manifest_version": 1, "created": "2026-12-30", "description": "probe stub", "entries": {}}),
+            encoding="utf-8",
+        )
+        (pkg / "modules").mkdir(parents=True, exist_ok=True)
+        for name in orchestrator_module_list():
+            if name == missing:
+                continue
+            ident = re.sub(r"[^0-9a-z]+", "-", Path(name).stem).strip("-")
+            (pkg / "modules" / name).write_text(self.STUB.format(ident=ident), encoding="ascii")
+        return pkg
+
+    def run_installer(self, missing: str | None = None) -> tuple[list[dict], list[str]]:
+        """Запускает оркестратор на временном пакете; возвращает журнал и файлы-свидетели."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой прогон оркестратора не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-preflight-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        pkg = self.build_package(tmp, missing)
+        journal_dir = tmp / "state"
+        made = tmp / "made"
+        made.mkdir()
+        script = (
+            "function global:Get-NetTCPConnection { param([int]$LocalPort,[string]$State) return @() }\n"
+            f". '{pkg / 'install-fok.ps1'}' -Root 'C:\\Perpl_onprem' -JournalDir '{journal_dir}' "
+            f"-ConfigPath '{pkg / 'config' / 'example.json'}'\n"
+        )
+        env = dict(os.environ)
+        env["PROBE_DIR"] = str(made)
+        subprocess.run(
+            [pwsh, "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+            env=env,
+        )
+        journal_path = journal_dir / "install-journal.jsonl"
+        events = []
+        if journal_path.exists():
+            for line in journal_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    events.append(json.loads(line))
+        return events, sorted(p.name for p in made.iterdir())
+
+    def test_missing_module_refuses_before_any_step_and_leaves_nothing(self):
+        events, made = self.run_installer(missing="03-node.ps1")
+        fails = [e for e in events if e["event"] == "fail"]
+        self.assertEqual(len(fails), 1, f"ожидался один отказ, журнал: {events}")
+        self.assertEqual(fails[0]["step"], "preconditions", "отказ обязан быть предусловием")
+        self.assertIn("модули не найдены", fails[0]["data"]["error"])
+        self.assertIn("modules\\03-node.ps1", fails[0]["data"]["error"])
+        steps = [e for e in events if str(e["step"]).startswith("stub-")]
+        self.assertEqual(steps, [], "до отказа не должен отработать ни один модуль")
+        self.assertEqual(made, [], "отказ предусловия не должен оставлять созданных файлов")
+
+    def test_full_package_installs_to_the_end(self):
+        events, made = self.run_installer(missing=None)
+        self.assertEqual([e for e in events if e["event"] == "fail"], [], "полный пакет не должен падать")
+        self.assertEqual(events[-1]["event"], "ok")
+        self.assertEqual(events[-1]["step"], "install-fok.complete", "установка не дошла до конца")
+        self.assertEqual(len(made), len(orchestrator_module_list()), "отработали не все модули")
