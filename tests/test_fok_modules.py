@@ -483,6 +483,51 @@ class TestBridgeModule(unittest.TestCase):
         self.assertNotIn("function Wait-PerplHttpAnswer", module_text("09-bridge.ps1"))
 
 
+class TestHeartbeatIsADeployment(unittest.TestCase):
+    """Решение 29.12.2026: сердцебиение — деплоймент планировщика, не служба NSSM."""
+
+    def design(self) -> str:
+        return (ROOT / "docs" / "perpl-etap8-ustanovshchik-fok.md").read_text(encoding="utf-8")
+
+    def test_design_names_the_deployment_and_eight_services(self):
+        t = self.design()
+        self.assertIn("деплоймент планировщика perpl-heartbeat", t)
+        self.assertIn("служб в установщике восемь", t)
+        self.assertNotIn("perpl-heartbeat на FOK — служба NSSM", t)
+        self.assertIn("Версия 1.3.9.", t)
+
+    def test_design_gives_the_reason_with_proof(self):
+        t = self.design()
+        self.assertIn("вторым писателем", t)
+        self.assertIn("E1037988D96D0165", t)
+        self.assertIn("842 байта", t)
+
+    def test_checklist_md_line_is_closed_to_fact(self):
+        t = (ROOT / "installer" / "fok" / "acceptance-8.2-checklist.md").read_text(encoding="utf-8")
+        self.assertIn("perpl-heartbeat: закрыто решением", t)
+        self.assertNotIn("добавить при написании модуля 08", t)
+
+    def test_checklist_json_matches(self):
+        d = json.loads((ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json").read_text(encoding="utf-8"))
+        services = [x["name"] for x in d["criteria"][0]["services"]]
+        self.assertEqual(len(services), 8)
+        self.assertNotIn("perpl-heartbeat", services)
+        self.assertIn("восьми служб", d["criteria"][0]["what"])
+        self.assertIn("восьми службам", d["criteria"][1]["what"])
+        item = [u for u in d["deferred_updates"] if u["item"] == "perpl-heartbeat"][0]
+        self.assertEqual(item["status"], "закрыто решением архитектора")
+        self.assertIn("деплоймент perpl-heartbeat", item["action"])
+
+    def test_uninstall_does_not_remove_a_heartbeat_service(self):
+        t = (ROOT / "installer" / "fok" / "uninstall-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertNotIn("perpl-heartbeat", t)
+
+    def test_watchdog_comment_sends_heartbeat_to_the_catalog_step(self):
+        t = module_text("10-watchdogs.ps1")
+        self.assertIn("деплоймент планировщика", t)
+        self.assertNotIn("регистрируется модулем 08", t)
+
+
 class TestPackageCarriers(unittest.TestCase):
     """Пакет обязан нести requirements и дерево исходников API хранилища."""
 

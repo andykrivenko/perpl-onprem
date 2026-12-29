@@ -1,7 +1,7 @@
 ﻿# 10-watchdogs.ps1 — сторож стека FOK: служба perpl-watchdog-fok (NSSM, от perpl_svc),
 # крутит tools\watchdog-fok.ps1. Никаких задач планировщика и ничего от SYSTEM.
-# Сердцебиение (perpl-heartbeat) регистрируется модулем 08 вместе с prefect-деплоями —
-# с самого старта, долг laptop_2 не переносится.
+# Сердцебиение (perpl-heartbeat) — не служба и не дело этого модуля: метку пишет
+# деплоймент планировщика, он регистрируется на шаге задач каталога (дизайн 1.3.9).
 
 Invoke-PerplStep -Name 'watchdogs' -Body {
     $nssm = Get-PerplNssm -NssmPath (Join-Path $script:Root 'releases\nssm\nssm.exe')
