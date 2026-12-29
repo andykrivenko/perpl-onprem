@@ -32,7 +32,7 @@
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.0.0 | 2026-12-26 | 9938 | 4064B35127F59752 |
 | perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.2 | 2026-12-29 | 57501 | 96A6F3A8620C467C |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
-| perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.1.0 | 2026-12-28 | 20684 | BDAF87A96B265A5E |
+| perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.1.1 | 2026-12-29 | 23393 | 818BA750B567F028 |
 | perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-22 | 15598 | DDE4CB26DE93D9D4 |
 | perpl-laptop2-params-baseline | perpl-laptop2-params-baseline | 1.8.0 | 2026-12-29 | 17418 | 7639525A782B4629 |
 | perpl-matrica-zavisimostei-sluzhb | Матрица зависимостей критичных служб стека Perpl_onprem | 1.5.1 | 2026-12-29 | 15776 | F70ABA28ECA59620 |
