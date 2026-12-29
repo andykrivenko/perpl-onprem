@@ -40,21 +40,61 @@
       "sha256": "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97"
     },
     "opencode": {
-      "version": "1.4.4",
+      "version": "2.6.4",
       "version_status": "locked",
-      "note": "версия и источник снимаются с laptop_2 (perpl-engine / start-opencode.cmd)",
+      "note": "версия снята живой пробой opencode.exe --version на laptop_2 29.12.2026 и равна v2.6.4. Прежнее значение 1.4.4 было взято из свойств файла opencode.exe, а не из живой пробы, и оказалось неверным: свойство версии файла не равно версии CLI. Источник ошибки устранён правилом: версия компонента снимается только живой пробой. Архив и установленный бинарь сверены живой загрузкой 29.12.2026: архив 130741810 байт с sha256 7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760, внутри ровно один файл opencode.exe 272583048 байт с sha256 4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7. size_bytes и sha256 описывают установленный opencode.exe",
       "source_url": null,
       "size_bytes": 272583048,
-      "sha256": "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7"
+      "sha256": "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7",
+      "archive_url": "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-windows-x64.zip",
+      "archive_size_bytes": 130741810,
+      "archive_sha256": "7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760"
     },
     "agentsecrets-cli": {
       "version": "3.4.0",
       "version_status": "locked",
-      "note": "базовый бинарь laptop_2, sha256 снят живой пробой 26.12.2026; на FOK кладётся в releases\\agentsecrets-cli",
+      "note": "на FOK ставится на месте из npm в releases\\agentsecrets-cli потребляющим модулем 09-engine, как venv ставится по requirements: пакет @the-17/agentsecrets@3.4.0, tarball и integrity закреплены ниже и сверяются по записи integrity в package-lock.json установки. Прежняя пара size_bytes и sha256 снята живой пробой 26.12.2026 с базового бинаря laptop_2 и остаётся описью того файла, а не условием установки",
       "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
       "size_bytes": 17632256,
       "source_url": null,
-      "note_source": "не публикуется вендором как прямой дистрибутив — копируется из закрытого источника владельца при локах манифеста"
+      "note_source": "прямого дистрибутива вендор не публикует; npm-пакет публикуется и берётся снимком из реестра npm",
+      "npm_package": "@the-17/agentsecrets",
+      "npm_tarball": "https://registry.npmjs.org/@the-17/agentsecrets/-/agentsecrets-3.4.0.tgz",
+      "npm_integrity": "sha512-cZqHKyBbMAIwSoYTR7HzwirGWkRLC0VLAz082hPKaLr5CczgH7S8Apl8aJ7zDMaKbjU5pJf6Zo8r77UMnme0Qg==",
+      "npm_shasum": "5546793304fc7c5ccad3018bc71e79b0dbdffb8d",
+      "inputs_path": "requirements\\package.json",
+      "inputs_size_bytes": 291,
+      "inputs_sha256": "1420255C07C2D1930E73DD79B3F67CC74C0A8012679F93D8A0D557DA4A906ED1"
+    },
+    "opencode-mcp": {
+      "version": "4.0.0",
+      "version_status": "locked",
+      "note": "ставится на месте из npm в releases\\opencode-mcp потребляющим модулем 09-bridge, как venv ставится по requirements. Пакет opencode-mcp@4.0.0, tarball и integrity закреплены ниже; integrity сверяется по записи в package-lock.json установки. Прежнее значение sha256 в manifests\\components.json оказалось sha1-суммой npm, а не sha256: реестр npm на 29.12.2026 отдаёт shasum dbd7044b82603c137b8e35a5e7598cd212be4418 и integrity sha512-s/zuOaxBfk7GvtZsf/AmyW1wpiDZcHdoOeChG9poUqPO16sE1snGoRWShRlz1SIxAI47lMDtuIamIzZdq7StRQ==",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null,
+      "npm_package": "opencode-mcp",
+      "npm_tarball": "https://registry.npmjs.org/opencode-mcp/-/opencode-mcp-4.0.0.tgz",
+      "npm_integrity": "sha512-s/zuOaxBfk7GvtZsf/AmyW1wpiDZcHdoOeChG9poUqPO16sE1snGoRWShRlz1SIxAI47lMDtuIamIzZdq7StRQ==",
+      "npm_shasum": "dbd7044b82603c137b8e35a5e7598cd212be4418",
+      "inputs_path": "requirements\\package.json",
+      "inputs_size_bytes": 291,
+      "inputs_sha256": "1420255C07C2D1930E73DD79B3F67CC74C0A8012679F93D8A0D557DA4A906ED1"
+    },
+    "mcp-proxy": {
+      "version": "0.15.2",
+      "version_status": "locked",
+      "note": "ставится на месте в releases\\mcp-proxy-venv потребляющим модулем 09-bridge: venv из базового интерпретатора модуля 02 и пина mcp-proxy==0.15.2 из requirements\\mcp-proxy.txt. Закреплён только верхний пин, транзитивные зависимости разрешаются в момент установки, поэтому собранный CLI проверяется на версию после pip install. Колесо PyPI 0.15.2 закреплено размером и sha256 с реестра PyPI на 29.12.2026",
+      "source_url": null,
+      "size_bytes": null,
+      "sha256": null,
+      "pypi_package": "mcp-proxy",
+      "pypi_wheel_url": "https://files.pythonhosted.org/packages/90/9b/01a42a124b19597a69c3aef562d152c25cf942e0d243a3577c87d7306d63/mcp_proxy-0.15.2-py3-none-any.whl",
+      "pypi_wheel_size_bytes": 41414,
+      "pypi_wheel_sha256": "2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2",
+      "inputs_path": "requirements\\mcp-proxy.txt",
+      "inputs_size_bytes": 232,
+      "inputs_sha256": "BE3D0363A966400F96C9DD9B7A1B6202D99851C5C315854F39B93E91BCBA2C17"
     },
     "keychain-auth": {
       "version": "4.1.0",

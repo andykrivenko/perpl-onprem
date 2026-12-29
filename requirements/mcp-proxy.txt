@@ -1,0 +1,4 @@
+# Pins for releases\mcp-proxy-venv, built on site by module 09-bridge.
+# Top-level pin only: transitive dependencies resolve at install time, so the
+# built CLI is checked for the pinned version after pip install.
+mcp-proxy==0.15.2

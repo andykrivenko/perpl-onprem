@@ -1,0 +1,9 @@
+{
+  "name": "perpl-npm-pins",
+  "private": true,
+  "description": "Pinned npm inputs for releases\\agentsecrets-cli and releases\\opencode-mcp, installed on site by modules 09-engine and 09-bridge.",
+  "dependencies": {
+    "@the-17/agentsecrets": "3.4.0",
+    "opencode-mcp": "4.0.0"
+  }
+}

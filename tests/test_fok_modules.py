@@ -820,3 +820,100 @@ class TestInstallWiring(unittest.TestCase):
     def test_stale_wiring_note_is_gone(self):
         t = self.installer_text()
         self.assertNotIn("в массив проводки они не входят", t)
+
+
+class TestSupplyFromPinnedInputs(unittest.TestCase):
+    """Снабжение из закреплённых входов: пины манифеста, файлы пинов, сборка на месте."""
+
+    def entry(self, name: str) -> dict:
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        return manifest["entries"][name]
+
+    def test_pin_inputs_match_their_fingerprints(self):
+        for name in ("agentsecrets-cli", "opencode-mcp", "mcp-proxy"):
+            e = self.entry(name)
+            path = ROOT / e["inputs_path"].replace("\\", "/")
+            raw = path.read_bytes()
+            self.assertEqual(len(raw), e["inputs_size_bytes"], name)
+            self.assertEqual(hashlib.sha256(raw).hexdigest().upper(), e["inputs_sha256"], name)
+
+    def test_pin_inputs_carry_the_manifest_versions(self):
+        pins = json.loads((ROOT / "requirements" / "package.json").read_text(encoding="utf-8"))
+        deps = pins["dependencies"]
+        self.assertEqual(deps["@the-17/agentsecrets"], self.entry("agentsecrets-cli")["version"])
+        self.assertEqual(deps["opencode-mcp"], self.entry("opencode-mcp")["version"])
+        req = (ROOT / "requirements" / "mcp-proxy.txt").read_text(encoding="utf-8")
+        self.assertIn("mcp-proxy==" + self.entry("mcp-proxy")["version"], req)
+
+    def test_opencode_is_pinned_to_the_verified_archive(self):
+        e = self.entry("opencode")
+        self.assertEqual(e["version"], "2.6.4")
+        self.assertEqual(e["archive_url"], "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-windows-x64.zip")
+        self.assertEqual(e["archive_size_bytes"], 130741810)
+        self.assertEqual(e["archive_sha256"], "7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760")
+        self.assertEqual(e["size_bytes"], 272583048)
+        self.assertEqual(e["sha256"], "4731E1EBAA0BD111C0BC746C0E1336606F438A83A06D9AB727B8402810793EF7")
+        self.assertIn("--version", e["note"])
+        self.assertIn("1.4.4", e["note"])
+
+    def test_agentsecrets_cli_is_pinned_to_npm_integrity(self):
+        e = self.entry("agentsecrets-cli")
+        self.assertEqual(e["npm_package"], "@the-17/agentsecrets")
+        self.assertEqual(e["npm_tarball"], "https://registry.npmjs.org/@the-17/agentsecrets/-/agentsecrets-3.4.0.tgz")
+        self.assertEqual(e["npm_integrity"], "sha512-cZqHKyBbMAIwSoYTR7HzwirGWkRLC0VLAz082hPKaLr5CczgH7S8Apl8aJ7zDMaKbjU5pJf6Zo8r77UMnme0Qg==")
+
+    def test_opencode_mcp_is_pinned_to_npm_integrity(self):
+        e = self.entry("opencode-mcp")
+        self.assertEqual(e["version"], "4.0.0")
+        self.assertEqual(e["npm_package"], "opencode-mcp")
+        self.assertEqual(e["npm_integrity"], "sha512-s/zuOaxBfk7GvtZsf/AmyW1wpiDZcHdoOeChG9poUqPO16sE1snGoRWShRlz1SIxAI47lMDtuIamIzZdq7StRQ==")
+        self.assertEqual(e["npm_shasum"], "dbd7044b82603c137b8e35a5e7598cd212be4418")
+
+    def test_mcp_proxy_is_pinned_to_the_pypi_wheel(self):
+        e = self.entry("mcp-proxy")
+        self.assertEqual(e["version"], "0.15.2")
+        self.assertEqual(e["pypi_wheel_size_bytes"], 41414)
+        self.assertEqual(e["pypi_wheel_sha256"], "2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2")
+        self.assertTrue(e["pypi_wheel_url"].startswith("https://files.pythonhosted.org/packages/"))
+
+    def test_engine_supplies_the_binary_from_the_pinned_archive(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("Assert-PerplArchiveEntry -Entry $e -Name 'opencode'", t)
+        self.assertIn("$e.archive_url", t)
+        self.assertIn("$e.archive_size_bytes", t)
+        self.assertIn("$e.archive_sha256", t)
+        self.assertIn("Expand-Archive", t)
+        self.assertIn("opencode.exe is absent in the archive", t)
+        self.assertIn("opencode.exe from the archive does not match the manifest", t)
+        self.assertIn("Register-PerplRollback", t)
+        self.assertLess(t.index("Expand-Archive"), t.index("Install-PerplCmdService"))
+
+    def test_engine_installs_agentsecrets_cli_from_the_npm_pin(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("$m.manifest.entries.'agentsecrets-cli'", t)
+        self.assertIn("Assert-PerplPinEntry -Entry $cliEntry -Name 'agentsecrets-cli'", t)
+        self.assertIn("Get-PerplJsonPin", t)
+        self.assertIn("Install-PerplNpmTree", t)
+        self.assertLess(t.index("Install-PerplNpmTree"), t.index("Install-PerplCmdService"))
+
+    def test_bridge_builds_the_proxy_venv_from_the_pinned_requirements(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("$m.manifest.entries.'mcp-proxy'", t)
+        self.assertIn("Assert-PerplPinnedInput -Root $root -Entry $proxyEntry -Name 'mcp-proxy'", t)
+        self.assertIn("Get-PerplPinnedVersion -RequirementsPath $proxyReq -Package 'mcp-proxy'", t)
+        self.assertIn("-m pip install", t)
+        self.assertIn("mcp_proxy-", t)
+        self.assertLess(t.index("-m pip install"), t.index("Install-PerplCmdService"))
+
+    def test_bridge_installs_opencode_mcp_from_the_npm_pin(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("$m.manifest.entries.'opencode-mcp'", t)
+        self.assertIn("Assert-PerplPinEntry -Entry $mcpEntry -Name 'opencode-mcp'", t)
+        self.assertIn("Install-PerplNpmTree", t)
+        self.assertLess(t.index("Install-PerplNpmTree"), t.index("Install-PerplCmdService"))
+
+    def test_common_defines_and_exports_the_pin_helpers(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        for fn in ("Assert-PerplPinEntry", "Assert-PerplPinnedInput", "Get-PerplJsonPin", "Install-PerplNpmTree"):
+            self.assertIn("function " + fn + " {", t)
+            self.assertIn(fn, t.split("Export-ModuleMember -Function")[1])

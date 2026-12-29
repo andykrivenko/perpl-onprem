@@ -479,6 +479,123 @@ function Assert-PerplManifestEntry {
     }
 }
 
+function Assert-PerplPinEntry {
+    # Проверка записи манифеста для компонента, который собирается НА МЕСТЕ из
+    # закреплённых входов (venv по requirements, npm по package.json). Пара
+    # size+sha256 установленного бинарника тут не нужна: отпечаток несёт сам
+    # вход, и он же сверяется до сборки.
+    param(
+        [Parameter(Mandatory=$true)][object]$Entry,
+        [Parameter(Mandatory=$true)][string]$Name
+    )
+    if (-not $Entry) { throw "в манифесте нет записи '$Name'" }
+    foreach ($f in @('version', 'inputs_path', 'inputs_size_bytes', 'inputs_sha256')) {
+        $v = $null
+        if ($Entry.PSObject.Properties[$f]) { $v = $Entry.$f }
+        if ([string]::IsNullOrWhiteSpace([string]$v)) { throw "манифест '$Name': поле $f не заполнено" }
+    }
+}
+
+function Assert-PerplPinnedInput {
+    # Вход сборки сверяется с манифестом до запуска pip или npm: подменённый
+    # requirements или package.json останавливает шаг, а не ставит другое.
+    param(
+        [Parameter(Mandatory=$true)][string]$Root,
+        [Parameter(Mandatory=$true)][object]$Entry,
+        [Parameter(Mandatory=$true)][string]$Name
+    )
+    $rel = [string]$Entry.inputs_path
+    if ([string]::IsNullOrWhiteSpace($rel)) { throw "манифест '$Name': поле inputs_path не заполнено" }
+    $path = Join-Path $Root $rel
+    if (-not (Test-Path -LiteralPath $path)) { throw "вход сборки '$Name' отсутствует: $path" }
+    $len = (Get-Item -LiteralPath $path).Length
+    if ($len -ne [long]$Entry.inputs_size_bytes) {
+        throw "вход сборки '$Name' не совпал с манифестом: $path размер $len, в манифесте $($Entry.inputs_size_bytes)"
+    }
+    $h = Get-PerplFileHash -Path $path
+    if ($h -ne ([string]$Entry.inputs_sha256).ToUpper()) {
+        throw "вход сборки '$Name' не совпал с манифестом: $path sha256 $h"
+    }
+    return $path
+}
+
+function Get-PerplJsonPin {
+    # Ровно один точный пин пакета в package.json, или жёсткая остановка.
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$Package
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { throw "файл пинов отсутствует: $Path" }
+    $j = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $dep = $null
+    if ($j.PSObject.Properties['dependencies']) { $dep = $j.dependencies }
+    if (-not $dep) { throw "файл пинов $Path без раздела dependencies" }
+    $v = $null
+    if ($dep.PSObject.Properties[$Package]) { $v = [string]$dep.$Package }
+    if ([string]::IsNullOrWhiteSpace($v)) { throw "файл пинов $Path не закрепляет $Package" }
+    if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "файл пинов $Path закрепляет $Package как '$v', нужна точная версия" }
+    return $v
+}
+
+function Install-PerplNpmTree {
+    # Установка npm-пакета НА МЕСТЕ с криптографической сверкой: tarball
+    # скачивается npm pack, sha512 считается по файлу и сравнивается с
+    # integrity реестра, и только потом ставится из проверенного tarball.
+    # Integrity реестра — единственный отпечаток, который вендор публикует,
+    # поэтому проверка идёт по нему, а не по выдуманной сумме каталога.
+    param(
+        [Parameter(Mandatory=$true)][string]$NodeExe,
+        [Parameter(Mandatory=$true)][string]$Prefix,
+        [Parameter(Mandatory=$true)][string]$Package,
+        [Parameter(Mandatory=$true)][string]$Version,
+        [Parameter(Mandatory=$true)][string]$Integrity,
+        [Parameter(Mandatory=$true)][string]$MarkerPath,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory,
+        [int]$TimeoutSec = 1800
+    )
+    if ([string]::IsNullOrWhiteSpace($Integrity) -or -not $Integrity.StartsWith('sha512-')) {
+        throw "npm integrity пакета $Package должен быть sha512"
+    }
+    if (-not (Test-Path -LiteralPath $NodeExe)) { throw "node отсутствует: $NodeExe" }
+    $nodeDir = Split-Path -Parent $NodeExe
+    $npmCli = Join-Path $nodeDir 'node_modules\npm\bin\npm-cli.js'
+    if (-not (Test-Path -LiteralPath $npmCli)) { throw "npm cli отсутствует: $npmCli" }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('perpl-npm-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    $tgzName = ''
+    $actual = ''
+    try {
+        $spec = $Package + '@' + $Version
+        $packArgs = '"' + $npmCli + '" pack ' + $spec + ' --pack-destination "' + $tmp + '" --silent'
+        $r = Invoke-PerplProcess -FilePath $NodeExe -Arguments $packArgs -WorkingDirectory $tmp -TimeoutSec $TimeoutSec
+        $line = @($r.stdout -split "`n" | Where-Object { $_ -match '\.tgz$' })
+        if ($line.Count -lt 1) { throw "npm pack не дал tarball для $spec" }
+        $tgzName = ([string]$line[$line.Count - 1]).Trim()
+        $tgz = Join-Path $tmp $tgzName
+        if (-not (Test-Path -LiteralPath $tgz)) { throw "tarball npm отсутствует: $tgz" }
+        $sha512 = [System.Security.Cryptography.SHA512]::Create()
+        $stream = [System.IO.File]::OpenRead($tgz)
+        try { $digest = $sha512.ComputeHash($stream) } finally { $stream.Close() }
+        $actual = 'sha512-' + [Convert]::ToBase64String($digest)
+        if ($actual -cne $Integrity) {
+            throw "integrity tarball $spec не совпал: в реестре $Integrity, у файла $actual"
+        }
+        New-Item -ItemType Directory -Path $Prefix -Force | Out-Null
+        $installArgs = '"' + $npmCli + '" install --prefix "' + $Prefix + '" --no-audit --no-fund "' + $tgz + '"'
+        $null = Invoke-PerplProcess -FilePath $NodeExe -Arguments $installArgs -WorkingDirectory $tmp -TimeoutSec $TimeoutSec
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not (Test-Path -LiteralPath $MarkerPath)) {
+        throw "npm-пакет $Package@$Version установлен без своего файла: $MarkerPath"
+    }
+    $pkgJson = Join-Path $Prefix ('node_modules\' + $Package + '\package.json')
+    if (-not (Test-Path -LiteralPath $pkgJson)) { throw "метаданные установленного пакета отсутствуют: $pkgJson" }
+    $installed = [string]((Get-Content -LiteralPath $pkgJson -Raw | ConvertFrom-Json).version)
+    if ($installed -ne $Version) { throw "установлена версия $Package $installed, закреплена $Version" }
+    return @{ package = $Package; version = $installed; tarball = $tgzName; integrity = $actual }
+}
+
 function Set-PerplNssmEnvironment {
     # Окружение службы NSSM ставится одной записью AppEnvironmentExtra.
     # Чтение и обратное чтение nssm идут в UTF-16: без смены кодировки вывод
@@ -560,4 +677,5 @@ Export-ModuleMember -Function `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
-    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry
+    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
+    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree

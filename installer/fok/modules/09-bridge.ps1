@@ -49,6 +49,87 @@ Invoke-PerplStep -Name 'bridge' -Body {
     }
     $result.wrapper = $wrapper
 
+    # 2) mcp-proxy venv, built at place from the pinned requirements the way the
+    #    prefect venv is built: a venv is not portable between paths, so the
+    #    package carries none. The pin file is proven by its own fingerprint
+    #    before pip runs, and the built venv is then proven to carry the pinned
+    #    version, so a requirement that silently resolved elsewhere stops here.
+    $proxyEntry = $m.manifest.entries.'mcp-proxy'
+    Assert-PerplPinEntry -Entry $proxyEntry -Name 'mcp-proxy'
+    $proxyReq = Assert-PerplPinnedInput -Root $root -Entry $proxyEntry -Name 'mcp-proxy'
+    $proxyPin = Get-PerplPinnedVersion -RequirementsPath $proxyReq -Package 'mcp-proxy'
+    if ($proxyPin -ne [string]$proxyEntry.version) {
+        throw "pinned input $proxyReq gives mcp-proxy $proxyPin, the manifest entry says $($proxyEntry.version)"
+    }
+    $proxyVenv = Join-Path $root 'releases\mcp-proxy-venv'
+    $proxy = Join-Path $proxyVenv 'Scripts\mcp-proxy.exe'
+    $proxyState = 'present'
+    if (-not (Test-Path -LiteralPath $proxy)) {
+        $basePy = Join-Path $root 'releases\python\python.exe'
+        if (-not (Test-Path -LiteralPath $basePy)) {
+            throw "base interpreter is absent: $basePy. Module 02 provisions releases\python; this is a step order fault, not a reason to skip."
+        }
+        $null = Invoke-PerplProcess -FilePath $basePy -Arguments ('-m venv "' + $proxyVenv + '"') -WorkingDirectory $root -TimeoutSec 900
+        $venvPy = Join-Path $proxyVenv 'Scripts\python.exe'
+        if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($proxyVenv)
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $proxyReq + '"'
+        $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
+        if (-not (Test-Path -LiteralPath $proxy)) { throw "mcp-proxy.exe did not appear after pip install: $proxy" }
+        $proxyState = 'created'
+    }
+    $proxyDist = Join-Path $proxyVenv ('Lib\site-packages\mcp_proxy-' + [string]$proxyEntry.version + '.dist-info')
+    if (-not (Test-Path -LiteralPath $proxyDist)) {
+        throw "mcp-proxy venv does not carry the pinned version $($proxyEntry.version): $proxyDist is absent"
+    }
+    $result.mcp_proxy_state = $proxyState
+
+    # 3) opencode-mcp node package, installed at place from the pin of
+    #    requirements\package.json with the registry integrity proven on the
+    #    tarball before install. A package tree of another version is moved
+    #    aside into state\backup and comes back on rollback.
+    $mcpEntry = $m.manifest.entries.'opencode-mcp'
+    Assert-PerplPinEntry -Entry $mcpEntry -Name 'opencode-mcp'
+    $mcpPins = Assert-PerplPinnedInput -Root $root -Entry $mcpEntry -Name 'opencode-mcp'
+    $mcpPin = Get-PerplJsonPin -Path $mcpPins -Package ([string]$mcpEntry.npm_package)
+    if ($mcpPin -ne [string]$mcpEntry.version) {
+        throw "pinned input $mcpPins gives $($mcpEntry.npm_package) $mcpPin, the manifest entry says $($mcpEntry.version)"
+    }
+    $mcpDir = Join-Path $root 'releases\opencode-mcp'
+    $mcpIndex = Join-Path $mcpDir 'node_modules\opencode-mcp\dist\index.js'
+    $mcpPkg = Join-Path $mcpDir 'node_modules\opencode-mcp\package.json'
+    $mcpState = 'absent'
+    if (Test-Path -LiteralPath $mcpIndex) {
+        $have = ''
+        if (Test-Path -LiteralPath $mcpPkg) { $have = [string]((Get-Content -LiteralPath $mcpPkg -Raw | ConvertFrom-Json).version) }
+        if ($have -eq [string]$mcpEntry.version) {
+            $mcpState = 'present'
+        } else {
+            $bak = Join-Path (Join-Path $root 'state\backup') ('opencode-mcp-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
+            New-Item -ItemType Directory -Path $bak -Force | Out-Null
+            Move-Item -LiteralPath $mcpDir -Destination $bak -Force
+            Register-PerplRollback -Undo {
+                param($target, $backup)
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+                if ($backup -and (Test-Path -LiteralPath $backup)) { Move-Item -LiteralPath $backup -Destination $target -Force }
+            } -UndoArgs @($mcpDir, $bak)
+            $mcpState = 'replaced'
+        }
+    }
+    if ($mcpState -ne 'present') {
+        $nodeEntry = $m.manifest.entries.node
+        Assert-PerplManifestEntry -Entry $nodeEntry -Name 'node'
+        $nodeExe = Join-Path $root ('releases\node\' + [string]$nodeEntry.dist + '\node.exe')
+        if (-not (Test-Path -LiteralPath $nodeExe)) {
+            throw "node is absent: $nodeExe. Module 03 provisions it; this is a step order fault, not a reason to skip."
+        }
+        $r = Install-PerplNpmTree -NodeExe $nodeExe -Prefix $mcpDir -Package ([string]$mcpEntry.npm_package) -Version ([string]$mcpEntry.version) -Integrity ([string]$mcpEntry.npm_integrity) -MarkerPath $mcpIndex -WorkingDirectory $root
+        $result.opencode_mcp_state = $mcpState
+        $result.opencode_mcp_tarball = $r.tarball
+    } else {
+        $result.opencode_mcp_state = $mcpState
+    }
+
     # 2) Runtime parts the wrapper starts, with their full paths.
     $proxy = Join-Path $root 'releases\mcp-proxy-venv\Scripts\mcp-proxy.exe'
     if (-not (Test-Path -LiteralPath $proxy)) {
@@ -61,7 +142,7 @@ Invoke-PerplStep -Name 'bridge' -Body {
     $result.mcp_proxy = $proxy
     $result.opencode_mcp = $mcpIndex
 
-    # 3) Start order: the bridge talks to the engine on OPENCODE_BASE_URL, so the
+    # 4) Start order: the bridge talks to the engine on OPENCODE_BASE_URL, so the
     #    engine has to be running first. A missing or stopped engine is a step
     #    order fault named as such.
     $eng = Get-Service -Name 'perpl-engine' -ErrorAction SilentlyContinue
@@ -69,7 +150,7 @@ Invoke-PerplStep -Name 'bridge' -Body {
     if ($eng.Status -ne 'Running') { throw "perpl-engine is $($eng.Status): the bridge starts after the engine (design section 4 item 10)" }
     $result.engine = $eng.Status.ToString()
 
-    # 4) The service in the live shape: cmd.exe, the wrapper, restart on exit,
+    # 5) The service in the live shape: cmd.exe, the wrapper, restart on exit,
     #    logs under logs\. Install-PerplCmdService is defined by module 08 and
     #    dot-sourced into the same scope, so one implementation covers both.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
@@ -79,7 +160,7 @@ Invoke-PerplStep -Name 'bridge' -Body {
     $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $name -Arguments $arguments -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir 'nssm-bridge.out.log') -StderrLog (Join-Path $logDir 'nssm-bridge.err.log')
     $result.service_created = [bool]$r.created
 
-    # 5) Environment: the five profile variables of the live service (read back
+    # 6) Environment: the five profile variables of the live service (read back
     #    from laptop_2 on 29.12.2026, the same values as on perpl-engine) and the
     #    proxy port of the site, which is what makes the wrapper portable
     #    without editing it (design section 4 item 10).
@@ -96,7 +177,7 @@ Invoke-PerplStep -Name 'bridge' -Body {
     $result.proxy_port_env = $portVar
     $result.proxy_port = $port
 
-    # 6) Started, then proven alive with a living HTTP answer on the bridge port.
+    # 7) Started, then proven alive with a living HTTP answer on the bridge port.
     $result.started = (Start-PerplService -Name $name -TimeoutSec 240).started
     $probe = 'http://' + $bind + ':' + $port + '/mcp'
     $answer = Wait-PerplHttpAnswer -Url $probe -TimeoutSec 120
