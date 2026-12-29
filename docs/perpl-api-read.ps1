@@ -1,4 +1,4 @@
-# perpl-api-read 1.0.2
+# perpl-api-read 1.0.3
 # Read-only reader of the Prefect API on perpl-prefect (127.0.0.1:4200/api).
 # Default mode (no arguments) prints the full report: deployments with ids,
 # paths and entrypoints, run counters by state, and RUNNING runs created since
@@ -9,6 +9,13 @@
 # This script never prints the auth string; only its length is reported.
 # Auth scheme is HTTP Basic over the env auth string (Prefect form admin:pass);
 # the string is base64-encoded into the header and never printed.
+# The address from PREFECT_API_URL is never sent credentials unless it points to
+# this machine: a non-loopback host is refused before any request is made, and
+# the address itself is printed as parts, never as one full string, so a
+# userinfo or a foreign host cannot reach the report.
+# The public /health endpoint answers 200 even when auth is broken, so health is
+# reported together with a separate authenticated check, and a failed check
+# makes the run fail.
 
 $ErrorActionPreference = 'Continue'
 
@@ -18,6 +25,7 @@ $script:Base = ''
 $script:DeployCount = -1
 $script:CountOk = -1
 $script:RunCount = -1
+$script:AuthOk = $null
 
 # Report lines must reach stdout, so the Show-* functions never return values:
 # a returned value would be captured by the caller together with every line the
@@ -34,6 +42,15 @@ function Mask-Text {
     if (-not $Text) { return '' }
     if ($script:Tok.Length -ge 8) { return $Text.Replace($script:Tok, '***') }
     return $Text
+}
+
+function Test-LoopbackHost {
+    param([string]$HostName)
+    if (-not $HostName) { return $false }
+    if ($HostName -eq 'localhost') { return $true }
+    $ip = $null
+    if ([System.Net.IPAddress]::TryParse($HostName, [ref]$ip)) { return [System.Net.IPAddress]::IsLoopback($ip) }
+    return $false
 }
 
 function ConvertTo-UtcStamp {
@@ -85,13 +102,28 @@ function Invoke-Api {
     }
 }
 
-function Show-Health {
-    $r = Invoke-Api -Method 'GET' -Path '/health'
+function Show-Auth {
+    $r = Invoke-Api -Method 'POST' -Path '/flow_runs/count' -Body @{ flow_runs = @{} }
     if ($r.ok) {
-        Write-Output ('HEALTH code=200 public=yes')
+        $script:AuthOk = $true
+        Write-Output 'AUTH check=ok code=200'
         return
     }
-    Write-Output ('HEALTH code=' + $r.code + ' public=no')
+    $script:AuthOk = $false
+    Write-Output ('AUTH check=fail code=' + $r.code)
+    return
+}
+
+function Show-Health {
+    $r = Invoke-Api -Method 'GET' -Path '/health'
+    $public = 'no'
+    $code = $r.code
+    if ($r.ok) { $public = 'yes'; $code = 200 }
+    $auth = 'unknown'
+    if ($script:AuthOk -eq $true) { $auth = 'ok' }
+    if ($script:AuthOk -eq $false) { $auth = 'broken' }
+    Write-Output ('HEALTH public=' + $public + ' code=' + $code + ' auth=' + $auth)
+    if ($script:AuthOk -eq $false) { $script:Fail++ }
     return
 }
 
@@ -170,9 +202,23 @@ $script:Tok = $tok
 
 $apiUrl = $env:PREFECT_API_URL
 if (-not $apiUrl) { $apiUrl = 'http://127.0.0.1:4200/api' }
-$script:Base = $apiUrl.TrimEnd('/')
+$uri = $null
+$parsed = [uri]::TryCreate([string]$apiUrl, [System.UriKind]::Absolute, [ref]$uri)
+if (-not $parsed) {
+    Write-Output 'REJECT-URL reason=bad-url code=5'
+    exit 5
+}
+if (-not (Test-LoopbackHost $uri.Host)) {
+    Write-Output ('REJECT-URL reason=not-loopback code=5 host=' + $uri.Host.Length + ' chars')
+    exit 5
+}
+$port = [string]$uri.Port
+if ($uri.IsDefaultPort) { $port = 'default' }
+$path = $uri.AbsolutePath.TrimEnd('/')
+if (-not $path) { $path = '/' }
+$script:Base = $uri.GetLeftPart([System.UriPartial]::Path).TrimEnd('/')
 
-Write-Output ('API url=' + $script:Base + ' auth_len=' + $script:Tok.Length)
+Write-Output ('API scheme=' + $uri.Scheme + ' host=' + $uri.Host + ' port=' + $port + ' path=' + $path + ' auth_len=' + $script:Tok.Length)
 
 $verb = 'all'
 if ($args.Count -gt 0) { $verb = [string]$args[0] }
@@ -182,7 +228,7 @@ if ($allowed -notcontains $verb) {
     exit 4
 }
 
-if ($verb -eq 'all' -or $verb -eq 'health') { Show-Health }
+if ($verb -eq 'all' -or $verb -eq 'health') { Show-Auth; Show-Health }
 if ($verb -eq 'all' -or $verb -eq 'deployments') { Show-Deployments }
 if ($verb -eq 'all' -or $verb -eq 'counts') { Show-Counts }
 if ($verb -eq 'all' -or $verb -eq 'running') { Show-Running }
