@@ -1,7 +1,7 @@
 # Prefect deployment manifest — production flows in catalog/
 # Only modules with an actual @flow decorator are registered as deployments.
 name: perpl-onprem
-prefect-version: 3.0
+prefect-version: "3.0"
 
 pull:
   - prefect.deployments.steps.set_working_directory:
@@ -11,49 +11,49 @@ deployments:
   - name: cred-scan
     entrypoint: catalog/cred-scan/flow.py:cred_scan_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, security]
 
   - name: perpl-heartbeat
     entrypoint: catalog/perpl-heartbeat/flow.py:perpl_heartbeat
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, monitoring]
 
   - name: perpl-installer
     entrypoint: catalog/perpl-installer/flow.py:perpl_installer_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, install]
 
   - name: perpl-key-probe
     entrypoint: catalog/perpl-key-probe/flow.py:perpl_key_probe_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, security]
 
   - name: perpl-params-validate
     entrypoint: catalog/perpl-params-validate/flow.py:perpl_params_validate_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, params]
 
   - name: perpl-params-view
     entrypoint: catalog/perpl-params-view/flow.py:perpl_params_view_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, params]
 
   - name: perpl-public-probe
     entrypoint: catalog/perpl-public-probe/flow.py:perpl_public_probe_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, monitoring]
 
   - name: perpl-session
     entrypoint: catalog/perpl-session/flow.py:create_session_flow
     work_pool:
-      name: default
+      name: perpl-process
     tags: [prod, session]
 
 # Non-@flow catalog scripts kept in build/allowlist.txt (referenced by docs or
