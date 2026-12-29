@@ -27,6 +27,7 @@ releases/
 requirements/
 roles/
 server/
+stand/
 state/ops/
 tests/
 tools/
