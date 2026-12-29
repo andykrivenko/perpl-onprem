@@ -7,6 +7,21 @@
   "rule": "любое изменение зарегистрированного документа выпускается с поднятой версией и записью в changelog",
   "documents": [
     {
+      "id": "kontur",
+      "file": "kontur.md",
+      "title": "КОНТУР — универсальный процесс создания и допуска ИТ-продуктов",
+      "version": "1.0.0",
+      "registered": "2026-12-29",
+      "revised": "2026-12-29",
+      "size": 24995,
+      "sha256": "24AC1135410B50235C5F0E56364AE8DD4BBB6D3B1D42E08E65FCA7F9F1323785",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
+    {
       "id": "ngrok-requirements",
       "file": "ngrok-requirements.md",
       "title": "Официальные требования ngrok (для роли постоянного защищённого MCP-входа)",
