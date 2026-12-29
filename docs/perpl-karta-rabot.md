@@ -1,6 +1,6 @@
 # Карта работ стека Perpl_onprem на laptop_2
 
-Версия 1.6.19. Дата 2026-12-30. Владелец: архитектор стека.
+Версия 1.6.20. Дата 2026-12-30. Владелец: архитектор стека.
 
 Назначение: один контролируемый список всех линий работ, чтобы чек по заголовкам этапов не терял пункты. Источники: (а) нумерованные этапы плана perpl-plan-dovodki-laptop2.md, (б) все пункты раздела «Долги и открытые пункты» того же плана, (в) все документы реестра perpl-docs-registry.json. Плюс разделы живых работ за 24.12.2026 и 25.12.2026.
 
@@ -128,6 +128,7 @@
 - R-perpl-razbor-10-propuschennyh-testov / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-razbor-16-6 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-razbor-16-7 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-razbor-shag19-negativnye-ispytaniya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-razvorachivanie-servera / реестр, версия 1.0.10 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-s0-snapshot / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-sessiya-i-urovni-parametrov / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
