@@ -152,7 +152,7 @@ function Get-SddlAcl {
 # SYSTEM and Administrators: the value is the right, not the name of a group.
 function Test-WriteRight {
     param([string]$Rights)
-    foreach ($w in @('Write', 'Modify', 'FullControl', 'CreateFiles', 'AppendData', 'Delete')) {
+    foreach ($w in @('Write', 'Modify', 'FullControl', 'CreateFiles', 'AppendData', 'Delete', 'TakeOwnership', 'ChangePermissions')) {
         if ($Rights -like ('*' + $w + '*')) { return $true }
     }
     return $false

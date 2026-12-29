@@ -94,3 +94,9 @@ def test_icacls_is_called_with_an_argument_array():
     assert "& icacls.exe @icaclsArgs" in t
     assert "/inheritance:r" in t
     assert "$args = " not in t
+
+def test_write_check_covers_ownership_and_permissions_rights():
+    t = script_text()
+    line = [x for x in t.splitlines() if "foreach ($w in @(" in x][0]
+    for right in ("TakeOwnership", "ChangePermissions"):
+        assert right in line
