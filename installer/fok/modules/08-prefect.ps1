@@ -181,7 +181,7 @@ Invoke-PerplStep -Name 'prefect' -Body {
 
     # 4) Services, in the live shape: cmd.exe as the program, the command line
     #    from the installer config, restart on exit, logs under logs\.
-    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'tools\nssm.exe')
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $created = @{}

@@ -351,3 +351,46 @@ class TestManifestAndPackageFacts(unittest.TestCase):
         example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
         self.assertIn(8000, example["ports_check"])
         self.assertIn(8790, example["ports_check"])
+
+class TestNssmCanonicalPath(unittest.TestCase):
+    """Один канонический путь NSSM во всех модулях: releases\nssm\nssm.exe."""
+
+    def test_no_module_points_to_missing_tools_nssm(self):
+        offenders = []
+        for p in sorted(MODULES.glob("*.ps1")):
+            text = p.read_text(encoding="utf-8-sig")
+            if r"'tools\nssm.exe'" in text:
+                offenders.append(p.name)
+        self.assertEqual(offenders, [], r"модули ссылаются на tools\nssm.exe, которого нет в пакете")
+
+    def test_service_modules_use_releases_nssm(self):
+        for name in ("06-agentsecrets.ps1", "08-prefect.ps1", "10-watchdogs.ps1", "11-tunnel.ps1"):
+            text = module_text(name)
+            self.assertIn("Get-PerplNssm -NssmPath", text)
+            self.assertIn(r"releases\nssm\nssm.exe", text)
+
+
+class TestPackageCarriers(unittest.TestCase):
+    """Пакет обязан нести requirements и дерево исходников API хранилища."""
+
+    def builder(self) -> str:
+        return (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
+
+    def test_builder_ships_requirements_for_prefect(self):
+        t = self.builder()
+        self.assertIn("$reqDir = Join-Path $RepoRoot 'requirements'", t)
+        self.assertIn(r'dst = "requirements\$rel"', t)
+        self.assertIn("нет каталога закреплённых зависимостей: requirements", t)
+
+    def test_builder_ships_api_sources_with_inventory(self):
+        t = self.builder()
+        self.assertIn("[string]$AsServerSrc", t)
+        self.assertIn("$asInvDir = Join-Path $staging 'as-server-src'", t)
+        self.assertIn("files = @($asInventory)", t)
+        self.assertIn("нет каталога исходников API хранилища", t)
+        self.assertIn("as_server_src_files = @($asInventory)", t)
+
+    def test_builder_excludes_env_files_from_api_sources(self):
+        t = self.builder()
+        self.assertIn(r"'^\.env($|\.)'", t)
+        self.assertIn(".env.example", t)

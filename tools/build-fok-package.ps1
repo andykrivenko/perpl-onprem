@@ -7,7 +7,8 @@
 
 param(
     [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)),
-    [string]$VaultBin = 'C:\Users\pplx_svc\.agentsecrets\bin'
+    [string]$VaultBin = 'C:\Users\pplx_svc\.agentsecrets\bin',
+    [string]$AsServerSrc = 'C:\Perpl_onprem\releases\as-server-src'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,18 @@ if (Test-Path $modulesDir) {
     }
 }
 $items += @{ src = 'releases\manifest.json'; dst = 'releases\manifest.json' }
+
+# Закреплённые зависимости едут в пакете: модуль 08 строит venv Prefect из
+# requirements\prefect.txt по пути из конфигурации, и без этого каталога
+# чистая установка падает на первом же шаге Prefect.
+$reqDir = Join-Path $RepoRoot 'requirements'
+if (-not (Test-Path $reqDir)) { throw 'нет каталога закреплённых зависимостей: requirements' }
+$reqFiles = @(Get-ChildItem $reqDir -Recurse -File)
+if ($reqFiles.Count -eq 0) { throw 'каталог requirements пуст - пакет без закреплённых зависимостей не собирается' }
+foreach ($rf in $reqFiles) {
+    $rel = $rf.FullName.Substring($reqDir.Length + 1)
+    $items += @{ src = "requirements\$rel"; dst = "requirements\$rel" }
+}
 
 # Каталог задач и обёртки переносятся как есть (дизайн, раздел 3).
 foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'catalog') -Recurse -File) {
@@ -75,6 +88,32 @@ if (Test-Path $VaultBin) {
     Write-Host ("ВНИМАНИЕ: каталог бинарников хранилища не найден: " + $VaultBin + " - пакет собран БЕЗ бинарников хранилища, модулю 06 ставить нечего")
 }
 
+# Исходники API хранилища — обязательный носитель пакета (дизайн, раздел 4,
+# пункт 6): venv непереносим между путями, поэтому модуль 07 строит его на узле
+# из этих исходников. Дерево едет рядом с описью as-server-src\files.json.
+# Секреты в пакет не попадают: файлы .env исключаются, а служебные каталоги
+# сборки не копируются. Исключение видно в протоколе сборки, а не молчит.
+$asStatus = 'included'
+$asInventory = @()
+$asSkipped = @()
+if (-not (Test-Path $AsServerSrc)) { throw "нет каталога исходников API хранилища: $AsServerSrc" }
+$asFiles = @(Get-ChildItem $AsServerSrc -Recurse -File)
+if ($asFiles.Count -eq 0) { throw "каталог исходников API хранилища пуст: $AsServerSrc" }
+foreach ($af in $asFiles) {
+    $rel = $af.FullName.Substring($AsServerSrc.Length + 1)
+    if ($rel -match '(^|[\\/])(__pycache__|\.venv|venv|node_modules|\.git)([\\/]|$)') {
+        $asSkipped += $rel
+        continue
+    }
+    if ($af.Name -match '^\.env($|\.)' -and $af.Name -ne '.env.example') {
+        $asSkipped += $rel
+        continue
+    }
+    $asInventory += @{ name = $rel; size = $af.Length; sha256 = (Get-FileHash $af.FullName -Algorithm SHA256).Hash }
+    $items += @{ src = $rel; dst = ("as-server-src\" + $rel); from = $af.FullName }
+}
+if ($asInventory.Count -eq 0) { throw "в каталоге исходников API хранилища нечего класть в пакет: $AsServerSrc" }
+
 foreach ($it in $items) {
     if ($it.from) { $srcPath = $it.from } else { $srcPath = Join-Path $RepoRoot $it.src }
     if (-not (Test-Path $srcPath)) { throw "нет исходника: $($it.src)" }
@@ -98,6 +137,19 @@ if ($vaultFiles.Count -gt 0) {
     }
     $inventory | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $invDir 'files.json') -Encoding UTF8
     Write-Host ("опись бинарников хранилища: agentsecrets-svc\\files.json, файлов " + $vaultFiles.Count)
+}
+
+if ($asInventory.Count -gt 0) {
+    $asInvDir = Join-Path $staging 'as-server-src'
+    New-Item -ItemType Directory -Path $asInvDir -Force | Out-Null
+    $asInv = [ordered]@{
+        generated_by = 'tools/build-fok-package.ps1'
+        source = $AsServerSrc
+        files = @($asInventory)
+    }
+    $asInv | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $asInvDir 'files.json') -Encoding UTF8
+    Write-Host ("опись исходников API хранилища: as-server-src\\files.json, файлов " + $asInventory.Count)
+    if ($asSkipped.Count -gt 0) { Write-Host ("исключено из дерева исходников: " + ($asSkipped -join ', ')) }
 }
 
 # Манифест должен быть залочен: в пакет не уезжает недозаполненный.
@@ -126,11 +178,16 @@ $lock = [ordered]@{
     agentsecrets_svc_status = $vaultStatus
     agentsecrets_svc_source = $VaultBin
     agentsecrets_svc_files = @($vaultFiles)
+    as_server_src_status = $asStatus
+    as_server_src_source = $AsServerSrc
+    as_server_src_files = @($asInventory)
+    as_server_src_skipped = @($asSkipped)
 }
 $lock | ConvertTo-Json | Set-Content -Path (Join-Path $dist 'bundle.lock.json') -Encoding UTF8
 
 Remove-Item $staging -Recurse -Force
 Write-Host "пакет собран: $bundlePath"
 Write-Host ("бинарники хранилища: " + $vaultStatus + ", файлов " + $vaultFiles.Count)
+Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"

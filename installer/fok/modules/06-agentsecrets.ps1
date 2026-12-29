@@ -170,7 +170,7 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     $pgCtl = Join-Path $pgBin 'pg_ctl.exe'
     $dataDir = Join-Path $root 'state\pgsql-data'
     $binDir = Join-Path $root 'bin'
-    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'tools\nssm.exe')
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
 
     # 1) PostgreSQL: the vendor archive, pinned by url, size and sha256.
     $pgEntry = $m.manifest.entries.pgsql
