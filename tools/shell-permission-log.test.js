@@ -171,3 +171,11 @@ test('плагин читает правила из файла и пишет с�
 test('плагин объявляет идентификатор для движка', () => {
   assert.strictEqual(log.pluginModule().id, 'perpl-shell-permission-log');
 });
+
+test('файл подключения отдаёт движку модуль плагина', async () => {
+  process.env.PERPL_ROOT = path.dirname(__dirname);
+  const url = require('node:url').pathToFileURL(path.join(__dirname, 'shell-permission-log.plugin.mjs')).href;
+  const mod = await import(url);
+  assert.strictEqual(mod.default.id, 'perpl-shell-permission-log');
+  assert.strictEqual(typeof mod.default.setup, 'function');
+});
