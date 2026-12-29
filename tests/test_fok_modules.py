@@ -494,7 +494,10 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
         self.assertIn("деплоймент планировщика perpl-heartbeat", t)
         self.assertIn("служб в окне 8.2 девять", t)
         self.assertNotIn("perpl-heartbeat на FOK — служба NSSM", t)
-        self.assertIn("Версия 1.3.11.", t)
+        # Шапка документа должна совпадать с реестром: в 1.3.10 она осталась 1.3.9.
+        registry = json.loads((ROOT / "docs" / "perpl-docs-registry.json").read_text(encoding="utf-8"))
+        version = [d for d in registry["documents"] if d["id"] == "perpl-etap8-ustanovshchik-fok"][0]["version"]
+        self.assertIn("Версия " + version + ".", t)
 
     def test_design_gives_the_reason_with_proof(self):
         t = self.design()
@@ -593,6 +596,27 @@ class TestBridgeTunnelAndPublicEndpoint(unittest.TestCase):
     def test_uninstall_removes_the_bridge_tunnel_service(self):
         t = (ROOT / "installer" / "fok" / "uninstall-fok.ps1").read_text(encoding="utf-8-sig")
         self.assertIn("'perpl-ngrok-bridge'", t)
+
+    def test_public_endpoint_log_is_the_primary_path(self):
+        # Проба архитектора 29.12.2026 (ngrok 3.39.17): второй агент смещается
+        # на 4041, поэтому API 4040 не может быть основным путём.
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("logs\\ngrok-bridge.log", t)
+        self.assertLess(t.index("Select-String -LiteralPath $logPath"), t.index("for ($apiPort = 4040"))
+        self.assertIn("$publicSource = 'log'", t)
+
+    def test_public_endpoint_api_fallback_scans_ports(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("for ($apiPort = 4040; $apiPort -le 4044; $apiPort++)", t)
+        self.assertIn("'/api/tunnels'", t)
+        self.assertIn("$publicSource = 'api'", t)
+        self.assertIn("ни лог службы, ни локальный API ngrok", t)
+
+    def test_design_records_web_port_auto_shift(self):
+        t = (ROOT / "docs" / "perpl-etap8-ustanovshchik-fok.md").read_text(encoding="utf-8")
+        self.assertIn("starting web service addr=127.0.0.1:4041", t)
+        self.assertIn("ngrok 3.39.17", t)
+        self.assertIn("основным путём из logfmt-лога", t)
 
     def test_bridge_module_does_not_write_the_public_endpoint(self):
         t = module_text("09-bridge.ps1")

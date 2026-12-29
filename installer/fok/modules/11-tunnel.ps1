@@ -114,31 +114,42 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$bridgePort }
     $null = Start-PerplService -Name 'perpl-ngrok-bridge' -TimeoutSec 60
 
-    # 4) Адрес публичного входа. Сначала локальный API ngrok: у двух агентов
-    #    порт API один, поэтому туннель опознаётся по адресу пересылки с портом
-    #    моста, а не по порядку. Если API не отвечает (порт занят соседним
-    #    агентом), адрес берётся из logfmt-лога самой службы: строка
-    #    'started tunnel' несёт url= (живой формат донора, 29.12.2026).
+    # 4) Адрес публичного входа. Основной путь — logfmt-лог самой службы: у
+    #    каждого агента свой журнал, а строка 'started tunnel' несёт url=
+    #    (живой формат донора, 29.12.2026), поэтому путь детерминирован и не
+    #    зависит от портов. Запасной путь — локальный API ngrok со сканом портов
+    #    4040-4044 и опознанием туннеля по адресу пересылки с портом моста:
+    #    второй агент занимает следующий свободный порт web-сервиса
+    #    (проба архитектора 29.12.2026, ngrok 3.39.17: первый взял 4040,
+    #    второй написал starting web service addr=127.0.0.1:4041).
     $publicUrl = $null
     $publicSource = $null
+    $logPath = Join-Path $script:Root 'logs\ngrok-bridge.log'
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 2
-        try {
-            $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4040/api/tunnels' -UseBasicParsing -TimeoutSec 5
-            foreach ($t in @((($r.Content | ConvertFrom-Json).tunnels))) {
-                $addr = [string]$t.config.addr
-                if ($addr -match (':' + $bridgePort + '$')) { $publicUrl = [string]$t.public_url; $publicSource = 'api'; break }
-            }
-            if ($publicUrl) { break }
-        } catch { }
-        $logPath = Join-Path $script:Root 'logs\ngrok-bridge.log'
+
+        # Основной путь: свой журнал службы, последняя строка с url=.
         if (Test-Path -LiteralPath $logPath) {
             $hit = Select-String -LiteralPath $logPath -Pattern 'url=(https://[^\s]+)' -AllMatches |
                 Select-Object -Last 1
             if ($hit) { $publicUrl = $hit.Matches[0].Groups[1].Value; $publicSource = 'log'; break }
         }
+
+        # Запасной путь: API на любом из портов 4040-4044, туннель опознаётся
+        # по адресу пересылки с портом моста, а не по порядку.
+        for ($apiPort = 4040; $apiPort -le 4044; $apiPort++) {
+            try {
+                $r = Invoke-WebRequest -Uri ('http://127.0.0.1:' + $apiPort + '/api/tunnels') -UseBasicParsing -TimeoutSec 3
+                foreach ($t in @((($r.Content | ConvertFrom-Json).tunnels))) {
+                    $addr = [string]$t.config.addr
+                    if ($addr -match (':' + $bridgePort + '$')) { $publicUrl = [string]$t.public_url; $publicSource = 'api'; break }
+                }
+            } catch { }
+            if ($publicUrl) { break }
+        }
+        if ($publicUrl) { break }
     }
-    if (-not $publicUrl) { throw 'адрес публичного входа моста не получен за 60 c: ни локальный API ngrok, ни лог службы не дали url' }
+    if (-not $publicUrl) { throw 'адрес публичного входа моста не получен за 60 c: ни лог службы, ни локальный API ngrok не дали url' }
     $publicEndpointPath = Join-Path $script:Root 'state\ops\fok-public-endpoint.txt'
     $publicLines = @(
         ('address=' + $publicUrl),
