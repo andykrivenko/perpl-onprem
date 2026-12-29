@@ -171,6 +171,9 @@ def cred_scan_flow(strict: bool = False) -> dict:
             sev = "критично" if f["kind"] == "exact_token" or f in live else "к разбору"
             state = STATE_TEXT[f["state"]] if "state" in f else "-"
             lines.append(f"| {f['path']} | {f['line']} | {f['kind']} | {state} | {sev} |")
+        if len(unique) > 200:
+            lines.append("")
+            lines.append(f"Показано 200 из {len(unique)} находок; остальные в таблицу не помещены, см. полный список в журнале запуска.")
     else:
         lines.append("Совпадений нет.")
     REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")

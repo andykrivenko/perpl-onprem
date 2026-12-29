@@ -65,6 +65,24 @@ def test_exclusions_work_for_both_path_styles(cred_scan):
 
 
 @pytest.mark.unit
+def test_database_storage_and_third_party_archive_are_skipped(cred_scan):
+    """Данные СУБД и сторонний архив не сканируются: их находки — шум, а не утечка.
+
+    Живой прогон 29.12 дал 200 находок, среди них пачки совпадений внутри
+    state\\pgsql-data и state\\pg17.zip; настоящие утечки терялись в этом шуме. Исключение не должно накрывать ни конфигурацию туннеля, ни
+    журнал веб-ввода: там находки как раз настоящие.
+    """
+    patterns = cred_scan.scanners.exclude_patterns(cred_scan.scanners.load_config())
+
+    def skipped(path):
+        return any(re.search(p, path) for p in patterns)
+    assert skipped(r"state\pgsql-data\pg_wal\000000010000000000000030")
+    assert skipped("state/pgsql-data/base/16388/17006") and skipped("state/pg17.zip")
+    assert not skipped("state/pgsql-data-notes.md") and not skipped("docs/perpl-karta-rabot.md")
+    assert not skipped("config/ngrok-policy.yml") and not skipped("state/webinput/webapp.log")
+
+
+@pytest.mark.unit
 def test_missing_scanner_is_failure_not_clean(cred_scan, call_flow, monkeypatch):
     monkeypatch.setenv("PERPL_GITLEAKS_BIN", "no-such-file")
     monkeypatch.setenv("PERPL_TRUFFLEHOG_BIN", "no-such-file")
@@ -119,3 +137,20 @@ def test_clean_tree_through_prefect_engine(with_github, fake_github_token, monke
     with prefect_test_harness():
         result = module.cred_scan_flow(strict=True)
     assert result["findings"] == 0 and result["env_keys"] == {"GITHUB_REPO_TOKEN": "alive"}
+
+
+@pytest.mark.unit
+def test_long_finding_list_is_disclosed_in_report(cred_scan, call_flow, stack_root, monkeypatch):
+    """Отчёт не молчит о том, что часть находок не помещена в таблицу.
+
+    Живой прогон 29.12 нашёл 209 совпадений, а таблица отчёта ограничена 200
+    строками; без строки о срезе скрытая часть выглядит как отсутствующая.
+    """
+    for i in range(205):
+        (stack_root / f"note{i}.md").write_text("sk-" + str(i) + "\n", encoding="utf-8")
+    monkeypatch.setenv("PERPL_GITLEAKS_BIN", "no-such-file")
+    monkeypatch.setenv("PERPL_TRUFFLEHOG_BIN", "no-such-file")
+    with pytest.raises(RuntimeError):
+        call_flow(cred_scan.cred_scan_flow)
+    report = cred_scan.REPORT.read_text(encoding="utf-8")
+    assert "Показано 200 из 205 находок" in report

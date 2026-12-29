@@ -1,7 +1,8 @@
 {
   "timeout_seconds": 900,
-  "exclude_dirs": [".git", ".venv", "__pycache__", "node_modules", "releases", "logs", "backup", "data"],
-  "exclude_paths": ["state/secrets", "state/backup", "state/probe", "state/prefect-home",
+  "exclude_dirs": [".git", ".venv", "__pycache__", "node_modules", "releases", "logs", "backup", "data",
+                    "pgsql-data"],
+  "exclude_paths": ["state/secrets", "state/backup", "state/probe", "state/prefect-home", "state/pg17.zip",
                     "tools/gitleaks", "tools/gitleaks.exe", "tools/trufflehog", "tools/trufflehog.exe"],
   "env_keys": [
     {"name": "GITHUB_REPO_TOKEN", "confirm_url": "https://api.github.com/user"}
