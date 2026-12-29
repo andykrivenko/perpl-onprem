@@ -1,8 +1,8 @@
 ﻿# watchdog-fok.ps1 — сторож стека FOK. Отличия от laptop_2: компоненты — только
 # службы NSSM (никаких задач планировщика), цикл внутри процесса, служба
 # perpl-watchdog-fok запускает этот скрипт от perpl_svc.
-# Проверки: engine 4096, bridge 8099 (401 без токена = жив), prefect 4200 (401 = жив),
-# туннель: процесс ngrok + туннели локального API 4040.
+# Проверки: engine 4096, bridge 8099 (401 без токена = жив), prefect 4200 (живость по /api/health,
+# потому что корень /api на Prefect 3.x отвечает 404), туннель: процесс ngrok + туннели API 4040.
 # Рестарты: только службы, с кулдауном 3 мин и лимитом 5/час на компонент.
 
 param(
@@ -55,7 +55,7 @@ function TunnelCount {
 $components = @{
     engine = @{ svc = 'perpl-engine';    alive = { TestPort 4096 } }
     bridge = @{ svc = 'perpl-bridge';    alive = { (GetHttpCode 'http://127.0.0.1:8099/mcp') -in @(200, 401, 403, 405) } }
-    prefect = @{ svc = 'perpl-prefect';   alive = { (GetHttpCode 'http://127.0.0.1:4200/api') -in @(200, 401, 403, 405) } }
+    prefect = @{ svc = 'perpl-prefect';   alive = { (GetHttpCode 'http://127.0.0.1:4200/api/health') -in @(200, 401, 403, 405) } }
     tunnel = @{ svc = 'perpl-ngrok-fok';  alive = { ((@(Get-Process ngrok -ErrorAction SilentlyContinue).Count -ge 1) -and ((TunnelCount) -ge 1)) } }
 }
 

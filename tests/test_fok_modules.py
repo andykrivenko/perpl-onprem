@@ -1130,3 +1130,17 @@ class TestNodeProfileWriter(unittest.TestCase):
             line = [ln for ln in out.splitlines() if ln.startswith(f"FAIL {name} ::")]
             self.assertEqual(len(line), 1, f"случай {name} не отработал: {out}")
             self.assertIn(expected, line[0], f"случай {name} упал с чужим сообщением")
+
+
+class TestWatchdogPrefectProbe(unittest.TestCase):
+    """Сторож FOK проверяет живость Prefect по /api/health.
+
+    На Prefect 3.x корень /api отвечает 404, а набор кодов живости в стороже
+    (200/401/403/405) кода 404 не содержит: проверка Prefect не могла быть
+    зелёной. Живой замер 29.12.2026: /api -> 404, /api/health -> 200.
+    """
+
+    def test_prefect_probe_uses_health_path(self):
+        t = (ROOT / "tools" / "watchdog-fok.ps1").read_bytes().decode("utf-8-sig")
+        self.assertIn("http://127.0.0.1:4200/api/health", t)
+        self.assertNotIn("'http://127.0.0.1:4200/api'", t)
