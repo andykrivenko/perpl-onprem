@@ -1,0 +1,20 @@
+# ngrok Traffic Policy TEMPLATE - bearer-only MCP bridge ingress.
+# No secret lives here. Module 11 renders the real policy from the bridge token
+# kept in the AgentSecrets store and writes <root>\config\ngrok-policy.yml with
+# an ACL limited to the tunnel service account and administrators. The token
+# value is never printed and never written to the install journal.
+# Shape and status codes follow the live donor file (laptop_2,
+# config\ngrok-policy.yml, 382 bytes): 401 without the Bearer token, and the
+# host header of the upstream is pinned to 127.0.0.1:8099.
+on_http_request:
+  - expressions:
+      - "!hasReqHeader('Authorization') || getReqHeader('Authorization')[0] != 'Bearer {{BRIDGE_TOKEN}}'"
+    actions:
+      - type: deny
+        config:
+          status_code: 401
+  - actions:
+      - type: add-headers
+        config:
+          headers:
+            host: 127.0.0.1:8099

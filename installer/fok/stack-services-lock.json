@@ -354,6 +354,27 @@
                                                   "addr":  "127.0.0.1"
                                               }
                                           ]
+                     },
+                     {
+                         "name":  "perpl-ngrok-bridge",
+                         "present":  false,
+                         "display":  "Perpl ngrok bridge tunnel",
+                         "state":  "<absent>",
+                         "startmode":  "<absent>",
+                         "account":  ".\\perpl_svc",
+                         "pathname":  "<absent>",
+                         "processid":  0,
+                         "application":  "<empty>",
+                         "appdirectory":  "<empty>",
+                         "appexit":  "<empty>",
+                         "appstdout":  "<empty>",
+                         "appstderr":  "<empty>",
+                         "approtatefiles":  "<empty>",
+                         "appparameters_keys":  ["<empty>"],
+                         "env_var_names":  [],
+                         "depend_on_service":  [],
+                         "listen_ports":  [],
+                         "note":  "installer target: service of the FOK installer (module 11-tunnel), absent on the donor node by design"
                      }
                  ],
     "bin_files":  [

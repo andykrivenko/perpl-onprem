@@ -1,10 +1,18 @@
-﻿# 11-tunnel.ps1 — служба туннеля perpl-ngrok-fok (NSSM, от perpl_svc).
+# 11-tunnel.ps1 — две службы туннелей: perpl-ngrok-fok (управление, tcp 5985)
+# и perpl-ngrok-bridge (публичный вход моста, https на 127.0.0.1:8099).
 # NGROK_AUTHTOKEN кладётся в МАШИННОЕ окружение (по дизайну) и читается
-# обёрткой tools\start-ngrok-fok.ps1 в рантайме (службы не видят машинные
-# переменные, выставленные после загрузки, без перезагрузки).
+# обёртками tools\start-ngrok-fok.ps1 и tools\start-ngrok-bridge-fok.ps1 в
+# рантайме (службы не видят машинные переменные, выставленные после загрузки,
+# без перезагрузки).
 # Бесплатный тариф (решение владельца): адрес туннеля меняется после
-# перезапуска — адрес переснимается с локального API ngrok (4040) и
-# записывается в state\ops\fok-ngrok-endpoint.txt.
+# перезапуска — адреса переснимаются и пишутся в state\ops:
+# fok-ngrok-endpoint.txt (управление) и fok-public-endpoint.txt (мост).
+# Политика моста не живёт в шаблоне: шаблон tools\ngrok-bridge-policy.yml.template
+# без секрета, значение токена подставляется здесь из хранилища. Готовый файл
+# config\ngrok-policy.yml несёт значение на диске — известное ограничение,
+# повторяющее донора (laptop_2 config\ngrok-policy.yml), поэтому доступ к нему
+# ограничен ACL: SYSTEM и администраторы полностью, служба туннеля только чтение.
+# Значение токена не печатается и в журнал не попадает: только имя и длина.
 
 Invoke-PerplStep -Name 'tunnel' -Body {
     if ([string]::IsNullOrWhiteSpace($env:NGROK_AUTHTOKEN)) {
@@ -48,5 +56,102 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     if (-not $endpoint) { throw 'локальный API ngrok (4040) не отдал туннель за 60 c' }
     Set-Content -Path (Join-Path $script:Root 'state\ops\fok-ngrok-endpoint.txt') -Value $endpoint -Encoding ASCII
 
-    return @{ service_created = $created.created; endpoint = $endpoint }
+    # --- Второй туннель: публичный вход моста (дизайн, раздел 4 п.10 и п.12) ---
+    $bridgeSvc = $null
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge') { $bridgeSvc = $s } }
+    if (-not $bridgeSvc) { throw 'installer config has no service perpl-bridge (bridge port is needed for the public tunnel)' }
+    $bridgePort = [int]$bridgeSvc.port
+    if ($bridgePort -lt 1) { throw 'installer config has no port for perpl-bridge' }
+
+    # 1) Политика: шаблон без секрета, значение токена из хранилища.
+    $tokenName = [string]$cfg.secrets.bridge_token
+    if ([string]::IsNullOrWhiteSpace($tokenName)) { throw 'installer config has no secrets.bridge_token' }
+    $tokenValue = Read-PerplSecretValue -Name $tokenName
+    if ([string]::IsNullOrWhiteSpace($tokenValue)) {
+        throw ("секрет моста $tokenName отсутствует в хранилище: политика без него пропускала бы запросы без Bearer, поэтому шаг останавливается")
+    }
+    if ($tokenValue -match "'" -or $tokenValue -match "[`r`n]") {
+        throw ("секрет моста $tokenName содержит кавычку или перевод строки: политика YAML исказится, нужен токен без них")
+    }
+    $templatePath = Join-Path $script:Root 'tools\ngrok-bridge-policy.yml.template'
+    if (-not (Test-Path -LiteralPath $templatePath)) {
+        throw "шаблон политики моста не найден: $templatePath (должен приехать в пакете)"
+    }
+    $templateText = [System.IO.File]::ReadAllText($templatePath)
+    if ($templateText -notmatch '\{\{BRIDGE_TOKEN\}\}') {
+        throw "шаблон политики моста не содержит метку {{BRIDGE_TOKEN}}: $templatePath"
+    }
+    $policyPath = Join-Path $script:Root 'config\ngrok-policy.yml'
+    $configDir = Join-Path $script:Root 'config'
+    if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
+    $policyText = $templateText.Replace('{{BRIDGE_TOKEN}}', $tokenValue)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($policyPath, $policyText, $utf8NoBom)
+    Register-PerplRollback -Undo { param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } -UndoArgs @($policyPath)
+
+    # 2) ACL: значение токена на диске не должно читаться посторонними. Права
+    #    донора (SYSTEM и администраторы) плюс чтение учётке службы туннеля.
+    $acct = 'perpl_svc'
+    & icacls $policyPath /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ($acct + ':(R)') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls политики моста вернул $LASTEXITCODE" }
+    $aclBack = (Get-Acl -LiteralPath $policyPath).Access | ForEach-Object { $_.IdentityReference.Value }
+    if (-not ($aclBack -match $acct)) { throw "read-back ACL политики моста: учётки $acct нет" }
+    $policySha = (Get-FileHash -LiteralPath $policyPath -Algorithm SHA256).Hash.Substring(0, 16)
+
+    # 3) Служба туннеля моста: своя обёртка, свой лог, порт моста в окружении.
+    $bridgeWrap = Join-Path $script:Root 'tools\start-ngrok-bridge-fok.ps1'
+    if (-not (Test-Path -LiteralPath $bridgeWrap)) {
+        throw "обёртка туннеля моста не найдена: $bridgeWrap (должна приехать в пакете)"
+    }
+    $createdBridge = Install-PerplNssmService -NssmPath $nssm `
+        -ServiceName 'perpl-ngrok-bridge' `
+        -Program "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $bridgeWrap + '"') `
+        -AppDirectory (Join-Path $script:Root 'tools') `
+        -AppExit 'Restart' `
+        -ObjectName '.\perpl_svc' `
+        -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
+    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$bridgePort }
+    $null = Start-PerplService -Name 'perpl-ngrok-bridge' -TimeoutSec 60
+
+    # 4) Адрес публичного входа. Сначала локальный API ngrok: у двух агентов
+    #    порт API один, поэтому туннель опознаётся по адресу пересылки с портом
+    #    моста, а не по порядку. Если API не отвечает (порт занят соседним
+    #    агентом), адрес берётся из logfmt-лога самой службы: строка
+    #    'started tunnel' несёт url= (живой формат донора, 29.12.2026).
+    $publicUrl = $null
+    $publicSource = $null
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 2
+        try {
+            $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4040/api/tunnels' -UseBasicParsing -TimeoutSec 5
+            foreach ($t in @((($r.Content | ConvertFrom-Json).tunnels))) {
+                $addr = [string]$t.config.addr
+                if ($addr -match (':' + $bridgePort + '$')) { $publicUrl = [string]$t.public_url; $publicSource = 'api'; break }
+            }
+            if ($publicUrl) { break }
+        } catch { }
+        $logPath = Join-Path $script:Root 'logs\ngrok-bridge.log'
+        if (Test-Path -LiteralPath $logPath) {
+            $hit = Select-String -LiteralPath $logPath -Pattern 'url=(https://[^\s]+)' -AllMatches |
+                Select-Object -Last 1
+            if ($hit) { $publicUrl = $hit.Matches[0].Groups[1].Value; $publicSource = 'log'; break }
+        }
+    }
+    if (-not $publicUrl) { throw 'адрес публичного входа моста не получен за 60 c: ни локальный API ngrok, ни лог службы не дали url' }
+    $publicEndpointPath = Join-Path $script:Root 'state\ops\fok-public-endpoint.txt'
+    $publicLines = @(
+        ('address=' + $publicUrl),
+        ('port=' + $bridgePort)
+    )
+    Set-Content -Path $publicEndpointPath -Value $publicLines -Encoding ASCII
+    Register-PerplRollback -Undo { param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } -UndoArgs @($publicEndpointPath)
+
+    return @{
+        service_created = $created.created
+        endpoint = $endpoint
+        bridge_service_created = $createdBridge.created
+        bridge_policy = @{ path = $policyPath; sha256_16 = $policySha; token_name = $tokenName; token_length = $tokenValue.Length }
+        public_endpoint = @{ address = $publicUrl; port = $bridgePort; source = $publicSource }
+    }
 }

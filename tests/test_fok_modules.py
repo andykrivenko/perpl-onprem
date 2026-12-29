@@ -489,12 +489,12 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
     def design(self) -> str:
         return (ROOT / "docs" / "perpl-etap8-ustanovshchik-fok.md").read_text(encoding="utf-8")
 
-    def test_design_names_the_deployment_and_eight_services(self):
+    def test_design_names_the_deployment_and_window_services(self):
         t = self.design()
         self.assertIn("деплоймент планировщика perpl-heartbeat", t)
-        self.assertIn("служб в установщике восемь", t)
+        self.assertIn("служб в окне 8.2 девять", t)
         self.assertNotIn("perpl-heartbeat на FOK — служба NSSM", t)
-        self.assertIn("Версия 1.3.9.", t)
+        self.assertIn("Версия 1.3.11.", t)
 
     def test_design_gives_the_reason_with_proof(self):
         t = self.design()
@@ -510,10 +510,11 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
     def test_checklist_json_matches(self):
         d = json.loads((ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json").read_text(encoding="utf-8"))
         services = [x["name"] for x in d["criteria"][0]["services"]]
-        self.assertEqual(len(services), 8)
+        self.assertEqual(len(services), 9)
         self.assertNotIn("perpl-heartbeat", services)
-        self.assertIn("восьми служб", d["criteria"][0]["what"])
-        self.assertIn("восьми службам", d["criteria"][1]["what"])
+        self.assertIn("perpl-ngrok-bridge", services)
+        self.assertIn("девяти служб", d["criteria"][0]["what"])
+        self.assertIn("девяти службам", d["criteria"][1]["what"])
         item = [u for u in d["deferred_updates"] if u["item"] == "perpl-heartbeat"][0]
         self.assertEqual(item["status"], "закрыто решением архитектора")
         self.assertIn("деплоймент perpl-heartbeat", item["action"])
@@ -526,6 +527,82 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
         t = module_text("10-watchdogs.ps1")
         self.assertIn("деплоймент планировщика", t)
         self.assertNotIn("регистрируется модулем 08", t)
+
+
+class TestBridgeTunnelAndPublicEndpoint(unittest.TestCase):
+    """Порция 2 шага 13: служба туннеля моста, политика из шаблона, писатель артефакта."""
+
+    def test_policy_template_carries_no_secret_and_a_marker(self):
+        t = (ROOT / "tools" / "ngrok-bridge-policy.yml.template").read_text(encoding="utf-8")
+        self.assertIn("{{BRIDGE_TOKEN}}", t)
+        self.assertIn("status_code: 401", t)
+        self.assertIn("host: 127.0.0.1:8099", t)
+        self.assertIn("hasReqHeader('Authorization')", t)
+        # Шаблон едет в пакете, поэтому в нём не может быть значения токена.
+        self.assertNotIn("Bearer ey", t)
+
+    def test_policy_template_is_pure_ascii(self):
+        raw = (ROOT / "tools" / "ngrok-bridge-policy.yml.template").read_bytes()
+        self.assertEqual(raw, raw.decode("ascii").encode("ascii"))
+
+    def test_bridge_wrapper_is_ascii_and_takes_token_from_machine_env(self):
+        raw = (ROOT / "tools" / "start-ngrok-bridge-fok.ps1").read_bytes()
+        t = raw.decode("ascii")
+        self.assertIn("[Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Machine')", t)
+        self.assertIn("--traffic-policy-file", t)
+        self.assertIn("NGROK_BRIDGE_POLICY_ABSENT", t)
+        self.assertIn("PERPL_MCP_PROXY_PORT", t)
+        self.assertNotIn("--config", t)
+
+    def test_package_ships_the_bridge_tools(self):
+        t = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("start-ngrok-bridge-fok.ps1", t)
+        self.assertIn("ngrok-bridge-policy.yml.template", t)
+
+    def test_tunnel_module_renders_policy_from_vault_token(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("Read-PerplSecretValue -Name $tokenName", t)
+        self.assertIn("$templateText.Replace('{{BRIDGE_TOKEN}}', $tokenValue)", t)
+        self.assertIn("$templateText -notmatch '\\{\\{BRIDGE_TOKEN\\}\\}'", t)
+        self.assertIn("token_length = $tokenValue.Length", t)
+        # Значение токена не уходит ни в вывод шага, ни в журнал: только в файл политики.
+        self.assertNotIn("Write-Output $tokenValue", t)
+        self.assertNotIn("$tokenValue |", t)
+
+    def test_policy_file_acl_limits_readers(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("/inheritance:r", t)
+        self.assertIn("'*S-1-5-18:(F)'", t)
+        self.assertIn("'*S-1-5-32-544:(F)'", t)
+        self.assertIn("($acct + ':(R)')", t)
+
+    def test_bridge_tunnel_is_a_second_service_with_its_own_wrapper(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("-ServiceName 'perpl-ngrok-bridge'", t)
+        self.assertIn(r"tools\start-ngrok-bridge-fok.ps1", t)
+        self.assertIn("PERPL_MCP_PROXY_PORT = [string]$bridgePort", t)
+        self.assertIn("$bridgePort = [int]$bridgeSvc.port", t)
+
+    def test_tunnel_module_writes_the_public_endpoint_artifact(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn(r"state\ops\fok-public-endpoint.txt", t)
+        self.assertIn("'address=' + $publicUrl", t)
+        self.assertIn("'port=' + $bridgePort", t)
+        self.assertIn("Register-PerplRollback", t)
+
+    def test_uninstall_removes_the_bridge_tunnel_service(self):
+        t = (ROOT / "installer" / "fok" / "uninstall-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("'perpl-ngrok-bridge'", t)
+
+    def test_bridge_module_does_not_write_the_public_endpoint(self):
+        t = module_text("09-bridge.ps1")
+        self.assertNotIn("fok-public-endpoint.txt", t)
+
+    def test_lock_keeps_the_bridge_tunnel_as_installer_target(self):
+        d = json.loads((ROOT / "installer" / "fok" / "stack-services-lock.json").read_text(encoding="utf-8-sig"))
+        entry = [x for x in d["services"] if x["name"] == "perpl-ngrok-bridge"][0]
+        self.assertFalse(entry["present"])
+        self.assertIn("installer target", entry["note"])
 
 
 class TestPackageCarriers(unittest.TestCase):
