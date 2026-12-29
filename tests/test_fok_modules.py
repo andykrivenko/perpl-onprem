@@ -416,3 +416,37 @@ class TestPackageCarriers(unittest.TestCase):
         t = self.builder()
         self.assertIn(r"'^\.env($|\.)'", t)
         self.assertIn(".env.example", t)
+
+
+class TestSingleAccountPasswordRegistry(unittest.TestCase):
+    """Один реестр паролей учёток в common.psm1 (шаг 9 плана установщика).
+
+    Модули установщика дот-сорсятся в область оркестратора, поэтому их
+    $script:PerplAccounts — отдельная переменная от той, что видит
+    Get-PerplAccountPassword внутри common.psm1. Пароль, положенный шагом 01
+    напрямую, терялся, и чтение уходило в ротацию пароля работающей учётки.
+    """
+
+    def test_common_owns_the_registry_and_both_accessors(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Set-PerplAccountPassword {", t)
+        self.assertIn("function Get-PerplKnownAccountPassword {", t)
+        self.assertIn("Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword", t)
+
+    def test_only_common_touches_the_registry_variable(self):
+        self.assertIn("$script:PerplAccounts", COMMON.read_text(encoding="utf-8-sig"))
+        for name in ("01-accounts.ps1", "07-secrets.ps1"):
+            self.assertNotIn("$script:PerplAccounts", module_text(name), name)
+
+    def test_accounts_step_writes_through_the_accessor(self):
+        t = module_text("01-accounts.ps1")
+        self.assertIn("Set-PerplAccountPassword -Name $name -Password $password", t)
+
+    def test_secrets_step_reads_without_rotation(self):
+        t = module_text("07-secrets.ps1")
+        self.assertIn("Get-PerplKnownAccountPassword -Name $acct", t)
+        # Перенос паролей в хранилище не имеет права ротировать: в этом блоке
+        # допустим только безопасный доступ, вращающий вызов остаётся для служб.
+        transfer = t.split("$storedAccounts = @()", 1)[1].split("$result.account_secrets", 1)[0]
+        self.assertIn("Get-PerplKnownAccountPassword", transfer)
+        self.assertNotIn("Get-PerplAccountPassword", transfer)

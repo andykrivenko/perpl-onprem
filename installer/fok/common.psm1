@@ -140,6 +140,26 @@ function Get-PerplAccountPassword {
     return $pw
 }
 
+function Set-PerplAccountPassword {
+    # Единственный писатель реестра паролей учёток. Реестр живёт в области этого
+    # модуля: модули установщика дот-сорсятся в область оркестратора, и их
+    # $script:PerplAccounts — другая переменная, из-за чего пароль, положенный
+    # шагом 01 напрямую, не видел Get-PerplAccountPassword и тот шёл в ротацию.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [Parameter(Mandatory=$true)][string]$Password
+    )
+    $script:PerplAccounts[$Name] = $Password
+}
+
+function Get-PerplKnownAccountPassword {
+    # Чтение без ротации: $null, если пароль в этом прогоне не создавался.
+    # Нужно шагам, которые только переносят известные пароли в хранилище.
+    param([Parameter(Mandatory=$true)][string]$Name)
+    if ($script:PerplAccounts.ContainsKey($Name)) { return $script:PerplAccounts[$Name] }
+    return $null
+}
+
 function Get-PerplFileHash {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
@@ -499,6 +519,6 @@ function Set-PerplNssmEnvironment {
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
-    Get-PerplAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
+    Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry

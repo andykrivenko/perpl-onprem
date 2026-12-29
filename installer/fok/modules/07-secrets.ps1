@@ -138,15 +138,13 @@ Invoke-PerplStep -Name 'secrets' -Body {
         'pplx_svc'  = 'PPLX_SVC_PASSWORD'
     }
     $storedAccounts = @()
-    if ($script:PerplAccounts) {
-        foreach ($acct in $accountSecrets.Keys) {
-            if ($script:PerplAccounts.ContainsKey($acct)) {
-                $pw = $script:PerplAccounts[$acct]
-                if ($pw) {
-                    Write-PerplSecretValue -Name $accountSecrets[$acct] -Value $pw | Out-Null
-                    $storedAccounts += $acct
-                }
-            }
+    foreach ($acct in $accountSecrets.Keys) {
+        # Read-only access to the single registry of common.psm1: this step
+        # transfers passwords that step 01 created, it never rotates them.
+        $pw = Get-PerplKnownAccountPassword -Name $acct
+        if ($pw) {
+            Write-PerplSecretValue -Name $accountSecrets[$acct] -Value $pw | Out-Null
+            $storedAccounts += $acct
         }
     }
     $result.account_secrets = $storedAccounts

@@ -9,7 +9,6 @@
 
 Invoke-PerplStep -Name 'accounts' -Body {
     $accounts = @('perpl_eng', 'perpl_svc', 'pplx_svc')
-    $script:PerplAccounts = @{}
     $result = @{}
     foreach ($name in $accounts) {
         $exists = [bool](Get-LocalUser -Name $name -ErrorAction SilentlyContinue)
@@ -27,7 +26,9 @@ Invoke-PerplStep -Name 'accounts' -Body {
             # Откат: учётки, созданные установщиком, снимаются откатом.
             Register-PerplRollback -Undo { param($a) Remove-LocalUser -Name $a -ErrorAction SilentlyContinue } -UndoArgs @($name)
         }
-        $script:PerplAccounts[$name] = $password   # только память процесса
+        # Единственный реестр паролей — в common.psm1: пишем через его функцию,
+        # иначе шаги 06/07 читают другую переменную и пароль теряется.
+        Set-PerplAccountPassword -Name $name -Password $password
         # read-back
         $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
         if (-not $u) { throw "учётка $name не найдена после создания (read-back)" }
