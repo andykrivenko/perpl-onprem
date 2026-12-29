@@ -144,6 +144,16 @@ def test_sql_and_password_never_travel_on_the_command_line():
     assert "'-c '" not in text, "SQL через -c запрещён"
 
 
+def test_psql_never_waits_for_a_password_prompt():
+    # Живая проверка на laptop_2 29.12.2026: pg_hba требует пароль, и psql без -w
+    # ждал ввод до таймаута. С -w он падает за секунды с текстом fe_sendauth.
+    text = _text()
+    args_lines = [ln for ln in text.splitlines() if "$psqlArgs =" in ln or "$roleArgs =" in ln]
+    assert len(args_lines) == 2, args_lines
+    for line in args_lines:
+        assert "'-X -q -w -v ON_ERROR_STOP=1" in line, f"нет -w в аргументах psql: {line.strip()}"
+
+
 def test_no_temporary_file_carries_the_password():
     # Вариант stdin (pipe) выбран вместо временного файла, поэтому удалять после
     # прогона нечего: файлового носителя пароля в модуле нет вовсе.
