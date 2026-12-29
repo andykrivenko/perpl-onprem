@@ -661,3 +661,61 @@ class TestProcessHelperCarriesSecretsSafely(unittest.TestCase):
         block = self.helper_block()
         self.assertIn('throw "таймаут ${TimeoutSec}s: $FilePath $Arguments"', block)
         self.assertNotIn("$StandardInput", block.split("таймаут", 1)[1].split("\n", 1)[0])
+
+
+class TestInstallWiring(unittest.TestCase):
+    """Проводка модулей в install-fok.ps1: полный состав и порядок дизайна."""
+
+    EXPECTED = [
+        "00-inventory.ps1",
+        "01-accounts.ps1",
+        "02-python.ps1",
+        "03-node.ps1",
+        "04-nssm.ps1",
+        "05-ngrok.ps1",
+        "06-agentsecrets.ps1",
+        "07-secrets.ps1",
+        "12-catalog.ps1",
+        "08-prefect.ps1",
+        "09-engine.ps1",
+        "09-bridge.ps1",
+        "10-watchdogs.ps1",
+        "11-tunnel.ps1",
+        "90-acceptance.ps1",
+    ]
+
+    def installer_text(self) -> str:
+        return (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig")
+
+    def wired(self) -> list:
+        t = self.installer_text()
+        block = t.split("$modules = @(", 1)[1].split("\n)", 1)[0]
+        names = []
+        for chunk in block.split("'modules")[1:]:
+            if chunk.startswith(chr(92)):
+                names.append(chunk[1:].split("'", 1)[0])
+        return names
+
+    def test_every_module_is_wired_in_design_order(self):
+        self.assertEqual(self.wired(), self.EXPECTED)
+
+    def test_no_module_is_left_out_of_the_wiring(self):
+        wired = set(self.wired())
+        present = {p.name for p in MODULES.glob("*.ps1")}
+        self.assertEqual(sorted(present - wired), [], "написанный модуль не включён в проводку")
+        self.assertEqual(sorted(wired - present), [])
+
+    def test_catalog_precedes_services_that_need_its_files(self):
+        order = self.wired()
+        catalog = order.index("12-catalog.ps1")
+        for name in ("08-prefect.ps1", "09-engine.ps1", "09-bridge.ps1", "10-watchdogs.ps1", "11-tunnel.ps1"):
+            self.assertLess(catalog, order.index(name), f"12-catalog должен идти до {name}")
+
+    def test_secrets_precede_prefect_for_the_vault_wrapper(self):
+        order = self.wired()
+        self.assertLess(order.index("07-secrets.ps1"), order.index("08-prefect.ps1"))
+        self.assertLess(order.index("06-agentsecrets.ps1"), order.index("07-secrets.ps1"))
+
+    def test_stale_wiring_note_is_gone(self):
+        t = self.installer_text()
+        self.assertNotIn("в массив проводки они не входят", t)

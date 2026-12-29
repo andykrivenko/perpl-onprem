@@ -117,10 +117,16 @@ $modules = @(
     'modules\03-node.ps1',
     'modules\04-nssm.ps1',
     'modules\05-ngrok.ps1',
-    # 06-agentsecrets.ps1, 07-secrets.ps1, 08-prefect.ps1, 09-engine.ps1 и
-    # 09-bridge.ps1 написаны; в массив проводки они не входят до шага 13 единого
-    # плана: включение модулей — его работа, массив не меняется.
-    'modules\12-catalog.ps1',   # до служб: сторожу и туннелю нужны файлы tools
+    'modules\06-agentsecrets.ps1',
+    'modules\07-secrets.ps1',
+    # Каталог, обёртки bin и инструменты tools идут до служб: 08 берёт
+    # bin\prefect-vault.cmd (его кладёт 07), 09-engine — bin\start-opencode.cmd,
+    # 09-bridge — bin\start-mcp-bridge.cmd, 10 и 11 — tools\watchdog-fok.ps1 и
+    # tools\start-ngrok-fok.ps1, а рабочему потоку Prefect нужен catalog.
+    'modules\12-catalog.ps1',
+    'modules\08-prefect.ps1',
+    'modules\09-engine.ps1',
+    'modules\09-bridge.ps1',
     'modules\10-watchdogs.ps1',
     'modules\11-tunnel.ps1',
     'modules\90-acceptance.ps1'
