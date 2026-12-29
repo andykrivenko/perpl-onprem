@@ -44,6 +44,28 @@ def test_prefect_auth_format_is_pinned_to_node():
     assert "PREFECT_SERVER_API_AUTH_STRING" in text
 
 
+def test_both_prefect_auth_strings_come_from_one_value():
+    # Prefect ждёт серверную строку на сервере и клиентскую на каждом клиенте;
+    # basic authentication работает только при одинаковом значении.
+    text = _text()
+    assert "$clientAuthName = 'PREFECT_API_AUTH_STRING'" in text
+    assert "Write-PerplSecretValue -Name $clientAuthName -Value $auth" in text
+    assert "result.prefect_client_auth = 'generated'" in text
+    assert "result.prefect_client_auth = 'reused'" in text
+
+
+def test_divergent_client_auth_string_stops_instead_of_rotating():
+    # Расхождение двух строк означает 401 на каждом клиенте. Тихой ротации нет:
+    # модуль останавливается и называет конфликт.
+    text = _text()
+    branch = text.index("elseif ($clientAuth -cne $auth)")
+    throw_at = text.index("throw 'prefect auth strings differ", branch)
+    write_at = text.find("Write-PerplSecretValue -Name $clientAuthName", branch)
+    assert write_at == -1 or write_at > throw_at, "в ветке расхождения не должно быть записи"
+    assert "Silent rotation is forbidden" in text
+    assert "prefect auth strings read-back mismatch after write" in text
+
+
 def test_only_lengths_go_to_report():
     text = _text()
     # В отчёт уходят имя и длина, значение остаётся в памяти процесса.

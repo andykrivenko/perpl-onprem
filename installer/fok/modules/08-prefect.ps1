@@ -231,18 +231,34 @@ Invoke-PerplStep -Name 'prefect' -Body {
     if ($port -lt 1) { throw 'installer config has no port for perpl-prefect' }
     $bind = [string]$svc['perpl-prefect'].bind
     if ([string]::IsNullOrWhiteSpace($bind)) { $bind = '127.0.0.1' }
-    $health = 'http://' + $bind + ':' + $port + '/api/health'
-    $answered = $false
+
+    # 7) Readiness is measured on the protected API, not on the health page:
+    #    /api/health answers 200 without credentials by design, so it proves
+    #    nothing about authentication (lesson L38). A protected endpoint that
+    #    answers 401 to an anonymous call proves both that the dispatcher is up
+    #    and that the auth requirement is on; an anonymous 200 means the
+    #    requirement is off and stops the step.
+    $probe = 'http://' + $bind + ':' + $port + '/api/flow_runs?limit=1'
+    $state = 'none'
     for ($i = 0; $i -lt 30; $i++) {
         try {
-            $null = Invoke-RestMethod -Uri $health -Method Get -TimeoutSec 10 -UseBasicParsing
-            $answered = $true
+            $null = Invoke-WebRequest -Uri $probe -Method Get -TimeoutSec 10 -UseBasicParsing
+            $state = 'anonymous'
             break
         } catch {
+            $code = 0
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            if ($code -eq 401) { $state = 'protected'; break }
             Start-Sleep -Seconds 2
         }
     }
-    if (-not $answered) { throw "prefect dispatcher did not answer on $health within 60 seconds" }
-    $result.health = $health
+    if ($state -eq 'anonymous') {
+        throw "prefect dispatcher answers $probe without credentials; the auth requirement is off"
+    }
+    if ($state -ne 'protected') {
+        throw "prefect dispatcher did not answer $probe with 401 within 60 seconds"
+    }
+    $result.readiness = $probe
+    $result.readiness_status = 401
     return $result
 }

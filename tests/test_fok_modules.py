@@ -299,11 +299,18 @@ class TestPrefectModule(unittest.TestCase):
         branch_local = t.index("$systemAccounts -contains $Account")
         self.assertLess(branch_local, t.index("Get-PerplAccountPassword -Name $Account"))
 
-    def test_reports_health_of_dispatcher(self):
+    def test_readiness_is_measured_by_401_on_protected_endpoint(self):
+        # Урок L38: /api/health публичен по устройству Prefect и ничего не
+        # доказывает про авторизацию. Готовность измеряется защищённым
+        # эндпоинтом: анонимный запрос обязан получить 401.
         t = self.text()
-        self.assertIn("/api/health", t)
-        self.assertIn("Invoke-RestMethod -Uri $health", t)
-        self.assertIn("did not answer on $health", t)
+        self.assertIn("/api/flow_runs?limit=1", t)
+        self.assertIn("$state = 'protected'", t)
+        self.assertIn("$code -eq 401", t)
+        self.assertIn("the auth requirement is off", t)
+        self.assertIn("did not answer $probe with 401 within 60 seconds", t)
+        self.assertNotIn("$health =", t)
+        self.assertNotIn("$result.health", t)
 
     def test_example_config_carries_live_prefect_arguments(self):
         example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))

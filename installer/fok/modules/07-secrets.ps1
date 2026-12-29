@@ -94,8 +94,15 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $root = $script:Root
     $result = @{}
 
-    # 1) Prefect auth string: internal loopback secret, generated once and reused.
+    # 1) Prefect auth strings: internal loopback credentials, generated once and
+    #    reused. Prefect reads two settings: PREFECT_SERVER_API_AUTH_STRING on the
+    #    process that holds the server and PREFECT_API_AUTH_STRING on every client
+    #    process. Basic authentication only works while both carry the same
+    #    admin:pass value, so one value is generated here and stored under both
+    #    names: the wrapper injects the whole vault into every service, and the
+    #    server and its clients each pick the name that belongs to them.
     $authName = 'PREFECT_SERVER_API_AUTH_STRING'
+    $clientAuthName = 'PREFECT_API_AUTH_STRING'
     $existing = Read-PerplSecretValue -Name $authName
     if ($existing) {
         $auth = $existing
@@ -107,7 +114,20 @@ Invoke-PerplStep -Name 'secrets' -Body {
     }
     if (-not ($auth -cmatch '^[\x20-\x7E]+$')) { throw 'auth string is not ASCII' }
     $result.prefect_auth_length = $auth.Length
-    # Kept in process memory only, for module 08 to place into service env.
+    $clientAuth = Read-PerplSecretValue -Name $clientAuthName
+    if (-not $clientAuth) {
+        Write-PerplSecretValue -Name $clientAuthName -Value $auth | Out-Null
+        $result.prefect_client_auth = 'generated'
+    } elseif ($clientAuth -cne $auth) {
+        # A different client string would answer 401 to every call. Rotating it
+        # silently is forbidden, so this stops and names the conflict instead.
+        throw 'prefect auth strings differ: PREFECT_API_AUTH_STRING does not match PREFECT_SERVER_API_AUTH_STRING. Silent rotation is forbidden; resolve by hand.'
+    } else {
+        $result.prefect_client_auth = 'reused'
+    }
+    $clientBack = Read-PerplSecretValue -Name $clientAuthName
+    if ($clientBack -cne $auth) { throw 'prefect auth strings read-back mismatch after write' }
+    # Kept in process memory only, never printed and never written to files.
     $script:PerplPrefectAuth = $auth
 
     # 2) Service account passwords from step 01. Step 01 resets them on every
@@ -132,7 +152,7 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $result.account_secrets = $storedAccounts
 
     # 3) Presence report: names and lengths only, never values.
-    $names = @($authName, 'PERPL_ENG_PASSWORD', 'PERPL_SVC_PASSWORD', 'PPLX_SVC_PASSWORD')
+    $names = @($authName, $clientAuthName, 'PERPL_ENG_PASSWORD', 'PERPL_SVC_PASSWORD', 'PPLX_SVC_PASSWORD')
     $present = @()
     foreach ($n in $names) {
         $v = Read-PerplSecretValue -Name $n
