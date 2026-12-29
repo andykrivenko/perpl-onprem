@@ -14,6 +14,41 @@ from pathlib import Path
 
 SECRET_NAMES = ("NGROK_AUTHTOKEN", "MCP_BEARER")
 
+# Внутренние секреты, которые установщик создаёт сам: владельца не спрашиваем,
+# значение нужно только службам на loopback. Отдельный список, а не расширение
+# SECRET_NAMES: тот блок читается ручным вводом (getpass/форма владельца), и
+# смешивание сломало бы его поток.
+GENERATED_SECRET_NAMES = ("PREFECT_SERVER_API_AUTH_STRING",)
+
+# Формат строки авторизации Prefect как на узле: ASCII, логин с двоеточием,
+# длина 42 (6 знаков "admin:" и 36 знаков hex). Признаки проверки на узле
+# (ASCII, двоеточие, длина) работают без новых исключений.
+PREFECT_AUTH_LOGIN = "admin"
+PREFECT_AUTH_LENGTH = 42
+
+
+def generate_prefect_auth_string() -> str:
+    """Строка авторизации Prefect: ASCII, двоеточие внутри, длина 42."""
+    value = PREFECT_AUTH_LOGIN + ":" + os.urandom(18).hex()
+    assert len(value) == PREFECT_AUTH_LENGTH
+    return value
+
+
+def ensure_generated_secret(store: "SecretStore", name: str) -> str:
+    """Вернуть внутренний секрет, создав его только при отсутствии.
+
+    Тихой ротации нет: существующее значение переиспользуется, иначе
+    перезапуск установки менял бы авторизацию работающих служб.
+    """
+    if name not in GENERATED_SECRET_NAMES:
+        raise ValueError(f"не генерируемый секрет: {name}")
+    existing = store.load(name)
+    if existing:
+        return existing
+    value = generate_prefect_auth_string()
+    store.store(name, value)
+    return value
+
 
 def redact(_value: str) -> str:
     return "***"
