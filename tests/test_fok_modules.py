@@ -221,9 +221,24 @@ class TestAgentSecretsModule(unittest.TestCase):
     def test_only_secret_free_services_are_started(self):
         text = self.module()
         self.assertIn("foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain'))", text)
-        self.assertIn("$result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')", text)
+        # Api и Opaque ставит модуль 07: у 06 они только в отчёте о передаче.
+        self.assertIn("$result.deferred_to_07 = @('AgentSecretsApi', 'AgentSecretsOpaque')", text)
         start_block = text.split("$started = @{}", 1)[1]
         self.assertNotIn("AgentSecretsApi", start_block.split("$result.started", 1)[0])
+
+    def test_api_and_opaque_are_not_created_by_module_06(self):
+        text = self.module()
+        targets = text.split("$targets = @{", 1)[1].split("}", 1)[0]
+        self.assertIn("AgentSecretsKeychain", targets)
+        self.assertNotIn("AgentSecretsApi", targets)
+        self.assertNotIn("AgentSecretsOpaque", targets)
+        # Программа Api появляется только после сборки venv в модуле 07:
+        # в коде 06 нет ни одного пути к ней, упоминание осталось лишь в шапке.
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("as-venv", code)
+        self.assertNotIn("as-server-src", code)
+        env_block = text.split("$envRecords = @{}", 1)[1].split("$result.environment_records", 1)[0]
+        self.assertNotIn("AgentSecretsApi", env_block)
 
     def test_postgres_dependency_on_rpcss_is_set_and_read_back(self):
         text = self.module()

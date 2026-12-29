@@ -11,7 +11,15 @@
 #
 # The auth string is generated under the installing user (DPAPI current user).
 # Services never decrypt the store themselves: they receive the value in their
-# own environment at install time, set by module 08.
+# own environment at install time, set by this module and by module 08.
+#
+# This module also installs the AgentSecrets Api side that module 06 leaves out:
+# module 06 installs Postgres and Keychain only. Here the Api virtual
+# environment releases\as-venv is built from the pinned requirements of the
+# sources shipped in the package (a venv is not portable between paths), and the
+# AgentSecretsApi and AgentSecretsOpaque services are created with their
+# non-secret environment. The Api database role and database, and the start of
+# these two services, follow the database decisions recorded in the design.
 #
 # Report: presence and length only. The value never goes to the journal.
 
@@ -83,6 +91,7 @@ function New-PerplPrefectAuthString {
 }
 
 Invoke-PerplStep -Name 'secrets' -Body {
+    $root = $script:Root
     $result = @{}
 
     # 1) Prefect auth string: internal loopback secret, generated once and reused.
@@ -130,5 +139,92 @@ Invoke-PerplStep -Name 'secrets' -Body {
         if ($v) { $present += ($n + ':' + $v.Length) }
     }
     $result.present = $present
+
+    # 4) Api sources and virtual environment. The sources travel in the package
+    # as an inventoried catalog; the venv is built here from their pinned
+    # requirements with the base interpreter of module 02.
+    $apiSrc = Join-Path $root 'releases\as-server-src\agentsecrets-server-main'
+    if (-not (Test-Path -LiteralPath $apiSrc)) {
+        throw "AgentSecretsApi application directory is absent: $apiSrc. This module creates the Api service, so the sources must be in the package."
+    }
+    $requirements = Join-Path $apiSrc 'requirements.txt'
+    if (-not (Test-Path -LiteralPath $requirements)) {
+        throw "API sources have no requirements.txt: $requirements"
+    }
+    $apiVenv = Join-Path $root 'releases\as-venv'
+    $apiUvicorn = Join-Path $apiVenv 'Scripts\uvicorn.exe'
+    if (Test-Path -LiteralPath $apiUvicorn) {
+        $result.api_venv = 'present'
+    } else {
+        $basePy = Join-Path $root 'releases\python\python.exe'
+        if (-not (Test-Path -LiteralPath $basePy)) {
+            throw "base interpreter is absent: $basePy. Module 02 provisions releases\python; this is a step order fault, not a reason to skip."
+        }
+        $null = Invoke-PerplProcess -FilePath $basePy -Arguments ('-m venv "' + $apiVenv + '"') -WorkingDirectory $root -TimeoutSec 900
+        $venvPy = Join-Path $apiVenv 'Scripts\python.exe'
+        if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($apiVenv)
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $requirements + '"'
+        $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
+        if (-not (Test-Path -LiteralPath $apiUvicorn)) { throw "uvicorn.exe did not appear after pip install: $apiUvicorn" }
+        $result.api_venv = 'created'
+    }
+
+    # 5) AgentSecretsApi and AgentSecretsOpaque. Their program exists only now,
+    # which is why module 06 leaves them out.
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\ssm.exe')
+    $targets = @{
+        'AgentSecretsApi' = @{ program = $apiUvicorn; dir = $apiSrc }
+        'AgentSecretsOpaque' = @{ program = (Join-Path $root 'bin\opaque-sidecar.exe'); dir = $root }
+    }
+    $created = @{}
+    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
+        $svcCfg = $null
+        foreach ($s in @($cfg.services)) {
+            if ([string]$s.name -eq $n) { $svcCfg = $s }
+        }
+        if (-not $svcCfg) { throw "installer config has no service $n" }
+        if ([string]::IsNullOrWhiteSpace([string]$svcCfg.arguments)) { throw "installer config has no arguments for service $n" }
+        $acct = [string]$svcCfg.account
+        if ([string]::IsNullOrWhiteSpace($acct)) { throw "installer config has no account for $n" }
+        $pw = Get-PerplAccountPassword -Name $acct
+        $r = Install-PerplNssmService -NssmPath $nssm -ServiceName $n -Program $targets[$n].program -Arguments ([string]$svcCfg.arguments) -AppDirectory $targets[$n].dir -AppExit 'Restart' -ObjectName (('.\' + $acct)) -ObjectPassword $pw
+        $created[$n] = $r.created
+    }
+    $result.services_created = $created
+
+    # 6) Environment of these two services: literals now, a vault:NAME marker is
+    # reported by name only and never set here.
+    $envRecords = @{}
+    $vaultMarkers = @{}
+    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
+        $svcCfg = $null
+        foreach ($s in @($cfg.services)) {
+            if ([string]$s.name -eq $n) { $svcCfg = $s }
+        }
+        $literal = @{}
+        $pending = @()
+        if ($svcCfg -and $svcCfg.environment) {
+            foreach ($p in $svcCfg.environment.PSObject.Properties) {
+                $value = [string]$p.Value
+                if ($value -like 'vault:*') {
+                    $pending += ($p.Name + '<-' + $value.Substring(6))
+                    continue
+                }
+                $literal[$p.Name] = $value
+            }
+        }
+        if ($literal.Count -gt 0) {
+            $set = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal
+            $envRecords[$n] = $set.total
+        }
+        if ($pending.Count -gt 0) { $vaultMarkers[$n] = $pending }
+    }
+    $result.environment_records = $envRecords
+    $result.vault_markers = $vaultMarkers
+
+    # 7) Start is not part of this step: the Api reads the Api database, so both
+    # services start after the database role exists.
+    $result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')
     return $result
 }

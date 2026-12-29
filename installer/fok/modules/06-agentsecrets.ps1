@@ -1,10 +1,12 @@
-# 06-agentsecrets.ps1 -- AgentSecrets: Postgres, Api, Opaque, Keychain.
+# 06-agentsecrets.ps1 -- AgentSecrets: Postgres and Keychain.
 #
 # Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4, item 6.
 # Decisions of the architect, 29.12.2026:
 #   * service name, arguments and environment come from the installer config;
-#   * 06 creates and configures all four services but starts ONLY Postgres and
-#     Keychain: Api and Opaque depend on secrets that module 07 provisions;
+#   * 06 installs and configures Postgres and Keychain only. Api and Opaque are
+#     created by module 07, after it builds releases\as-venv from the shipped
+#     sources and the Api database role, so their program and data exist;
+#   * 06 starts what it installs, Postgres and Keychain;
 #   * initdb runs here, as the service account, idempotently while
 #     state\pgsql-data is empty;
 #   * environment is set by Set-PerplNssmEnvironment; a value written as a
@@ -238,20 +240,10 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     }
     $result.pg_data_version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
 
-    # 4) Services. Postgres by the vendor mechanism, the other three by NSSM.
+    # 4) Services. Postgres by the vendor mechanism, Keychain by NSSM.
     $result.postgres = Register-PerplPostgresService -PgHome $pgHome -DataDir $dataDir -Account $pgAccount -Password $pgPassword
 
-    $apiExe = Join-Path $root 'releases\as-venv\Scripts\uvicorn.exe'
-    $apiSrc = Join-Path $root 'releases\as-server-src\agentsecrets-server-main'
-    if (-not (Test-Path -LiteralPath $apiExe)) {
-        throw "AgentSecretsApi program is absent: $apiExe. Neither a module nor the design provisions the Api environment; this is a package gap, not a reason to skip."
-    }
-    if (-not (Test-Path -LiteralPath $apiSrc)) {
-        throw "AgentSecretsApi application directory is absent: $apiSrc. Neither a module nor the design provisions the Api source; this is a package gap, not a reason to skip."
-    }
     $targets = @{
-        'AgentSecretsApi' = @{ program = $apiExe; dir = $apiSrc }
-        'AgentSecretsOpaque' = @{ program = (Join-Path $binDir 'opaque-sidecar.exe'); dir = $root }
         'AgentSecretsKeychain' = @{ program = (Join-Path $binDir 'keychain-auth.exe'); dir = $root }
     }
     $created = @{}
@@ -264,10 +256,11 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     }
     $result.services_created = $created
 
-    # 5) Environment: literals now, vault markers are left to module 07.
+    # 5) Environment of the services installed here: literals now, vault markers
+    # are left to the step that resolves them.
     $envRecords = @{}
     $vaultMarkers = @{}
-    foreach ($n in $names) {
+    foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain')) {
         $literal = @{}
         $pending = @()
         $envCfg = $svc[$n].environment
@@ -292,12 +285,12 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     $result.environment_records = $envRecords
     $result.vault_markers = $vaultMarkers
 
-    # 6) Start only what does not depend on vault secrets.
+    # 6) Start what this module installs.
     $started = @{}
     foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain')) {
         $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
     }
     $result.started = $started
-    $result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')
+    $result.deferred_to_07 = @('AgentSecretsApi', 'AgentSecretsOpaque')
     return $result
 }

@@ -59,3 +59,38 @@ def test_manual_owner_secrets_are_not_touched():
     hits = [ln for ln in code_lines if "NGROK_AUTHTOKEN" in ln or "MCP_BEARER" in ln]
     assert hits == [], f"ручной секрет владельца попал в код: {hits}"
     assert "getpass" not in text.lower(), "ручной ввод остаётся в secrets.py"
+
+
+def test_api_venv_is_built_from_shipped_sources():
+    text = _text()
+    # venv непереносимо между путями, поэтому 07 строит его из закреплённых
+    # requirements исходников, которые едут в пакете.
+    assert "releases\\as-server-src\\agentsecrets-server-main" in text
+    assert "requirements.txt" in text
+    assert "releases\\as-venv" in text
+    assert "'-m venv \"'" in text
+    assert "-m pip install --no-input --disable-pip-version-check --requirement" in text
+    assert "releases\\python\\python.exe" in text, "базовый интерпретатор даёт модуль 02"
+    assert "uvicorn.exe did not appear after pip install" in text
+
+
+def test_api_and_opaque_services_are_created_here():
+    text = _text()
+    assert "'AgentSecretsApi' = @{ program = $apiUvicorn" in text
+    assert "'AgentSecretsOpaque' = @{ program = (Join-Path $root 'bin\\opaque-sidecar.exe')" in text
+    assert "Install-PerplNssmService" in text
+    assert "installer config has no arguments for service $n" in text
+    assert "releases\\nssm\\ssm.exe" in text
+
+
+def test_api_environment_keeps_vault_markers_named_only():
+    text = _text()
+    assert "if ($value -like 'vault:*')" in text
+    assert "$pending += ($p.Name + '<-' + $value.Substring(6))" in text
+    assert "Set-PerplNssmEnvironment" in text
+
+
+def test_api_start_is_deferred_until_the_database_exists():
+    text = _text()
+    assert "$result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')" in text
+    assert "Start-PerplService" not in text, "07 не стартует службы до появления базы Api"
