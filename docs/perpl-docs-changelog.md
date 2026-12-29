@@ -1,5 +1,11 @@
 # Changelog документов стека Perpl_onprem
 
+[perpl-karta-rabot 1.6.3] - 2026-12-29
+Раздел В приведён к реестру: было 26 строк R-, стало 49 по числу зарегистрированных документов. Добавлены 23 отсутствовавшие строки, в их числе kontur, perpl-api-read, perpl-etap7-1-pravila-na-moste, perpl-etap7-2-sessiya-i-urovni, perpl-etap7-3-plaginy, perpl-etap7-4-dokumenty, perpl-etap7-5-process, perpl-etap7-6-proverka-i-zhurnal, perpl-etap7-7-dokumenty-katalog, perpl-etap8-inventarizaciya-ustanovshchika, perpl-etap8-plan-dovodki-ustanovshchika, perpl-etap8-ustanovshchik-fok, perpl-plan-stabilizacii, perpl-profil-uzla-schema, perpl-razvorachivanie-servera, perpl-s0-snapshot, perpl-pasport-reliza и perpl-pasport-reliza-schema. Версии восьми строк приведены к реестру, самая крупная разница у perpl-as-restore-login (1.0.0 в 3.0.0) и у самой карты (1.4.0 в 1.6.3). Строки упорядочены по идентификатору. Найдено аудитом шага 10: счёт реестра в карте не совпадал с оглавлением и покрывал не весь раздел.
+
+[perpl-docs-index 2.12.57] - 2026-12-29
+Оглавление поднято до 2.12.57 по карте работ 1.6.3: строка perpl-karta-rabot приведена к версии 1.6.3, размеру 60462 и отпечатку 849E16446E547411, снимок обновлён вместе с версией. Размер 12890 в 12890, отпечаток FB3355EAB525897D в 4C234A94057BCE40.
+
 [installer/fok/modules/07-secrets.ps1 - 2026-12-29] - 2026-12-29
 Живая проверка на laptop_2 показала: pg_hba требует пароль, и psql без -w ждал ввод до таймаута вместо ошибки. Во все вызовы psql секции базы и роли добавлен -w (never prompt for a password): кластер с парольной аутентификацией падает за секунды с текстом fe_sendauth вместо ожидания 120 секунд. Режим отказа стал внятным, механизм не изменился, поэтому дизайн 1.3.3 не правился. Размер 21428 в 21590, отпечаток 3597614025926571 в 3625CF9E98DD7C10.
 

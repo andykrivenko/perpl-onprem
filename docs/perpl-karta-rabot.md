@@ -1,6 +1,6 @@
 # Карта работ стека Perpl_onprem на laptop_2
 
-Версия 1.6.2. Дата 2026-12-29. Владелец: архитектор стека.
+Версия 1.6.3. Дата 2026-12-29. Владелец: архитектор стека.
 
 Назначение: один контролируемый список всех линий работ, чтобы чек по заголовкам этапов не терял пункты. Источники: (а) нумерованные этапы плана perpl-plan-dovodki-laptop2.md, (б) все пункты раздела «Долги и открытые пункты» того же плана, (в) все документы реестра perpl-docs-registry.json. Плюс разделы живых работ за 24.12.2026 и 25.12.2026.
 
@@ -75,32 +75,55 @@
 
 ## В. Документы реестра
 
+- R-kontur / реестр, версия 1.0.2 / зарегистрирован / - / perpl-docs-registry.json
 - R-ngrok-requirements / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-opencode-mcp-origin / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-api-read / реестр, версия 1.0.3 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-as-login-service-profile / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-as-restore-login / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-as-restore-login / реестр, версия 3.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-as-restore-system / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-bridge-limits-plan / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-dispatcher-bypass-plan / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-dostup-sessiya-i-tri-urovnya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-1-pravila-na-moste / реестр, версия 1.0.2 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-2-sessiya-i-urovni / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-3-plaginy / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-4-dokumenty / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-5-process / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-6-proverka-i-zhurnal / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap7-7-dokumenty-katalog / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap8-inventarizaciya-ustanovshchika / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap8-plan-dovodki-ustanovshchika / реестр, версия 1.0.2 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap8-ustanovshchik-fok / реестр, версия 1.3.3 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-flow-appendix / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-fok-pervaya-ploshadka / реестр, версия 1.2.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-fok-runbook / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-karta-rabot / реестр, версия 1.6.3 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-katalog-gruppa3-osnovaniya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-katalog-raskladka / реестр, версия 1.0.1 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-katalog-raskladka / реестр, версия 1.1.1 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-langgraph-rol-v-steke / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-laptop2-params-baseline / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-laptop2-params-baseline / реестр, версия 1.8.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-matrica-zavisimostei-sluzhb / реестр, версия 1.5.1 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-mcp-proxy-0-15-4-ocenka / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-migrate-package-v2 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-paket-admin-laptop2 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-p4e-task1 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-paket-4200-auth / реестр, версия 1.0.5 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-paket-admin-laptop2 / реестр, версия 1.0.1 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-paket-repozitoriya-6-1 / реестр, версия 1.0.4 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-panel-parametrov-praktika / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-parametry-inventarizaciya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-params-safe-edit / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-params-schema / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-pasport-reliza / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-pasport-reliza-schema / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-plaginy-dokumenty-tokeny / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-plan-dovodki-laptop2 / реестр, версия 1.3.4 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-plan-dovodki-laptop2 / реестр, версия 1.3.5 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-plan-stabilizacii / реестр, версия 1.2.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-profil-uzla-schema / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-razvorachivanie-servera / реестр, версия 1.0.10 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-s0-snapshot / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-sessiya-i-urovni-parametrov / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perplexity-requirements / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-karta-rabot / реестр, версия 1.4.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-matrica-zavisimostei-sluzhb / реестр, версия 1.4.1 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-fok-pervaya-ploshadka / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 
 ## Г. Живые работы 24.12.2026
 
