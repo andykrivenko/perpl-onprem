@@ -435,6 +435,20 @@ class TestEngineModule(unittest.TestCase):
         self.assertIn("$profile = 'C:\\Users\\pplx_svc'", t)
         self.assertIn("'\\.config'", t)
 
+    def test_engine_wrapper_stamps_every_log_line(self):
+        # Журнал движка не содержит времени, из-за этого разбор падений упирался
+        # в отсутствие метки. NSSM 2.24 параметр AppTimestampLog не поддерживает
+        # (проверено живым nssm get 30.12.2026), поэтому префикс ставит фильтр
+        # tools\stamp-lines.js прямо в обёртке запуска.
+        t = (ROOT / "bin" / "start-opencode-inner.cmd").read_bytes().decode("ascii")
+        self.assertIn(r"2>&1 | ", t)
+        self.assertIn(r"tools\stamp-lines.js", t)
+        self.assertIn('>> "C:\\Perpl_onprem\\logs\\opencode.log"', t)
+
+    def test_engine_inner_wrapper_is_pure_ascii(self):
+        raw = (ROOT / "bin" / "start-opencode-inner.cmd").read_bytes()
+        self.assertEqual(raw, raw.decode("ascii").encode("ascii"))
+
     def test_engine_readiness_is_a_living_answer(self):
         t = module_text("09-engine.ps1")
         self.assertIn("Wait-PerplHttpAnswer -Url $probe", t)

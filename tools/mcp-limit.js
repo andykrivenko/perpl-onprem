@@ -2,6 +2,7 @@
 const http = require('http');
 const fs = require('fs');
 const policy = require('./bridge-policy.js');
+const callerSource = require('./caller-source.js').callerSource;
 
 const CFG = {
   listen: parseInt(process.env.LIMIT_LISTEN || '8099', 10),
@@ -117,6 +118,7 @@ function policyRequest(body, headers) {
 
 const server = http.createServer(function (req, res) {
   const id = keyOf(req);
+  const src = callerSource(req);
   const b = bucket(id.key);
   const now = Date.now();
 
@@ -139,9 +141,9 @@ const server = http.createServer(function (req, res) {
   else if (b.hits.length + 1 > L.limits.requests_per_minute) { limitName = 'requests_per_minute'; retryAfter = Math.max(1, Math.ceil((b.hits[0] + WINDOW_MS - now) / 1000)); }
 
   const object = req.method + ' ' + req.url;
-  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || '') });
+  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || '') });
   if (limitName) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, retry_after: retryAfter, limit_value: L.limits[limitName] });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, retry_after: retryAfter, limit_value: L.limits[limitName] });
     if (mode === 'enforce') {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(retryAfter) });
       res.end(JSON.stringify({ error: 'rate_limited', limit: limitName, retry_after: retryAfter }));
@@ -173,7 +175,7 @@ const server = http.createServer(function (req, res) {
     bytes += chunk.length;
     if (bytes > L.limits.call_bytes && !blocked) {
       blocked = true;
-      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, bytes: bytes, limit_value: L.limits.call_bytes });
+      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, bytes: bytes, limit_value: L.limits.call_bytes });
       if (mode === 'enforce') {
         res.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' });
         res.end(JSON.stringify({ error: 'too_large', limit: 'call_bytes', limit_value: L.limits.call_bytes }));
@@ -199,7 +201,7 @@ const server = http.createServer(function (req, res) {
     pres.pipe(res);
   });
   preq.on('error', function (e) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, error: String(e && e.message ? e.message : e).slice(0, 200) });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, src_port: src.src_port, via_proxy: src.via_proxy, error: String(e && e.message ? e.message : e).slice(0, 200) });
     try { if (!res.writableEnded) { if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); } res.end(JSON.stringify({ error: 'upstream_unavailable' })); } } catch (e2) {}
     done();
   });
