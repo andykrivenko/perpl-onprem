@@ -1,6 +1,6 @@
 # Карта работ стека Perpl_onprem на laptop_2
 
-Версия 1.6.17. Дата 2026-12-30. Владелец: архитектор стека.
+Версия 1.6.18. Дата 2026-12-30. Владелец: архитектор стека.
 
 Назначение: один контролируемый список всех линий работ, чтобы чек по заголовкам этапов не терял пункты. Источники: (а) нумерованные этапы плана perpl-plan-dovodki-laptop2.md, (б) все пункты раздела «Долги и открытые пункты» того же плана, (в) все документы реестра perpl-docs-registry.json. Плюс разделы живых работ за 24.12.2026 и 25.12.2026.
 
@@ -109,6 +109,7 @@
 - R-perpl-matrica-zavisimostei-sluzhb / реестр, версия 1.5.1 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-mcp-proxy-0-15-4-ocenka / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-migrate-package-v2 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-okno-utrennego-paketa-30-12 / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-p4e-task1 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-paket-4200-auth / реестр, версия 1.0.5 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-paket-admin-laptop2 / реестр, версия 1.0.1 / зарегистрирован / - / perpl-docs-registry.json
@@ -122,11 +123,16 @@
 - R-perpl-plaginy-dokumenty-tokeny / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-plan-dovodki-laptop2 / реестр, версия 1.3.5 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-plan-stabilizacii / реестр, версия 1.2.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-procedura-rotacii-tokena / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-profil-uzla-schema / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-razbor-10-propuschennyh-testov / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-razbor-16-6 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-razbor-16-7 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-razvorachivanie-servera / реестр, версия 1.0.10 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-s0-snapshot / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-sessiya-i-urovni-parametrov / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-stend-povedencheskih-proverok-18a / реестр, версия 1.3.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-zhurnal-polya-i-srok / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perplexity-requirements / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 
 ## Г. Живые работы 24.12.2026
