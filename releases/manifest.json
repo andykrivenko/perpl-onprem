@@ -59,7 +59,7 @@
     "keychain-auth": {
       "version": "4.1.0",
       "version_status": "locked",
-      "note": "живой вердикт doctor --check-only на laptop_2 26.12.2026",
+      "note": "поставляется ПАКЕТОМ: agentsecrets-svc\\keychain-auth.exe с описью agentsecrets-svc\\files.json, отпечаток сверяет модуль 06 при установке. archive_url и source_url у записи намеренно пусты — вендор не публикует дистрибутив, искать ссылку не нужно. Живой вердикт doctor --check-only на laptop_2 26.12.2026 дал версию 4.1.0",
       "source_url": null
     },
     "prefect": {
@@ -80,6 +80,17 @@
       "archive_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
       "archive_size_bytes": 12326476,
       "archive_sha256": "B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7"
+    },
+    "pgsql": {
+      "version": "17.2",
+      "version_status": "locked",
+      "note": "официальный архив бинарников EnterpriseDB для Windows x64, ветка 17.2: один верхний каталог pgsql, 22888 записей, внутри bin, doc, include, lib, pgAdmin 4, share, StackBuilder и bin/pg_ctl.exe — совпадает с деревом releases\\pgsql на laptop_2. Отпечаток снят с этого URL дважды независимо 29.12.2026: исполнителем в песочнице и архитектором лично, оба замера совпали. Отдельного файла .sha256 вендор для 17.2 не публикует (запрос ...zip.sha256 вернул AccessDenied), поэтому отпечаток наш собственный замер официального архива",
+      "source_url": "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip",
+      "size_bytes": null,
+      "sha256": null,
+      "archive_url": "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip",
+      "archive_size_bytes": 311277532,
+      "archive_sha256": "115EB69FA92430F162BDDA2ECED073B60FED538715FB3A19CE0BB8C2D8738D01"
     }
   }
 }

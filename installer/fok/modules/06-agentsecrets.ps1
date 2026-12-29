@@ -1,0 +1,303 @@
+# 06-agentsecrets.ps1 -- AgentSecrets: Postgres, Api, Opaque, Keychain.
+#
+# Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4, item 6.
+# Decisions of the architect, 29.12.2026:
+#   * service name, arguments and environment come from the installer config;
+#   * 06 creates and configures all four services but starts ONLY Postgres and
+#     Keychain: Api and Opaque depend on secrets that module 07 provisions;
+#   * initdb runs here, as the service account, idempotently while
+#     state\pgsql-data is empty;
+#   * environment is set by Set-PerplNssmEnvironment; a value written as a
+#     vault:NAME marker is not set here, module 07 resolves it after the vault
+#     exists. Only marker names are reported, never values.
+#
+# Vendor binaries of the vault are published by nobody: they cannot be fetched
+# from GitHub or from the vendor. They travel inside the FOK package as
+# agentsecrets-svc\<file> together with an inventory agentsecrets-svc\files.json
+# written by tools/build-fok-package.ps1 from the very same files. A clean
+# install from the repository alone therefore cannot provision them; the
+# package is the carrier. The inventory is the fingerprint source: a mismatch
+# is a hard stop, not a warning.
+#
+# Report: names, statuses, counters, file names. Values are never read or
+# printed, and secret values never reach the journal.
+
+function Get-PerplVaultPackageInventory {
+    # Inventory of the vault binaries inside the FOK package: name, size, sha256.
+    # Single source function: a different carrier later changes only this body.
+    param([Parameter(Mandatory=$true)][string]$PackageDir)
+    $path = Join-Path $PackageDir 'files.json'
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "package has no vault inventory: $path"
+    }
+    $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if (-not $doc.PSObject.Properties['files']) {
+        throw "vault inventory has no 'files' array: $path"
+    }
+    return @($doc.files)
+}
+
+function Get-PerplVaultBinary {
+    # Places one vault binary into the stack bin directory after verifying it
+    # against the package inventory. Every mismatch stops the step.
+    param(
+        [Parameter(Mandatory=$true)][string]$PackageDir,
+        [Parameter(Mandatory=$true)][object]$InventoryItem,
+        [Parameter(Mandatory=$true)][string]$TargetDir
+    )
+    $name = [string]$InventoryItem.name
+    if ([string]::IsNullOrWhiteSpace($name)) { throw 'vault inventory entry without a file name' }
+    $src = Join-Path $PackageDir $name
+    if (-not (Test-Path -LiteralPath $src)) { throw "vault binary is missing from the package: $src" }
+    $wantSize = [long]$InventoryItem.size
+    $wantHash = ([string]$InventoryItem.sha256).ToUpper()
+    $gotSize = (Get-Item -LiteralPath $src).Length
+    $gotHash = Get-PerplFileHash -Path $src
+    if ($gotSize -ne $wantSize -or $gotHash -ne $wantHash) {
+        throw "vault binary $name does not match the package inventory: size $gotSize vs $wantSize, sha256 $gotHash vs $wantHash"
+    }
+    if (-not (Test-Path -LiteralPath $TargetDir)) {
+        New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+    }
+    $dst = Join-Path $TargetDir $name
+    $copied = $false
+    if (Test-Path -LiteralPath $dst) {
+        $curSize = (Get-Item -LiteralPath $dst).Length
+        $curHash = Get-PerplFileHash -Path $dst
+        if ($curSize -eq $wantSize -and $curHash -eq $wantHash) {
+            return @{ name = $name; action = 'unchanged' }
+        }
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        $copied = $true
+    } else {
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        $copied = $true
+    }
+    # read-back: the placed file is the verified package file, byte for byte.
+    $rbSize = (Get-Item -LiteralPath $dst).Length
+    $rbHash = Get-PerplFileHash -Path $dst
+    if ($rbSize -ne $wantSize -or $rbHash -ne $wantHash) {
+        throw "read-back of $name failed: size $rbSize vs $wantSize, sha256 $rbHash vs $wantHash"
+    }
+    if ($copied) {
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($dst)
+    }
+    return @{ name = $name; action = 'placed' }
+}
+
+function Initialize-PerplPostgresData {
+    # initdb as the service account. PostgreSQL refuses to run with
+    # administrative privileges, so the elevated installer cannot call initdb
+    # directly. A one-shot scheduled task runs it under the service account and
+    # is removed right after, whatever the outcome.
+    param(
+        [Parameter(Mandatory=$true)][string]$PgBin,
+        [Parameter(Mandatory=$true)][string]$DataDir,
+        [Parameter(Mandatory=$true)][string]$Account,
+        [Parameter(Mandatory=$true)][string]$Password,
+        [Parameter(Mandatory=$true)][string]$LogFile
+    )
+    $initdb = Join-Path $PgBin 'initdb.exe'
+    if (-not (Test-Path -LiteralPath $initdb)) { throw "initdb.exe is absent: $initdb" }
+    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    # cmd.exe needs the doubled quotes around the whole payload.
+    $argLine = '/c ""' + $initdb + '" -D "' + $DataDir + '" > "' + $LogFile + '" 2>&1"'
+    $taskName = 'PerplInitdb'
+    $action = New-ScheduledTaskAction -Execute $cmd -Argument $argLine
+    $code = $null
+    try {
+        Register-ScheduledTask -TaskName $taskName -Action $action -User (('.\' + $Account)) -Password $Password -RunLevel Limited -Force | Out-Null
+        Start-ScheduledTask -TaskName $taskName
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 500
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        } while ($task.State -eq 'Running' -and $sw.Elapsed.TotalSeconds -lt 300)
+        if ($task.State -eq 'Running') { throw "initdb did not finish within 300 s (task $taskName)" }
+        $code = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
+    } finally {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if ($code -ne 0) { throw "initdb returned $code, log: $LogFile" }
+    return $code
+}
+
+function Register-PerplPostgresService {
+    # Native vendor registration of AgentSecretsPostgres: parity with laptop_2
+    # and the documented exception to the NSSM rule. The resulting image path is
+    # "<pg_ctl.exe>" runservice -N "<name>" -D "<data>" -w
+    # pg_ctl runservice declares no dependency on RPCSS, so the dependency is
+    # set here explicitly and read back.
+    param(
+        [Parameter(Mandatory=$true)][string]$PgHome,
+        [Parameter(Mandatory=$true)][string]$DataDir,
+        [Parameter(Mandatory=$true)][string]$Account,
+        [Parameter(Mandatory=$true)][string]$Password
+    )
+    $pgBin = Join-Path $PgHome 'bin'
+    $pgCtl = Join-Path $pgBin 'pg_ctl.exe'
+    $svcName = 'AgentSecretsPostgres'
+    $runAs = '.\' + $Account
+    $exists = [bool](Get-Service -Name $svcName -ErrorAction SilentlyContinue)
+    if (-not $exists) {
+        $regArgs = 'register -N "' + $svcName + '" -D "' + $DataDir + '" -S auto -U "' + $runAs + '" -P "' + $Password + '"'
+        Invoke-PerplProcess -FilePath $pgCtl -Arguments $regArgs -WorkingDirectory $pgBin -TimeoutSec 180 | Out-Null
+        Register-PerplRollback -Undo { param($h, $n) & (Join-Path (Join-Path $h 'bin') 'pg_ctl.exe') unregister -N $n | Out-Null } -UndoArgs @($PgHome, $svcName)
+    }
+    $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+    if (-not $svc) { throw "service $svcName is absent after pg_ctl register" }
+    & sc.exe config $svcName depend= RPCSS | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe config depend= for $svcName returned $LASTEXITCODE" }
+    $qc = (& sc.exe qc $svcName | Out-String)
+    if ($qc -notmatch 'RPCSS') { throw "read-back of sc.exe qc for $svcName does not show the RPCSS dependency" }
+    return @{ name = $svcName; created = (-not $exists); dependency = 'RPCSS' }
+}
+
+Invoke-PerplStep -Name 'agentsecrets' -Body {
+    $root = $script:Root
+    $result = @{}
+    $names = @('AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain')
+
+    $svc = @{}
+    foreach ($s in @($cfg.services)) { $svc[[string]$s.name] = $s }
+    foreach ($n in $names) {
+        if (-not $svc.ContainsKey($n)) { throw "installer config has no service $n" }
+        if ([string]::IsNullOrWhiteSpace([string]$svc[$n].arguments)) { throw "installer config has no arguments for service $n" }
+    }
+
+    $pgHome = Join-Path $root 'releases\pgsql'
+    $pgBin = Join-Path $pgHome 'bin'
+    $pgCtl = Join-Path $pgBin 'pg_ctl.exe'
+    $dataDir = Join-Path $root 'state\pgsql-data'
+    $binDir = Join-Path $root 'bin'
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'tools\nssm.exe')
+
+    # 1) PostgreSQL: the vendor archive, pinned by url, size and sha256.
+    $pgEntry = $m.manifest.entries.pgsql
+    Assert-PerplArchiveEntry -Entry $pgEntry -Name 'pgsql'
+    if (-not (Test-Path -LiteralPath $pgCtl)) {
+        New-Item -ItemType Directory -Path (Join-Path $root 'releases') -Force | Out-Null
+        $zip = Join-Path $env:TEMP 'perpl-pgsql-17.2.zip'
+        Invoke-PerplDownload -Url $pgEntry.archive_url -OutFile $zip -ExpectedSize ([long]$pgEntry.archive_size_bytes) -ExpectedSha256 ([string]$pgEntry.archive_sha256)
+        try {
+            # The vendor archive carries a single top directory pgsql, so
+            # unpacking into releases yields exactly releases\pgsql.
+            Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'releases') -Force
+        } finally {
+            Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-Path -LiteralPath $pgCtl)) { throw "unpacked pgsql archive has no bin\pg_ctl.exe: $pgCtl" }
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($pgHome)
+        $result.pgsql = 'unpacked'
+    } else {
+        $result.pgsql = 'present'
+    }
+    $pgVersion = (Invoke-PerplProcess -FilePath $pgCtl -Arguments '--version' -WorkingDirectory $pgBin -TimeoutSec 60).stdout.Trim()
+    if ($pgVersion -notmatch [regex]::Escape([string]$pgEntry.version)) {
+        throw "pgsql version mismatch: pg_ctl reports '$pgVersion', manifest pins $($pgEntry.version)"
+    }
+    $result.pgsql_version = $pgVersion
+
+    # 2) Vault binaries: inside the package, verified against its inventory.
+    $pkgDir = Join-Path $env:PERPL_INSTALLER_DIR ([string]$cfg.package.agentsecrets_svc_dir)
+    $inventory = Get-PerplVaultPackageInventory -PackageDir $pkgDir
+    $placed = @()
+    foreach ($item in $inventory) {
+        $placed += (Get-PerplVaultBinary -PackageDir $pkgDir -InventoryItem $item -TargetDir $binDir)
+    }
+    $result.vault_files = @($placed | ForEach-Object { $_.name + '=' + $_.action })
+    foreach ($need in @('opaque-sidecar.exe', 'keychain-auth.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $binDir $need))) {
+            throw "vault binary $need is absent from the package inventory: $pkgDir\files.json"
+        }
+    }
+
+    # 3) initdb, idempotent while the data directory is empty.
+    $pgAccount = [string]$svc['AgentSecretsPostgres'].account
+    if ([string]::IsNullOrWhiteSpace($pgAccount)) { throw 'installer config has no account for AgentSecretsPostgres' }
+    $pgPassword = Get-PerplAccountPassword -Name $pgAccount
+    $versionFile = Join-Path $dataDir 'PG_VERSION'
+    if (Test-Path -LiteralPath $versionFile) {
+        $result.initdb = 'present'
+    } else {
+        if (Test-Path -LiteralPath $dataDir) {
+            $left = @(Get-ChildItem -LiteralPath $dataDir -Force -ErrorAction SilentlyContinue)
+            if ($left.Count -gt 0) {
+                throw "data directory is not empty but has no PG_VERSION, refusing to initialise over it: $dataDir"
+            }
+        } else {
+            New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+        }
+        $logFile = Join-Path $root ('state\ops\initdb-' + (Get-Date -Format 'yyyyMMddTHHmmss') + '.log')
+        New-Item -ItemType Directory -Path (Split-Path $logFile) -Force | Out-Null
+        Initialize-PerplPostgresData -PgBin $pgBin -DataDir $dataDir -Account $pgAccount -Password $pgPassword -LogFile $logFile
+        if (-not (Test-Path -LiteralPath $versionFile)) { throw "initdb finished but PG_VERSION is absent: $versionFile" }
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($dataDir)
+        $result.initdb = 'created'
+        $result.initdb_log = $logFile
+    }
+    $result.pg_data_version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+
+    # 4) Services. Postgres by the vendor mechanism, the other three by NSSM.
+    $result.postgres = Register-PerplPostgresService -PgHome $pgHome -DataDir $dataDir -Account $pgAccount -Password $pgPassword
+
+    $apiExe = Join-Path $root 'releases\as-venv\Scripts\uvicorn.exe'
+    $apiSrc = Join-Path $root 'releases\as-server-src\agentsecrets-server-main'
+    if (-not (Test-Path -LiteralPath $apiExe)) {
+        throw "AgentSecretsApi program is absent: $apiExe. Neither a module nor the design provisions the Api environment; this is a package gap, not a reason to skip."
+    }
+    if (-not (Test-Path -LiteralPath $apiSrc)) {
+        throw "AgentSecretsApi application directory is absent: $apiSrc. Neither a module nor the design provisions the Api source; this is a package gap, not a reason to skip."
+    }
+    $targets = @{
+        'AgentSecretsApi' = @{ program = $apiExe; dir = $apiSrc }
+        'AgentSecretsOpaque' = @{ program = (Join-Path $binDir 'opaque-sidecar.exe'); dir = $root }
+        'AgentSecretsKeychain' = @{ program = (Join-Path $binDir 'keychain-auth.exe'); dir = $root }
+    }
+    $created = @{}
+    foreach ($n in $targets.Keys) {
+        $acct = [string]$svc[$n].account
+        if ([string]::IsNullOrWhiteSpace($acct)) { throw "installer config has no account for $n" }
+        $pw = Get-PerplAccountPassword -Name $acct
+        $r = Install-PerplNssmService -NssmPath $nssm -ServiceName $n -Program $targets[$n].program -Arguments ([string]$svc[$n].arguments) -AppDirectory $targets[$n].dir -AppExit 'Restart' -ObjectName (('.\' + $acct)) -ObjectPassword $pw
+        $created[$n] = $r.created
+    }
+    $result.services_created = $created
+
+    # 5) Environment: literals now, vault markers are left to module 07.
+    $envRecords = @{}
+    $vaultMarkers = @{}
+    foreach ($n in $names) {
+        $literal = @{}
+        $pending = @()
+        $envCfg = $svc[$n].environment
+        if ($envCfg) {
+            foreach ($p in $envCfg.PSObject.Properties) {
+                $value = [string]$p.Value
+                if ($value -like 'vault:*') {
+                    # Name only: the value is resolved by module 07, after the
+                    # vault exists, and never appears here.
+                    $pending += ($p.Name + '<-' + $value.Substring(6))
+                    continue
+                }
+                $literal[$p.Name] = $value
+            }
+        }
+        if ($literal.Count -gt 0) {
+            $set = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal
+            $envRecords[$n] = $set.total
+        }
+        if ($pending.Count -gt 0) { $vaultMarkers[$n] = $pending }
+    }
+    $result.environment_records = $envRecords
+    $result.vault_markers = $vaultMarkers
+
+    # 6) Start only what does not depend on vault secrets.
+    $started = @{}
+    foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain')) {
+        $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
+    }
+    $result.started = $started
+    $result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')
+    return $result
+}

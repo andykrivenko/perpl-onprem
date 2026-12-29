@@ -83,6 +83,23 @@ foreach ($it in $items) {
     Copy-Item $srcPath $dstPath -Force
 }
 
+# Опись бинарников хранилища едет ВНУТРИ пакета рядом с самими файлами: на узле
+# dist\bundle.lock.json нет, а проверять отпечатки при установке надо. Опись
+# пишется из тех же файлов, что и копируются, поэтому расхождение возможно
+# только при порче уже собранного пакета. Без файлов опись не пишется: пакет
+# без бинарников хранилища виден модулю 06 по отсутствию описи и падает громко.
+if ($vaultFiles.Count -gt 0) {
+    $invDir = Join-Path $staging 'agentsecrets-svc'
+    New-Item -ItemType Directory -Path $invDir -Force | Out-Null
+    $inventory = [ordered]@{
+        generated_by = 'tools/build-fok-package.ps1'
+        source = $VaultBin
+        files = @($vaultFiles)
+    }
+    $inventory | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $invDir 'files.json') -Encoding UTF8
+    Write-Host ("опись бинарников хранилища: agentsecrets-svc\\files.json, файлов " + $vaultFiles.Count)
+}
+
 # Манифест должен быть залочен: в пакет не уезжает недозаполненный.
 $m = Get-Content (Join-Path $staging 'releases\manifest.json') -Raw | ConvertFrom-Json
 $pending = @()

@@ -1,0 +1,585 @@
+﻿{
+    "ts":  "2026-12-29T00:25:51.6216277Z",
+    "services":  [
+                     {
+                         "name":  "AgentSecretsPostgres",
+                         "present":  true,
+                         "display":  "AgentSecretsPostgres",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  ".\\pplx_svc",
+                         "pathname":  "\"C:\\Perpl_onprem\\releases\\pgsql\\bin\\pg_ctl.exe\" runservice -N \"AgentSecretsPostgres\" -D \"C:\\Perpl_onprem\\state\\pgsql-data\" -w",
+                         "processid":  5756,
+                         "application":  "\u003cempty\u003e",
+                         "appdirectory":  "\u003cempty\u003e",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "\u003cempty\u003e",
+                         "appstderr":  "\u003cempty\u003e",
+                         "approtatefiles":  "\u003cempty\u003e",
+                         "appparameters_keys":  [
+                                                    "\u003cempty\u003e"
+                                                ],
+                         "env_var_names":  [
+
+                                           ],
+                         "depend_on_service":  [
+                                                   "RPCSS"
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  5432,
+                                                  "pid":  8140,
+                                                  "addr":  "::1"
+                                              },
+                                              {
+                                                  "port":  5432,
+                                                  "pid":  8140,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "AgentSecretsApi",
+                         "present":  true,
+                         "display":  "AgentSecretsAPI",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  ".\\pplx_svc",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  5748,
+                         "application":  "C:\\Perpl_onprem\\releases\\as-venv\\Scripts\\uvicorn.exe",
+                         "appdirectory":  "C:\\Perpl_onprem\\releases\\as-server-src\\agentsecrets-server-main",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\as-api.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\as-api.err.log",
+                         "approtatefiles":  "0",
+                         "appparameters_keys":  [
+                                                    "--host",
+                                                    "--port"
+                                                ],
+                         "env_var_names":  [
+
+                                           ],
+                         "app_exe_size":  108346,
+                         "app_exe_sha256":  "1CDEB08ED29B7BEB18EA6170C226F2C4A0D0A83D1992FCFEEA29855EE4292674",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  8000,
+                                                  "pid":  9224,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "AgentSecretsOpaque",
+                         "present":  true,
+                         "display":  "AgentSecretsOpaque",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  ".\\pplx_svc",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  6304,
+                         "application":  "C:\\Perpl_onprem\\bin\\opaque-sidecar.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\as-opaque.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\as-opaque.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-addr"
+                                                ],
+                         "env_var_names":  [
+                                               "OPAQUE_SIDECAR_TOKEN",
+                                               "OPAQUE_SERVER_KEY_MATERIAL"
+                                           ],
+                         "app_exe_size":  11237888,
+                         "app_exe_sha256":  "0F926118D296E5E8DA978A6E1AB06A1B987D15519F33B5881F113B9F7C94B6D5",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  8790,
+                                                  "pid":  8000,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "AgentSecretsKeychain",
+                         "present":  true,
+                         "display":  "AgentSecretsKeychain",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  "LocalSystem",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  159160,
+                         "application":  "C:\\Perpl_onprem\\bin\\keychain-auth.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\kca.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\kca.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "--socket",
+                                                    "-auth"
+                                                ],
+                         "env_var_names":  [
+                                               "USERPROFILE"
+                                           ],
+                         "app_exe_size":  8821760,
+                         "app_exe_sha256":  "21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+
+                                          ]
+                     },
+                     {
+                         "name":  "perpl-prefect",
+                         "present":  true,
+                         "display":  "Perpl dispatcher (Prefect)",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  "LocalSystem",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  193284,
+                         "application":  "cmd.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\nssm-prefect.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\nssm-prefect.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-vault",
+                                                    "-prefect-server"
+                                                ],
+                         "env_var_names":  [
+
+                                           ],
+                         "app_exe_missing":  "cmd.exe",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  4200,
+                                                  "pid":  95836,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "perpl-bridge",
+                         "present":  true,
+                         "display":  "Perpl Perpl MCP bridge",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  ".\\perpl_svc",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  6244,
+                         "application":  "cmd.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\nssm-bridge.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\nssm-bridge.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-mcp-bridge"
+                                                ],
+                         "env_var_names":  [
+                                               "USERPROFILE",
+                                               "HOME",
+                                               "APPDATA",
+                                               "LOCALAPPDATA",
+                                               "XDG_CONFIG_HOME"
+                                           ],
+                         "app_exe_missing":  "cmd.exe",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  8100,
+                                                  "pid":  10072,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "perpl-engine",
+                         "present":  true,
+                         "display":  "Perpl OpenCode engine",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  ".\\perpl_eng",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  221316,
+                         "application":  "cmd.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\nssm-engine.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\nssm-engine.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-opencode"
+                                                ],
+                         "env_var_names":  [
+                                               "USERPROFILE",
+                                               "HOME",
+                                               "APPDATA",
+                                               "LOCALAPPDATA",
+                                               "XDG_CONFIG_HOME"
+                                           ],
+                         "app_exe_missing":  "cmd.exe",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  4096,
+                                                  "pid":  223832,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "name":  "perpl-worker",
+                         "present":  true,
+                         "display":  "perpl-worker",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  "LocalSystem",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  52456,
+                         "application":  "cmd.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\nssm-worker.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\nssm-worker.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-vault",
+                                                    "-venv",
+                                                    "--pool",
+                                                    "-process"
+                                                ],
+                         "env_var_names":  [
+                                               "PREFECT_API_URL",
+                                               "PREFECT_HOME",
+                                               "PYTHONUTF8",
+                                               "PYTHONIOENCODING"
+                                           ],
+                         "app_exe_missing":  "cmd.exe",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+
+                                          ]
+                     },
+                     {
+                         "name":  "ngrok",
+                         "present":  true,
+                         "display":  "ngrok",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  "LocalSystem",
+                         "pathname":  "C:\\Perpl_onprem\\releases\\ngrok\\ngrok.exe service run --config C:\\Perpl_onprem\\state\\ngrok-service.yml",
+                         "processid":  5860,
+                         "application":  "\u003cempty\u003e",
+                         "appdirectory":  "\u003cempty\u003e",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "\u003cempty\u003e",
+                         "appstderr":  "\u003cempty\u003e",
+                         "approtatefiles":  "\u003cempty\u003e",
+                         "appparameters_keys":  [
+                                                    "\u003cempty\u003e"
+                                                ],
+                         "env_var_names":  [
+
+                                           ],
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  4040,
+                                                  "pid":  5860,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     },
+                     {
+                         "present":  false,
+                         "name":  "perpl-heartbeat"
+                     },
+                     {
+                         "name":  "perpl-limit",
+                         "present":  true,
+                         "display":  "perpl-limit",
+                         "state":  "Running",
+                         "startmode":  "Auto",
+                         "account":  "LocalSystem",
+                         "pathname":  "C:\\Perpl_onprem\\tools\\nssm.exe",
+                         "processid":  5808,
+                         "application":  "C:\\Perpl_onprem\\releases\\node\\node-v22.24.0-win-x64\\node.exe",
+                         "appdirectory":  "C:\\Perpl_onprem",
+                         "appexit":  "\u003cempty\u003e",
+                         "appstdout":  "C:\\Perpl_onprem\\logs\\nssm-limit.out.log",
+                         "appstderr":  "C:\\Perpl_onprem\\logs\\nssm-limit.err.log",
+                         "approtatefiles":  "1",
+                         "appparameters_keys":  [
+                                                    "-limit"
+                                                ],
+                         "env_var_names":  [
+                                               "LIMIT_LISTEN",
+                                               "LIMIT_UPSTREAM_PORT",
+                                               "LIMIT_JOURNAL",
+                                               "LIMIT_PARAMS"
+                                           ],
+                         "app_exe_size":  87428936,
+                         "app_exe_sha256":  "F691BE7921D1E32D13307F3ED4EF16958D2EA36B69586C5A51043CBD220CA825",
+                         "depend_on_service":  [
+
+                                               ],
+                         "listen_ports":  [
+                                              {
+                                                  "port":  8099,
+                                                  "pid":  9132,
+                                                  "addr":  "127.0.0.1"
+                                              }
+                                          ]
+                     }
+                 ],
+    "bin_files":  [
+                      {
+                          "sha256":  "21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE",
+                          "name":  "keychain-auth.exe",
+                          "size":  8821760
+                      },
+                      {
+                          "sha256":  "BC3045BA2FF9561B603774C36E001E1ADC752F011B991760EE495E7575CBAF6A",
+                          "name":  "LICENSE",
+                          "size":  1070
+                      },
+                      {
+                          "sha256":  "0F926118D296E5E8DA978A6E1AB06A1B987D15519F33B5881F113B9F7C94B6D5",
+                          "name":  "opaque-sidecar.exe",
+                          "size":  11237888
+                      },
+                      {
+                          "sha256":  "1B0AFAB18FE92487B6094DD669D3F146350852DA904DC4E37F6FFCA99AB9ED68",
+                          "name":  "perpl-apply-keys.ps1",
+                          "size":  7503
+                      },
+                      {
+                          "sha256":  "048616C54B79D2C9725B9B3B8F6225FD728D8E226FE623C96C7C7051A09A2C9C",
+                          "name":  "prefect-run-test.cmd",
+                          "size":  813
+                      },
+                      {
+                          "sha256":  "048616C54B79D2C9725B9B3B8F6225FD728D8E226FE623C96C7C7051A09A2C9C",
+                          "name":  "prefect-run.cmd",
+                          "size":  813
+                      },
+                      {
+                          "sha256":  "357D8954A0F41C1276ED20E5E23A6A1F4EF330418CA9D8DC3F7B5E222EAAADB3",
+                          "name":  "prefect-run.cmd.bak-20261224-auth",
+                          "size":  777
+                      },
+                      {
+                          "sha256":  "2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07",
+                          "name":  "prefect-vault.cmd",
+                          "size":  416
+                      },
+                      {
+                          "sha256":  "A8C9F94A732CE4DB6EF5A10246C46BDF1A293249358AE1791786E1E11E126BD5",
+                          "name":  "README.md",
+                          "size":  12442
+                      },
+                      {
+                          "sha256":  "BA990D75050BC686E0F719F8D383A86060C416B89D33B73877C03F05C5891015",
+                          "name":  "restore-bridge-stage2.ps1",
+                          "size":  324
+                      },
+                      {
+                          "sha256":  "8ADE57C6391F4C5B93C15DD41DF18A5362FA222EDE0E66B4C81ED7913EB42992",
+                          "name":  "start-mcp-bridge.cmd",
+                          "size":  402
+                      },
+                      {
+                          "sha256":  "E32DC8915B1F3D06B65E4894D923772EDBBE7579864E7512594113417CDDF55D",
+                          "name":  "start-opencode-inner.cmd",
+                          "size":  164
+                      },
+                      {
+                          "sha256":  "8D0ABB09F36367B3BA8F4339B3FA36A2BC137BEE5355CA0C1AF3CC35B6902FC6",
+                          "name":  "start-opencode.cmd",
+                          "size":  286
+                      },
+                      {
+                          "sha256":  "C0672B091624C027A39EAAC5F67F50F380980F7A8477C386DE984279103B61D3",
+                          "name":  "start-opencode.cmd.bak-20261224-102553",
+                          "size":  303
+                      },
+                      {
+                          "sha256":  "38EBC20E0D24E7EF101FAC255D605C4BCD913274514304EE6A143DE937413F7A",
+                          "name":  "start-prefect-schedules.cmd",
+                          "size":  306
+                      },
+                      {
+                          "sha256":  "38EBC20E0D24E7EF101FAC255D605C4BCD913274514304EE6A143DE937413F7A",
+                          "name":  "start-prefect-schedules.cmd.bak-20261224-auth",
+                          "size":  306
+                      },
+                      {
+                          "sha256":  "8229C266C6687ED4625EA8C8E7A009CFA4046D9CD01518B1557DED31628FD81A",
+                          "name":  "start-prefect-server-auth.cmd",
+                          "size":  483
+                      },
+                      {
+                          "sha256":  "428274106C51171A3C76C22C147B9791564F67ACCE6463AACEF4290011295BAB",
+                          "name":  "start-prefect-server-inner.cmd",
+                          "size":  645
+                      },
+                      {
+                          "sha256":  "1665FA0B69D8194162B1B12EAE1F49C9045521586DF0CFC43940314223498C86",
+                          "name":  "start-prefect-server.cmd",
+                          "size":  228
+                      },
+                      {
+                          "sha256":  "1665FA0B69D8194162B1B12EAE1F49C9045521586DF0CFC43940314223498C86",
+                          "name":  "start-prefect-server.cmd.bak-20261224-auth",
+                          "size":  228
+                      },
+                      {
+                          "sha256":  "44B781CF9A534F39B14B6D78FD0589716E1BFCCF2506C6F78E68E2DA62492FA8",
+                          "name":  "start-prefect-worker.cmd",
+                          "size":  337
+                      }
+                  ],
+    "agentsecrets-svc_files":  [
+                                   {
+                                       "sha256":  "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
+                                       "name":  "agentsecrets.exe_3.4.0",
+                                       "size":  17632256
+                                   },
+                                   {
+                                       "sha256":  "21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE",
+                                       "name":  "keychain-auth.exe",
+                                       "size":  8821760
+                                   }
+                               ],
+    "prefect_pip_freeze":  [
+                               "aiosqlite==0.22.1",
+                               "alembic==1.20.1",
+                               "amplitude-analytics==1.3.0",
+                               "annotated-doc==0.0.7",
+                               "annotated-types==0.8.0",
+                               "anyio==4.16.0",
+                               "apprise==2.4.0",
+                               "asgi-lifespan==2.1.0",
+                               "asyncpg==0.32.0",
+                               "attrs==26.1.0",
+                               "beartype==0.23.1",
+                               "burner-redis==0.1.7",
+                               "cachetools==8.0.5",
+                               "certifi==2026.11.20",
+                               "cffi==2.1.1",
+                               "charset-normalizer==3.5.3",
+                               "click==8.5.1",
+                               "cloudpickle==3.1.3",
+                               "colorama==0.4.6",
+                               "coolname==5.0.0",
+                               "cronsim==2.9",
+                               "cryptography==51.0.1",
+                               "cyclopts==5.8.1",
+                               "dateparser==1.5.1",
+                               "docker==7.2.0",
+                               "docstring_parser==0.18.0",
+                               "exceptiongroup==1.3.2",
+                               "fastapi==0.165.2",
+                               "fsspec==2026.9.0",
+                               "graphviz==0.21",
+                               "greenlet==3.5.6",
+                               "griffe==2.4.1",
+                               "griffecli==2.4.1",
+                               "griffelib==2.4.1",
+                               "h11==0.16.0",
+                               "h2==4.4.1",
+                               "hpack==4.2.0",
+                               "httpcore==1.0.9",
+                               "httpx==0.29.0",
+                               "humanize==4.17.0",
+                               "hyperframe==6.1.0",
+                               "idna==3.22",
+                               "Jinja2==3.1.6",
+                               "jinja2_humanize_extension==0.4.1",
+                               "jsonpatch==1.49",
+                               "jsonpointer==3.12",
+                               "jsonschema==4.26.0",
+                               "jsonschema-specifications==2025.9.1",
+                               "Mako==1.4.3",
+                               "Markdown==3.11.4",
+                               "markdown-it-py==4.4.0",
+                               "MarkupSafe==3.0.4",
+                               "mdurl==0.1.2",
+                               "oauthlib==4.0.1",
+                               "opentelemetry-api==1.46.2",
+                               "packaging==26.4",
+                               "pathspec==1.1.1",
+                               "pluggy==1.7.0",
+                               "prefect==3.9.8",
+                               "prometheus_client==0.27.0",
+                               "py-key-value-aio==0.5.0",
+                               "pycparser==3.12",
+                               "pydantic==2.14.4",
+                               "pydantic-extra-types==2.11.1",
+                               "pydantic-settings==2.16.4",
+                               "pydantic_core==2.50.5",
+                               "pydocket==0.36.1",
+                               "Pygments==2.21.0",
+                               "python-dateutil==2.9.0.post0",
+                               "python-dotenv==1.2.4",
+                               "python-json-logger==4.2.0",
+                               "python-slugify==9.2.1",
+                               "pytz==2026.6",
+                               "pywin32==312",
+                               "PyYAML==6.0.5",
+                               "readchar==4.2.2",
+                               "redis==8.2.1",
+                               "referencing==0.37.0",
+                               "regex==2026.12.19",
+                               "requests==2.34.2",
+                               "requests-oauthlib==2.0.0",
+                               "rfc3339-validator==0.1.4",
+                               "rich==15.0.0",
+                               "rich-rst==2.2.0",
+                               "rpds-py==2026.9.1",
+                               "ruamel.yaml==0.19.1",
+                               "semver==3.2.2",
+                               "shellingham==1.5.4",
+                               "six==1.17.0",
+                               "sniffio==1.3.1",
+                               "SQLAlchemy==2.1.10",
+                               "starlette==1.11.2",
+                               "text-unidecode==1.3",
+                               "toml==0.10.2",
+                               "typer==0.29.5",
+                               "typing-inspection==0.4.5",
+                               "typing_extensions==4.16.0",
+                               "tzdata==2026.6",
+                               "tzlocal==5.4.5",
+                               "uncalled-for==0.7.0",
+                               "urllib3==2.8.1",
+                               "uvicorn==0.58.0",
+                               "watchfiles==1.3.0",
+                               "websockets==17.4",
+                               "whenever==0.11.1"
+                           ]
+}

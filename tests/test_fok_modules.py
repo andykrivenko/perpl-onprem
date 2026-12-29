@@ -6,6 +6,7 @@ size_bytes + sha256) и форма манифеста версий.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unittest
@@ -174,3 +175,103 @@ class TestConfigServiceArgumentsAndEnvironment(unittest.TestCase):
         self.assertEqual(svc["AgentSecretsApi"]["arguments"], "core.asgi:application --host 127.0.0.1 --port 8000")
         self.assertEqual(svc["AgentSecretsOpaque"]["arguments"], "-addr 127.0.0.1:8790")
         self.assertEqual(svc["AgentSecretsPostgres"]["arguments"].split()[0], "runservice")
+
+
+class TestAgentSecretsModule(unittest.TestCase):
+    """Инварианты модуля 06-agentsecrets.ps1 и связанных артефактов."""
+
+    def module(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "06-agentsecrets.ps1").read_text(encoding="utf-8")
+
+    def test_module_is_pure_ascii(self):
+        raw = (ROOT / "installer" / "fok" / "modules" / "06-agentsecrets.ps1").read_bytes()
+        bad = [b for b in raw if b > 0x7F]
+        self.assertEqual(bad, [], "пакетный код .ps1 обязан быть чистым ASCII")
+
+    def test_pgsql_is_pinned_archive_with_size_and_hash(self):
+        text = self.module()
+        self.assertIn("Assert-PerplArchiveEntry -Entry $pgEntry -Name 'pgsql'", text)
+        self.assertIn("$pgEntry.archive_size_bytes", text)
+        self.assertIn("$pgEntry.archive_sha256", text)
+        self.assertIn("-ExpectedSha256 ([string]$pgEntry.archive_sha256)", text)
+
+    def test_binaries_come_from_package_inventory_with_fingerprint_check(self):
+        text = self.module()
+        self.assertIn("function Get-PerplVaultPackageInventory", text)
+        self.assertIn("agentsecrets-svc", text)
+        self.assertIn("files.json", text)
+        self.assertIn("does not match the package inventory", text)
+        self.assertIn("read-back of $name failed", text)
+
+    def test_initdb_runs_as_service_account_and_refuses_foreign_data(self):
+        text = self.module()
+        self.assertIn("New-ScheduledTaskAction", text)
+        self.assertIn("Register-ScheduledTask", text)
+        self.assertIn("Unregister-ScheduledTask", text)
+        self.assertIn("data directory is not empty but has no PG_VERSION", text)
+        self.assertIn("Get-PerplAccountPassword -Name $pgAccount", text)
+
+    def test_vault_markers_are_not_set_by_module_06(self):
+        text = self.module()
+        self.assertIn("if ($value -like 'vault:*')", text)
+        self.assertIn("$value.Substring(6)", text)
+        # Метка уходит в отчёт только именем: значение подставит модуль 07.
+        self.assertIn("$pending += ($p.Name + '<-' + $value.Substring(6))", text)
+
+    def test_only_secret_free_services_are_started(self):
+        text = self.module()
+        self.assertIn("foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain'))", text)
+        self.assertIn("$result.deferred_start = @('AgentSecretsApi', 'AgentSecretsOpaque')", text)
+        start_block = text.split("$started = @{}", 1)[1]
+        self.assertNotIn("AgentSecretsApi", start_block.split("$result.started", 1)[0])
+
+    def test_postgres_dependency_on_rpcss_is_set_and_read_back(self):
+        text = self.module()
+        self.assertIn("sc.exe config $svcName depend= RPCSS", text)
+        self.assertIn("sc.exe qc $svcName", text)
+        self.assertIn("does not show the RPCSS dependency", text)
+
+    def test_service_definitions_come_from_config_with_arguments(self):
+        text = self.module()
+        self.assertIn("installer config has no service $n", text)
+        self.assertIn("installer config has no arguments for service $n", text)
+        self.assertIn("$svc[[string]$s.name] = $s", text)
+
+
+class TestManifestAndPackageFacts(unittest.TestCase):
+    """Пины манифеста и опись бинарей хранилища в сборщике пакета."""
+
+    def entry(self, name: str) -> dict:
+        manifest = json.loads((ROOT / "releases" / "manifest.json").read_text(encoding="utf-8"))
+        return manifest["entries"][name]
+
+    def test_manifest_lock_matches_manifest_bytes(self):
+        raw = (ROOT / "releases" / "manifest.json").read_bytes()
+        lock = json.loads((ROOT / "releases" / "manifest.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["sha256"], hashlib.sha256(raw).hexdigest().upper())
+
+    def test_pgsql_entry_is_pinned_by_architect_confirmed_fingerprint(self):
+        e = self.entry("pgsql")
+        self.assertEqual(e["version"], "17.2")
+        self.assertEqual(e["version_status"], "locked")
+        self.assertEqual(e["archive_url"], "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip")
+        self.assertEqual(e["archive_size_bytes"], 311277532)
+        self.assertEqual(e["archive_sha256"], "115EB69FA92430F162BDDA2ECED073B60FED538715FB3A19CE0BB8C2D8738D01")
+
+    def test_keychain_auth_entry_points_to_package_carrier(self):
+        e = self.entry("keychain-auth")
+        self.assertEqual(e["version"], "4.1.0")
+        self.assertIsNone(e["source_url"])
+        self.assertIn("agentsecrets-svc", e["note"])
+        self.assertIn("files.json", e["note"])
+
+    def test_builder_writes_vault_inventory_inside_package(self):
+        text = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8")
+        self.assertIn("$invDir = Join-Path $staging 'agentsecrets-svc'", text)
+        self.assertIn("(Join-Path $invDir 'files.json')", text)
+        self.assertIn("files = @($vaultFiles)", text)
+
+    def test_api_ports_are_checked_before_install(self):
+        example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        self.assertIn(8000, example["ports_check"])
+        self.assertIn(8790, example["ports_check"])
