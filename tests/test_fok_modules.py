@@ -238,6 +238,82 @@ class TestAgentSecretsModule(unittest.TestCase):
         self.assertIn("$svc[[string]$s.name] = $s", text)
 
 
+class TestPrefectModule(unittest.TestCase):
+    """Module 08: venv from the pinned requirements, cmd.exe services, live nssm values."""
+
+    def text(self) -> str:
+        return module_text("08-prefect.ps1")
+
+    def test_module_is_pure_ascii(self):
+        raw = (MODULES / "08-prefect.ps1").read_bytes()
+        self.assertEqual([b for b in raw if b > 127], [])
+
+    def test_pin_is_read_from_requirements_file_not_hardcoded(self):
+        t = self.text()
+        self.assertIn("Get-PerplPinnedVersion -RequirementsPath $requirements -Package 'prefect'", t)
+        self.assertIn("$reqRel = [string]$cfg.prefect.requirements_path", t)
+        self.assertIn("must pin $Package exactly once", t)
+
+    def test_venv_is_built_locally_from_requirements(self):
+        t = self.text()
+        self.assertIn("-m venv", t)
+        self.assertIn("pip install --no-input --disable-pip-version-check --requirement", t)
+        self.assertIn("[string]$cfg.prefect.venv_dir", t)
+
+    def test_cli_version_proves_the_pin(self):
+        t = self.text()
+        self.assertIn("-Arguments '--version'", t)
+        self.assertIn("prefect version mismatch", t)
+
+    def test_missing_vault_wrapper_is_a_hard_stop(self):
+        t = self.text()
+        self.assertIn("prefect-vault\\.cmd", t)
+        self.assertIn("the carrier of this wrapper is not decided yet", t)
+
+    def test_services_run_cmd_exe_with_arguments_from_config(self):
+        t = self.text()
+        self.assertIn("$program = Join-Path $env:SystemRoot 'System32\\cmd.exe'", t)
+        self.assertIn("-Arguments ([string]$svc[$n].arguments)", t)
+        self.assertIn("if ([string]::IsNullOrWhiteSpace([string]$svc[$n].arguments)) { throw", t)
+
+    def test_localsystem_needs_no_password_and_is_read_back(self):
+        t = self.text()
+        self.assertIn("$systemAccounts = @('LocalSystem', 'SYSTEM', 'NT AUTHORITY\\SYSTEM')", t)
+        self.assertIn("@('ObjectName', 'LocalSystem')", t)
+        self.assertIn("$rbObj -notmatch", t)
+        branch_local = t.index("$systemAccounts -contains $Account")
+        self.assertLess(branch_local, t.index("Get-PerplAccountPassword -Name $Account"))
+
+    def test_reports_health_of_dispatcher(self):
+        t = self.text()
+        self.assertIn("/api/health", t)
+        self.assertIn("Invoke-RestMethod -Uri $health", t)
+        self.assertIn("did not answer on $health", t)
+
+    def test_example_config_carries_live_prefect_arguments(self):
+        example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        services = {s["name"]: s for s in example["services"]}
+        self.assertEqual(
+            services["perpl-prefect"]["arguments"],
+            "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd cmd.exe /c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd",
+        )
+        self.assertEqual(
+            services["perpl-worker"]["arguments"],
+            "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd C:\\Perpl_onprem\\releases\\prefect-venv\\Scripts\\prefect.exe worker start --pool perpl-process",
+        )
+        self.assertEqual(services["perpl-prefect"]["account"], "perpl_svc")
+        self.assertEqual(
+            sorted(services["perpl-worker"]["environment"]),
+            ["PREFECT_API_URL", "PREFECT_HOME", "PYTHONIOENCODING", "PYTHONUTF8"],
+        )
+
+    def test_schema_knows_prefect_environment_names(self):
+        schema = json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
+        env = schema["properties"]["services"]["items"]["properties"]["environment"]["properties"]
+        for name in ("PREFECT_API_URL", "PREFECT_HOME", "PYTHONUTF8", "PYTHONIOENCODING"):
+            self.assertIn(name, env)
+
+
 class TestManifestAndPackageFacts(unittest.TestCase):
     """Пины манифеста и опись бинарей хранилища в сборщике пакета."""
 

@@ -115,6 +115,26 @@
                 "type": "string",
                 "minLength": 1,
                 "description": "Vault marker only: the key material comes from the store at step 07"
+              },
+              "PREFECT_API_URL": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Address of the dispatcher API for the worker; live value http://127.0.0.1:4200/api on laptop_2"
+              },
+              "PREFECT_HOME": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Working directory of the dispatcher; live value state\\prefect-home on laptop_2"
+              },
+              "PYTHONUTF8": {
+                "type": "string",
+                "minLength": 1,
+                "description": "UTF-8 mode of the interpreter that runs Prefect; live value 1 on laptop_2"
+              },
+              "PYTHONIOENCODING": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stream encoding of the interpreter that runs Prefect; live value utf-8 on laptop_2"
               }
             }
           },

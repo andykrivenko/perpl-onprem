@@ -1,0 +1,248 @@
+# 08-prefect.ps1 -- Prefect dispatcher and its worker.
+#
+# Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4, item 7.
+#
+# Live facts of laptop_2 taken read-only with nssm get on 29.12.2026, reflected
+# here verbatim in intent:
+#   perpl-prefect  cmd.exe, /c C:\Perpl_onprem\bin\prefect-vault.cmd cmd.exe /c
+#                  C:\Perpl_onprem\bin\start-prefect-server.cmd, LocalSystem,
+#                  no environment variables, listens 127.0.0.1:4200
+#   perpl-worker   cmd.exe, /c C:\Perpl_onprem\bin\prefect-vault.cmd
+#                  C:\Perpl_onprem\releases\prefect-venv\Scripts\prefect.exe
+#                  worker start --pool perpl-process, LocalSystem, environment
+#                  PREFECT_API_URL, PREFECT_HOME, PYTHONUTF8, PYTHONIOENCODING
+#
+# The venv is never carried inside the package: a venv is not portable between
+# paths. It is built here from requirements\prefect.txt, which was written from
+# the live venv of laptop_2 and pins every version. The pinned prefect version
+# is not trusted from the file alone: the built CLI has to answer with it.
+#
+# Every prefect command line of the live stack goes through bin\prefect-vault.cmd,
+# the wrapper that exports the vault profile and runs the command under
+# agentsecrets env. Its carrier is not decided yet (module 07 or this module),
+# so a missing wrapper stops the step with its full path instead of being
+# silently skipped.
+#
+# Report: names, statuses, counters, versions, file paths. Values are never read
+# or printed, and secret values never reach the journal.
+
+function Get-PerplPinnedVersion {
+    # Exactly one pin per package in a requirements file, or a hard stop.
+    param(
+        [Parameter(Mandatory=$true)][string]$RequirementsPath,
+        [Parameter(Mandatory=$true)][string]$Package
+    )
+    if (-not (Test-Path -LiteralPath $RequirementsPath)) {
+        throw "requirements file is absent: $RequirementsPath"
+    }
+    $pattern = '^' + [regex]::Escape($Package) + '==([0-9][^\s;#]*)$'
+    $hits = @()
+    foreach ($line in (Get-Content -LiteralPath $RequirementsPath)) {
+        $t = ([string]$line).Trim()
+        if ($t.Length -eq 0) { continue }
+        if ($t.StartsWith('#')) { continue }
+        if ($t -match $pattern) { $hits += $Matches[1] }
+    }
+    if ($hits.Count -ne 1) {
+        throw "requirements $RequirementsPath must pin $Package exactly once, found $($hits.Count)"
+    }
+    return $hits[0]
+}
+
+function Install-PerplCmdService {
+    # NSSM service that runs its command line through the command interpreter,
+    # the way every perpl-* service runs on laptop_2. The account is decided by
+    # the installer config, not by this code: design section 4 keeps the two
+    # Prefect services on perpl_svc, while the live laptop_2 runs them as
+    # LocalSystem (nssm get, 29.12.2026). LocalSystem therefore has its own
+    # branch without a password, so that a later decision is a config value.
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][string]$Arguments,
+        [Parameter(Mandatory=$true)][string]$AppDirectory,
+        [Parameter(Mandatory=$true)][string]$Account,
+        [string]$StdoutLog,
+        [string]$StderrLog
+    )
+    if ([string]::IsNullOrWhiteSpace($Arguments)) { throw "service $ServiceName has no command line" }
+    $program = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    if (-not (Test-Path -LiteralPath $program)) { throw "command interpreter is absent: $program" }
+    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        return @{ name = $ServiceName; created = $false; reason = 'already-exists' }
+    }
+    & $NssmPath install $ServiceName $program $Arguments | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm install $ServiceName returned $LASTEXITCODE" }
+    $systemAccounts = @('LocalSystem', 'SYSTEM', 'NT AUTHORITY\SYSTEM')
+    if ($systemAccounts -contains $Account) {
+        $sets = @(
+            @('AppDirectory', $AppDirectory),
+            @('AppExit', 'Default', 'Restart'),
+            @('ObjectName', 'LocalSystem'),
+            @('Start', 'SERVICE_AUTO_START')
+        )
+        $expectObject = 'LocalSystem'
+    } else {
+        $pw = Get-PerplAccountPassword -Name $Account
+        $sets = @(
+            @('AppDirectory', $AppDirectory),
+            @('AppExit', 'Default', 'Restart'),
+            @('ObjectName', (('.\' + $Account)), $pw),
+            @('Start', 'SERVICE_AUTO_START')
+        )
+        $expectObject = '.\' + $Account
+    }
+    foreach ($s in $sets) {
+        & $NssmPath set $ServiceName @($s) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set $($s[0]) for $ServiceName returned $LASTEXITCODE" }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($StdoutLog)) {
+        & $NssmPath set $ServiceName AppStdout $StdoutLog | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set AppStdout for $ServiceName returned $LASTEXITCODE" }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($StderrLog)) {
+        & $NssmPath set $ServiceName AppStderr $StderrLog | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set AppStderr for $ServiceName returned $LASTEXITCODE" }
+    }
+    & $NssmPath set $ServiceName AppRotateFiles 1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set AppRotateFiles for $ServiceName returned $LASTEXITCODE" }
+    Register-PerplRollback -Undo { param($np, $sn) & $np remove $sn confirm | Out-Null } -UndoArgs @($NssmPath, $ServiceName)
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) { throw "service $ServiceName was not created (read-back is empty)" }
+    $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
+    $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+    $rbStart = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartMode
+    $rbParams = (& $NssmPath get $ServiceName AppParameters 2>$null) -join ''
+    if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' instead of '$AppDirectory'" }
+    if ($rbObj -notmatch [regex]::Escape($expectObject)) { throw "read-back ObjectName did not match '$expectObject': '$rbObj'" }
+    if ($rbStart -ne 'Auto') { throw "read-back StartMode: $rbStart instead of Auto" }
+    if ($rbParams.Trim() -ne $Arguments) { throw "read-back AppParameters: '$rbParams' instead of '$Arguments'" }
+    return @{ name = $ServiceName; created = $true; status = $svc.Status.ToString() }
+}
+
+Invoke-PerplStep -Name 'prefect' -Body {
+    $root = $script:Root
+    $result = @{}
+    $names = @('perpl-prefect', 'perpl-worker')
+
+    $svc = @{}
+    foreach ($s in @($cfg.services)) { $svc[[string]$s.name] = $s }
+    foreach ($n in $names) {
+        if (-not $svc.ContainsKey($n)) { throw "installer config has no service $n" }
+        if ([string]::IsNullOrWhiteSpace([string]$svc[$n].arguments)) { throw "installer config has no arguments for service $n" }
+    }
+
+    # 1) Pinned prefect version from the requirements file taken from the live
+    #    venv of laptop_2, then the venv itself, built here.
+    $reqRel = [string]$cfg.prefect.requirements_path
+    if ([string]::IsNullOrWhiteSpace($reqRel)) { throw 'installer config has no prefect.requirements_path' }
+    $requirements = Join-Path $root $reqRel
+    $pinned = Get-PerplPinnedVersion -RequirementsPath $requirements -Package 'prefect'
+    $result.prefect_pinned = $pinned
+
+    $venvRel = [string]$cfg.prefect.venv_dir
+    if ([string]::IsNullOrWhiteSpace($venvRel)) { throw 'installer config has no prefect.venv_dir' }
+    $venv = Join-Path $root $venvRel
+    $venvPy = Join-Path $venv 'Scripts\python.exe'
+    $prefectExe = Join-Path $venv 'Scripts\prefect.exe'
+    if (Test-Path -LiteralPath $prefectExe) {
+        $result.venv = 'present'
+    } else {
+        $basePy = Join-Path $root 'releases\python\python.exe'
+        if (-not (Test-Path -LiteralPath $basePy)) {
+            throw "base interpreter is absent: $basePy. Module 02 provisions releases\python; this is a step order fault, not a reason to skip."
+        }
+        $null = Invoke-PerplProcess -FilePath $basePy -Arguments ('-m venv "' + $venv + '"') -WorkingDirectory $root -TimeoutSec 900
+        if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($venv)
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $requirements + '"'
+        $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
+        if (-not (Test-Path -LiteralPath $prefectExe)) { throw "prefect.exe did not appear after pip install: $prefectExe" }
+        $result.venv = 'created'
+    }
+
+    # 2) The pin is proven by the living CLI, not by the file alone.
+    $ver = (Invoke-PerplProcess -FilePath $prefectExe -Arguments '--version' -WorkingDirectory $root -TimeoutSec 120).stdout.Trim()
+    if ($ver -notmatch [regex]::Escape($pinned)) {
+        throw "prefect version mismatch: CLI reports '$ver', requirements pin $pinned"
+    }
+    $result.prefect_version = $ver
+
+    # 3) The vault wrapper is a live part of bin and every prefect command line
+    #    of the stack goes through it. Its carrier is undecided, so its absence
+    #    is a hard stop that names the file.
+    $wrapper = Join-Path $root 'bin\prefect-vault.cmd'
+    foreach ($n in $names) {
+        if (([string]$svc[$n].arguments) -match 'prefect-vault\.cmd' -and -not (Test-Path -LiteralPath $wrapper)) {
+            throw "prefect vault wrapper is absent: $wrapper. Service $n goes through it; the carrier of this wrapper is not decided yet."
+        }
+    }
+    $result.vault_wrapper = (Test-Path -LiteralPath $wrapper)
+
+    # 4) Services, in the live shape: cmd.exe as the program, the command line
+    #    from the installer config, restart on exit, logs under logs\.
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'tools\nssm.exe')
+    $logDir = Join-Path $root 'logs'
+    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    $created = @{}
+    foreach ($n in $names) {
+        $acct = [string]$svc[$n].account
+        if ([string]::IsNullOrWhiteSpace($acct)) { throw "installer config has no account for $n" }
+        $short = $n -replace '^perpl-', ''
+        $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $n -Arguments ([string]$svc[$n].arguments) -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir ('nssm-' + $short + '.out.log')) -StderrLog (Join-Path $logDir ('nssm-' + $short + '.err.log'))
+        $created[$n] = [bool]$r.created
+    }
+    $result.services_created = $created
+
+    # 5) Environment: literals now, vault markers are left to module 07.
+    $envRecords = @{}
+    $vaultMarkers = @{}
+    foreach ($n in $names) {
+        $literal = @{}
+        $pending = @()
+        $envCfg = $svc[$n].environment
+        if ($envCfg) {
+            foreach ($p in $envCfg.PSObject.Properties) {
+                $value = [string]$p.Value
+                if ($value -like 'vault:*') {
+                    # Name only: module 07 resolves the value after the vault exists.
+                    $pending += ($p.Name + '<-' + $value.Substring(6))
+                    continue
+                }
+                $literal[$p.Name] = $value
+            }
+        }
+        if ($literal.Count -gt 0) {
+            $envRecords[$n] = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal).total
+        }
+        if ($pending.Count -gt 0) { $vaultMarkers[$n] = $pending }
+    }
+    $result.environment_records = $envRecords
+    $result.vault_markers = $vaultMarkers
+
+    # 6) Dispatcher first, then its worker, then a living answer from the API.
+    $started = @{}
+    foreach ($n in @('perpl-prefect', 'perpl-worker')) {
+        $started[$n] = (Start-PerplService -Name $n -TimeoutSec 240).started
+    }
+    $result.started = $started
+
+    $port = [int]$svc['perpl-prefect'].port
+    if ($port -lt 1) { throw 'installer config has no port for perpl-prefect' }
+    $bind = [string]$svc['perpl-prefect'].bind
+    if ([string]::IsNullOrWhiteSpace($bind)) { $bind = '127.0.0.1' }
+    $health = 'http://' + $bind + ':' + $port + '/api/health'
+    $answered = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $null = Invoke-RestMethod -Uri $health -Method Get -TimeoutSec 10 -UseBasicParsing
+            $answered = $true
+            break
+        } catch {
+            Start-Sleep -Seconds 2
+        }
+    }
+    if (-not $answered) { throw "prefect dispatcher did not answer on $health within 60 seconds" }
+    $result.health = $health
+    return $result
+}

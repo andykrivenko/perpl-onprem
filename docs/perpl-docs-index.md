@@ -28,7 +28,7 @@
 | perpl-etap8-plan-dovodki-ustanovshchika | Этап 8: план доводки установщика — шаги по восьми критериям | 1.0.2 | 2026-12-29 | 19984 | 35C8E2D121292D6F |
 | perpl-flow-appendix | Приложение к стеку Perpl_onprem: путь задачи, стыки продуктов и авторизация | 1.0.0 | 2026-12-22 | 16387 | 95502894EE26A5EF |
 | perpl-fok-pervaya-ploshadka | FOK: первая площадка Perpl_onprem | 1.2.0 | 2026-12-26 | 19430 | D1627E6B8EE43481 |
-| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.1.0 | 2026-12-29 | 21192 | F859A13165487298 |
+| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.2.0 | 2026-12-29 | 24107 | 83D7A7B15C85EFB7 |
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.0.0 | 2026-12-26 | 9938 | 4064B35127F59752 |
 | perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.2 | 2026-12-29 | 57501 | 96A6F3A8620C467C |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
