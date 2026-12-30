@@ -109,6 +109,27 @@ def test_address_cannot_carry_credentials_or_other_scheme(schema, example):
 
 
 @pytest.mark.unit
+def test_address_port_is_checked_by_range(schema, example):
+    """Порт проверяется диапазоном 1-65535, а не числом знаков.
+
+    Дефект вердикта: форма из пяти знаков пропускала 99999, а такой адрес не
+    подключается. Границы проверяются обе: 1 и 65535 проходят, 0, 65536 и
+    99999 отклоняются; адрес без порта остаётся допустимым.
+    """
+    for port in (1, 65535):
+        document = json.loads(json.dumps(example))
+        document["plugins"][0]["address"] = "https://mcp.example.invalid:%d/plugin" % port
+        assert errors_of(schema, document) == [], port
+    for port in (0, 65536, 99999):
+        document = json.loads(json.dumps(example))
+        document["plugins"][0]["address"] = "https://mcp.example.invalid:%d/plugin" % port
+        assert errors_of(schema, document), port
+    without_port = json.loads(json.dumps(example))
+    without_port["plugins"][0]["address"] = "https://mcp.example.invalid/plugin"
+    assert errors_of(schema, without_port) == []
+
+
+@pytest.mark.unit
 def test_tools_are_named_and_not_empty(schema, example):
     empty = json.loads(json.dumps(example))
     empty["plugins"][0]["tools"] = []
