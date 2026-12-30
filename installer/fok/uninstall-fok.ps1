@@ -6,11 +6,14 @@
 # позиций: каталог config с config\ngrok-policy.yml и ngrok\ngrok.exe не
 # снимаются, их остаток документируется в прогоне.
 # ПРОВЕРКА: сообщение «чисто» печатается только после проверки обещанных позиций
-# (службы, каталоги снятого списка, учётки), поэтому при остатках оно не звучит.
+# (службы, каталоги снятого списка, учётки, профили), поэтому при остатках оно не звучит.
 # ВАЖНО про pplx_svc: в его профиле лежит хранилище (.agentsecrets). Удаление
 # учётки без удаления профиля оставит данные без доступа. Учётки удаляются
 # только со сверкой журнала; pplx_svc дополнительно требует -ForceAccounts.
-# Коды возврата: 0 — чисто, 2 — есть остатки (службы/учётки), см. вывод.
+# ПРОФИЛИ: Remove-LocalUser профиль не удаляет, а каталог C:\Users\<имя> остаётся
+# за удалённым SID, поэтому с -ForceAccounts профиль снимается отдельно, а любой
+# оставшийся профиль попадает в проверку чистоты и меняет код возврата.
+# Коды возврата: 0 — чисто, 2 — есть остатки (службы/учётки/профили), см. вывод.
 #
 # powershell -ExecutionPolicy Bypass -File uninstall-fok.ps1 [-KeepAccounts] [-KeepState] [-ForceAccounts]
 
@@ -31,6 +34,7 @@ Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
 $exitCode = 0
 $dirsRemoved = @()
 $accountsRemoved = @()
+$accountsKept = @()
 
 # Предусловия: администратор, журнал установки, nssm.
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -104,16 +108,41 @@ if (-not $KeepState) {
 
 # 3. Учётки: только созданные установщиком (в журнале есть шаг accounts).
 #    pplx_svc несёт профиль хранилища — удаляется только с -ForceAccounts.
+#    Профиль переживает Remove-LocalUser и остаётся за удалённым SID; тогда второй
+#    цикл установки получает либо отказ в доступе к C:\Users\pplx_svc, либо новый
+#    каталог C:\Users\pplx_svc.<СУФФИКС> с данными первого цикла. Снимать профиль
+#    нужно через Win32_UserProfile: только так уходит запись в реестре, из-за
+#    которой Windows выбирает суффиксное имя. Неудача не глушится — остаток
+#    попадёт в проверку чистоты ниже.
+function Remove-PerplUserProfile {
+    param([Parameter(Mandatory=$true)][string]$Name)
+    $prof = Join-Path 'C:\Users' $Name
+    if (-not (Test-Path $prof)) { return }
+    $item = Get-CimInstance -ClassName Win32_UserProfile -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalPath -eq $prof }
+    if (-not $item) {
+        Write-Warning "профиль ${prof}: записи Win32_UserProfile нет, каталог не снят"
+        return
+    }
+    try {
+        Remove-CimInstance -InputObject $item -ErrorAction Stop
+    } catch {
+        Write-Warning "профиль ${prof}: $($_.Exception.Message)"
+    }
+}
 if (-not $KeepAccounts) {
     # $accountsOk вычислен в предусловиях ДО удаления state\install (шаг 2).
     if (-not $accountsOk) {
         Write-Warning 'шаг accounts в журнале не зелёный — учётки установщиком не создавались, не удаляю'
     } else {
         foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
+            $profile = Join-Path 'C:\Users' $n
             if ($n -eq 'pplx_svc') {
-                $profile = 'C:\Users\pplx_svc'
                 if ((Test-Path $profile) -and -not $ForceAccounts) {
                     Write-Warning "профиль $profile с данными хранилища останется без владельца; повтори с -ForceAccounts для удаления учётки"
+                    # Пропуск — не чистое удаление: учётка идёт в отдельный список
+                    # и попадает в проверку чистоты, иначе итог звучал «чисто» при остатке.
+                    $accountsKept += $n
                     continue
                 }
             }
@@ -125,6 +154,7 @@ if (-not $KeepAccounts) {
                     $exitCode = 2
                 }
             }
+            if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }
         }
     }
 }
@@ -146,13 +176,29 @@ if ($dirsLeft.Count -gt 0) { $problems += ('каталоги остались: '
 $accountsLeft = @()
 foreach ($n in $accountsRemoved) { if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { $accountsLeft += $n } }
 if ($accountsLeft.Count -gt 0) { $problems += ('учётки остались: ' + ($accountsLeft -join ', ')) }
+# Учётка, пропущенная из-за отсутствия -ForceAccounts, — такой же остаток: раньше
+# она не попадала в проверку, и снятие отвечало «чисто» при живой учётке.
+$accountsKeptLeft = @()
+foreach ($n in $accountsKept) { if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { $accountsKeptLeft += $n } }
+if ($accountsKeptLeft.Count -gt 0) {
+    $problems += ('учётки оставлены без -ForceAccounts: ' + ($accountsKeptLeft -join ', ') + ' — профиль с данными хранилища цел, для удаления повтори с ключом')
+}
+# Профиль переживает снятие учётки и остаётся за удалённым SID, поэтому остаток
+# обязан звучать независимо от того, чем закончилось удаление учётки.
+$profilesLeft = @()
+foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
+    $prof = Join-Path 'C:\Users' $n
+    if (Test-Path $prof) { $profilesLeft += $n }
+}
+if ($profilesLeft.Count -gt 0) { $problems += ('профили остались: ' + ($profilesLeft -join ', ')) }
 foreach ($msg in $problems) { Write-Warning $msg }
 if ($problems.Count -gt 0) { $exitCode = 2 }
 
 Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
 Write-Host ('services_left=' + $left.Count)
 Write-Host ('dirs_left=' + $dirsLeft.Count)
-Write-Host ('accounts_left=' + $accountsLeft.Count)
+Write-Host ('accounts_left=' + ($accountsLeft.Count + $accountsKeptLeft.Count))
+Write-Host ('profiles_left=' + $profilesLeft.Count)
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
 exit $exitCode

@@ -1709,3 +1709,58 @@ exit 0
         )
         out = proc.stdout + proc.stderr
         self.assertIn("EXIT=7", out, out)
+
+
+class TestUninstallProfileHonesty(unittest.TestCase):
+    """Находка аудита Р3: снятие отвечало «чисто» при живой учётке и профиле.
+
+    До правки ветка pplx_svc при существующем профиле и без -ForceAccounts делала
+    continue, учётка не попадала в $accountsRemoved, проверка чистоты её не видела,
+    и обычное снятие печатало «Откат завершён чисто» с кодом 0 при оставшейся
+    учётке. Профили C:\\Users\\perpl_eng, perpl_svc и pplx_svc не удалялись и с
+    -ForceAccounts: Remove-LocalUser профиль не трогает, а каталог остаётся за
+    удалённым SID, из-за чего второй цикл установки получает отказ в доступе или
+    суффиксное имя C:\\Users\\pplx_svc.<СУФФИКС>.
+    """
+
+    def test_skipped_account_reaches_the_cleanliness_check(self):
+        t = uninstall_text()
+        self.assertIn("$accountsKept += $n", t)
+        self.assertLess(
+            t.index('Write-Warning "профиль $profile с данными хранилища'),
+            t.index("$accountsKept += $n"),
+            "учётка пропускается раньше, чем попадает в список остатков",
+        )
+        self.assertIn("учётки оставлены без -ForceAccounts: ", t)
+        self.assertLess(
+            t.index("$accountsKeptLeft += $n"),
+            t.index("Write-Host ('Откат завершён'"),
+            "оставленная учётка проверяется после печати итога",
+        )
+
+    def test_profile_is_removed_only_with_force_accounts_and_via_the_profile_entry(self):
+        t = uninstall_text()
+        self.assertIn("function Remove-PerplUserProfile", t)
+        self.assertIn("Win32_UserProfile", t)
+        self.assertIn("Remove-CimInstance -InputObject $item -ErrorAction Stop", t)
+        self.assertIn("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }", t)
+        self.assertLess(
+            t.index("function Remove-PerplUserProfile"),
+            t.index("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }"),
+            "функция снятия профиля объявлена после её вызова",
+        )
+
+    def test_remaining_profile_changes_the_exit_code(self):
+        t = uninstall_text()
+        self.assertIn("профили остались: ", t)
+        self.assertIn("Write-Host ('profiles_left=' + $profilesLeft.Count)", t)
+        self.assertLess(
+            t.index("if ($profilesLeft.Count -gt 0) { $problems += "),
+            t.index("Write-Host ('Откат завершён'"),
+            "профили проверяются после печати итога",
+        )
+        self.assertLess(
+            t.index("if ($profilesLeft.Count -gt 0) { $problems += "),
+            t.index("if ($problems.Count -gt 0) { $exitCode = 2 }"),
+            "остаток профиля не поднимает код возврата",
+        )
