@@ -1081,6 +1081,53 @@ class TestSupplyFromPinnedInputs(unittest.TestCase):
         self.assertIn("mcp_proxy-", t)
         self.assertLess(t.index("-m pip install"), t.index("Install-PerplCmdService"))
 
+    def test_mcp_proxy_requirements_lock_the_whole_tree(self):
+        # pip --require-hashes refuses a tree where any requirement lacks a
+        # hash, so every package line must carry at least one sha256 and no
+        # range may stay open.
+        raw = (ROOT / "requirements" / "mcp-proxy.txt").read_bytes()
+        self.assertTrue(all(byte < 128 for byte in raw), "requirements file is not ASCII")
+        text = raw.decode("ascii")
+        packages = []
+        hashes = 0
+        for line in text.split("\n"):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("--hash=sha256:"):
+                digest = stripped[len("--hash=sha256:"):].rstrip(" \\")
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+                hashes += 1
+                continue
+            self.assertTrue(line.endswith(" \\"), f"requirement without continuation: {line}")
+            name, _, version = stripped.rstrip(" \\").partition("==")
+            self.assertRegex(name, r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+            self.assertRegex(version, r"^[0-9][^\s]*$")
+            packages.append(name)
+        self.assertEqual(len(packages), len(set(packages)), "duplicate pin in the tree")
+        self.assertGreaterEqual(len(packages), 30, "tree looks truncated")
+        self.assertGreaterEqual(hashes, len(packages), "a package carries no hash")
+        self.assertEqual(packages.count("mcp-proxy"), 1)
+        self.assertIn("mcp-proxy==0.15.2", text)
+        self.assertNotIn(">=", text)
+        self.assertNotIn(" mcp-proxy ;", text)
+
+    def test_bridge_installs_the_proxy_with_require_hashes(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("--require-hashes", t)
+        self.assertLess(t.index("--require-hashes"), t.index("Install-PerplCmdService"))
+
+    def test_proxy_hash_generator_is_stored_and_deterministic(self):
+        path = ROOT / "tools" / "gen-mcp-proxy-hashes.py"
+        raw = path.read_bytes()
+        self.assertTrue(all(byte < 128 for byte in raw), "generator is not ASCII")
+        text = raw.decode("ascii")
+        self.assertIn("pypi.org/pypi/", text)
+        self.assertIn("--check", text)
+        self.assertIn("win_amd64", text)
+        self.assertIn("manylinux2014_x86_64", text)
+        self.assertIn("no silent platform branch is allowed", text)
+
     def test_bridge_installs_opencode_mcp_from_the_npm_pin(self):
         t = module_text("09-bridge.ps1")
         self.assertIn("$m.manifest.entries.'opencode-mcp'", t)

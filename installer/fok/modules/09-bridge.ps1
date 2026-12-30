@@ -78,7 +78,7 @@ Invoke-PerplStep -Name 'bridge' -Body {
         $venvPy = Join-Path $proxyVenv 'Scripts\python.exe'
         if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($proxyVenv)
-        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $proxyReq + '"'
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --require-hashes --requirement "' + $proxyReq + '"'
         $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
         if (-not (Test-Path -LiteralPath $proxy)) { throw "mcp-proxy.exe did not appear after pip install: $proxy" }
         $proxyState = 'created'

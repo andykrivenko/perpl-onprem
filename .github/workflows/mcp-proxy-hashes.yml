@@ -1,0 +1,45 @@
+# Ворота файла требований mcp-proxy: установка проходит только с хешами.
+#
+# Модуль 09-bridge ставит releases\mcp-proxy-venv на узле той же командой
+# --require-hashes по этому же файлу. Здесь проверяется, что файл действительно
+# ставится: дерево из 31 пакета разрешается на Linux, каждый файл сверяется с
+# sha256 из файла, версия собранного пакета сверяется с манифестом.
+#
+# Чего ворота не доказывают: установку на Windows узла. Платформенные колёса
+# win_amd64 в файле есть, они посчитаны генератором, но проверка установки на
+# Windows остаётся за живым окном на laptop_2.
+name: mcp-proxy-hashes
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  hashes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install from the hashed requirements file
+        run: |
+          python -m venv proxy-venv
+          proxy-venv/bin/python -m pip install --no-input --disable-pip-version-check \
+            --require-hashes --requirement requirements/mcp-proxy.txt
+      - name: Prove the installed version matches the manifest
+        run: |
+          proxy-venv/bin/python - <<'PY'
+          import importlib.metadata as metadata
+          import json
+          import pathlib
+
+          manifest = json.loads(pathlib.Path("releases/manifest.json").read_text(encoding="utf-8"))
+          wanted = manifest["entries"]["mcp-proxy"]["version"]
+          got = metadata.version("mcp-proxy")
+          if got != wanted:
+              raise SystemExit(f"installed mcp-proxy {got}, manifest says {wanted}")
+          print(f"mcp-proxy {got} installed from hashed requirements")
+          PY
+      - name: Prove the CLI starts
+        run: proxy-venv/bin/mcp-proxy --version

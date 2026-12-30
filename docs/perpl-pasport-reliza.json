@@ -1,5 +1,5 @@
 {
-  "passport_version": 4,
+  "passport_version": 5,
   "release_id": null,
   "release_status": "DRAFT",
   "created": "2026-12-29",
@@ -71,7 +71,7 @@
       "source_url": "https://files.pythonhosted.org/packages/90/9b/01a42a124b19597a69c3aef562d152c25cf942e0d243a3577c87d7306d63/mcp_proxy-0.15.2-py3-none-any.whl",
       "size_bytes": null,
       "sha256": null,
-      "note": "Готового бинаря нет: собирается venv из пина mcp-proxy==0.15.2, транзитивные зависимости разрешаются при установке. Колесо PyPI 0.15.2 — 41414 байт, sha256 2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2; в манифесте оно записано полями pypi_wheel_*, поэтому size_bytes и sha256 паспорта пусты."
+      "note": "Готового бинаря нет: собирается venv из пина mcp-proxy==0.15.2. Пин requirements\\mcp-proxy.txt несёт всё дерево, 31 пакет с sha256 каждого файла, установка идёт с --require-hashes; транзитивные зависимости больше не разрешаются в момент установки. Файл собран детерминированно tools/gen-mcp-proxy-hashes.py, дерево разрешено для CPython 3.13 на win_amd64 и manylinux2014_x86_64, разрешения совпали. Колесо PyPI 0.15.2 — 41414 байт, sha256 2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2; в манифесте оно записано полями pypi_wheel_*, поэтому size_bytes и sha256 паспорта пусты."
     },
     {
       "name": "keychain-auth",
@@ -182,6 +182,15 @@
       "sha256": null,
       "integrity": "sha512-s/zuOaxBfk7GvtZsf/AmyW1wpiDZcHdoOeChG9poUqPO16sE1snGoRWShRlz1SIxAI47lMDtuIamIzZdq7StRQ==",
       "note": "npm tarball opencode-mcp@4.0.0. Integrity сверяет установщик: installer/fok/modules/09-bridge.ps1 строка 131."
+    },
+    {
+      "name": "mcp-proxy",
+      "kind": "wheel",
+      "source_url": "https://files.pythonhosted.org/packages/90/9b/01a42a124b19597a69c3aef562d152c25cf942e0d243a3577c87d7306d63/mcp_proxy-0.15.2-py3-none-any.whl",
+      "size_bytes": 41414,
+      "sha256": "2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2",
+      "integrity": null,
+      "note": "Колесо PyPI, ставится в releases\\mcp-proxy-venv модулем 09-bridge по файлу требований с хешами; отпечаток колеса сверяется с pypi_wheel_* манифеста."
     }
   ],
   "policy": {

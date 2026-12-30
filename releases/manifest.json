@@ -84,7 +84,7 @@
     "mcp-proxy": {
       "version": "0.15.2",
       "version_status": "locked",
-      "note": "ставится на месте в releases\\mcp-proxy-venv потребляющим модулем 09-bridge: venv из базового интерпретатора модуля 02 и пина mcp-proxy==0.15.2 из requirements\\mcp-proxy.txt. Закреплён только верхний пин, транзитивные зависимости разрешаются в момент установки, поэтому собранный CLI проверяется на версию после pip install. Колесо PyPI 0.15.2 закреплено размером и sha256 с реестра PyPI на 29.12.2026",
+      "note": "ставится на месте в releases\\mcp-proxy-venv потребляющим модулем 09-bridge: venv из базового интерпретатора модуля 02 и пина mcp-proxy==0.15.2 из requirements\\mcp-proxy.txt. Пин несёт всё дерево: 31 пакет, у каждого sha256 всех файлов, которые pip может поставить на Windows узла или на Linux в CI, установка идёт с --require-hashes, поэтому подмена транзитива останавливает шаг. Файл собран детерминированно tools/gen-mcp-proxy-hashes.py: дерево разрешено для CPython 3.13 на win_amd64 и manylinux2014_x86_64, оба разрешения совпали, платформенных ветвей нет. Колесо PyPI 0.15.2 закреплено размером и sha256 с реестра PyPI на 29.12.2026",
       "source_url": null,
       "size_bytes": null,
       "sha256": null,
@@ -93,8 +93,8 @@
       "pypi_wheel_size_bytes": 41414,
       "pypi_wheel_sha256": "2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2",
       "inputs_path": "requirements\\mcp-proxy.txt",
-      "inputs_size_bytes": 232,
-      "inputs_sha256": "BE3D0363A966400F96C9DD9B7A1B6202D99851C5C315854F39B93E91BCBA2C17"
+      "inputs_size_bytes": 24124,
+      "inputs_sha256": "F98FA03E991A4B7B0FCFF435ECDF1309081A3A62565ABF5899EC41BEDB6B622F"
     },
     "keychain-auth": {
       "version": "4.1.0",

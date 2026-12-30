@@ -37,7 +37,7 @@ function Get-PerplPinnedVersion {
     if (-not (Test-Path -LiteralPath $RequirementsPath)) {
         throw "requirements file is absent: $RequirementsPath"
     }
-    $pattern = '^' + [regex]::Escape($Package) + '==([0-9][^\s;#]*)$'
+    $pattern = '^' + [regex]::Escape($Package) + '==([0-9][^\s;#\\]*)\s*\\?$'
     $hits = @()
     foreach ($line in (Get-Content -LiteralPath $RequirementsPath)) {
         $t = ([string]$line).Trim()
