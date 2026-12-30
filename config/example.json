@@ -54,7 +54,7 @@
     },
     {
       "name": "perpl-prefect",
-      "account": "pplx_svc",
+      "account": "perpl_svc",
       "port": 4200,
       "bind": "127.0.0.1",
       "arguments": "/c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd",
@@ -64,7 +64,7 @@
     },
     {
       "name": "perpl-worker",
-      "account": "pplx_svc",
+      "account": "perpl_svc",
       "arguments": "/c C:\\Perpl_onprem\\releases\\prefect-venv\\Scripts\\prefect.exe worker start --pool perpl-process",
       "environment": {
         "PREFECT_API_URL": "http://127.0.0.1:4200/api",
@@ -78,10 +78,6 @@
         "MCP_PROXY_AUTH_TOKEN=vault:MCP_PROXY_AUTH_TOKEN",
         "OPENCODE_SERVER_PASSWORD=vault:OPENCODE_SERVER_PASSWORD"
       ]
-    },
-    {
-      "name": "perpl-heartbeat",
-      "account": "perpl_svc"
     }
   ],
   "ports_check": [

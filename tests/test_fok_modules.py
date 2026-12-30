@@ -393,7 +393,8 @@ class TestPrefectModule(unittest.TestCase):
 
     def test_example_config_carries_prefect_command_lines(self):
         # Новые командные строки закреплены дословно: обёртки хранилища в пути
-        # служб нет, программы названы напрямую, обе службы идут под pplx_svc.
+        # служб нет, программы названы напрямую, обе службы идут под perpl_svc
+        # (решение архитектора 30.12.2026: pplx_svc держит хранилище и обслуживает только AgentSecrets).
         example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
         services = {s["name"]: s for s in example["services"]}
         self.assertEqual(
@@ -404,8 +405,8 @@ class TestPrefectModule(unittest.TestCase):
             services["perpl-worker"]["arguments"],
             r"/c C:\Perpl_onprem\releases\prefect-venv\Scripts\prefect.exe worker start --pool perpl-process",
         )
-        self.assertEqual(services["perpl-prefect"]["account"], "pplx_svc")
-        self.assertEqual(services["perpl-worker"]["account"], "pplx_svc")
+        self.assertEqual(services["perpl-prefect"]["account"], "perpl_svc")
+        self.assertEqual(services["perpl-worker"]["account"], "perpl_svc")
         self.assertEqual(
             sorted(services["perpl-worker"]["environment"]),
             ["PREFECT_API_AUTH_STRING", "PREFECT_API_URL", "PREFECT_HOME", "PYTHONIOENCODING", "PYTHONUTF8"],
