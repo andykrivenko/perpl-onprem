@@ -107,7 +107,7 @@ def test_api_and_opaque_services_are_created_here():
     assert "'AgentSecretsOpaque' = @{ program = (Join-Path $root 'bin\\opaque-sidecar.exe')" in text
     assert "Install-PerplNssmService" in text
     assert "installer config has no arguments for service $n" in text
-    assert "releases\\nssm\\ssm.exe" in text
+    assert "releases\\nssm\\nssm.exe" in text
 
 
 def test_vault_wrapper_is_generated_from_the_live_template():

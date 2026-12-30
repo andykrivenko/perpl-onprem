@@ -16,11 +16,8 @@ Invoke-PerplStep -Name 'nssm' -Body {
             return @{ skipped = $true; version = $e.version }
         }
     }
-    $zip = Join-Path $env:TEMP 'perpl-nssm.zip'
-    Invoke-PerplDownload -Url $e.source_url -OutFile $zip -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
     New-Item -ItemType Directory -Path $nssmDir -Force | Out-Null
-    Expand-Archive -Path $zip -DestinationPath $nssmDir -Force
-    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+    Invoke-PerplDownload -Url $e.source_url -OutFile $nssmPath -ExpectedSize $e.size_bytes -ExpectedSha256 $e.sha256
     Register-PerplRollback -Undo { param($d) if (Test-Path $d) { Remove-Item $d -Recurse -Force } } -UndoArgs @($nssmDir)
 
     if (-not (Test-Path $nssmPath)) { throw "nssm.exe не появился: $nssmPath" }

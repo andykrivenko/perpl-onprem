@@ -460,7 +460,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
 
     # 6) AgentSecretsApi and AgentSecretsOpaque. Their program exists only now,
     # which is why module 06 leaves them out.
-    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\ssm.exe')
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
     $targets = @{
         'AgentSecretsApi' = @{ program = $apiUvicorn; dir = $apiSrc }
         'AgentSecretsOpaque' = @{ program = (Join-Path $root 'bin\opaque-sidecar.exe'); dir = $root }

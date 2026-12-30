@@ -71,6 +71,14 @@ class TestArchiveDownloadAlignment(unittest.TestCase):
         self.assertIn("ngrok.exe из архива не совпал с манифестом", t)
         self.assertIn("$e.archive_sha256", t)
 
+    def test_nssm_downloads_the_binary_itself_not_an_archive(self):
+        # Находка аудита шага 22, Н1: в манифесте позиция nssm — бинарник
+        # nssm.exe, а модуль скачивал его как zip и распаковывал архивом.
+        t = module_text("04-nssm.ps1")
+        self.assertIn("Invoke-PerplDownload -Url $e.source_url -OutFile $nssmPath", t)
+        self.assertNotIn("Expand-Archive", t)
+        self.assertNotIn("perpl-nssm.zip", t)
+
     def test_common_defines_and_exports_archive_assert(self):
         t = COMMON.read_text(encoding="utf-8-sig")
         self.assertIn("function Assert-PerplArchiveEntry {", t)
@@ -401,6 +409,20 @@ class TestNssmCanonicalPath(unittest.TestCase):
             text = module_text(name)
             self.assertIn("Get-PerplNssm -NssmPath", text)
             self.assertIn(r"releases\nssm\nssm.exe", text)
+
+
+    def test_every_module_spells_nssm_exe_with_the_leading_n(self):
+        # Находка аудита шага 22, Н2: в 07-secrets.ps1 стояло releases\nssm\ssm.exe,
+        # Get-PerplNssm падал на несуществующем пути, и две службы не создавались.
+        offenders = []
+        for p in sorted(MODULES.glob("*.ps1")):
+            text = p.read_text(encoding="utf-8-sig")
+            if re.search(r"(?<!n)ssm\.exe", text):
+                offenders.append(p.name)
+        self.assertEqual(offenders, [], "в модулях есть ssm.exe без ведущей n")
+
+    def test_secrets_module_uses_releases_nssm(self):
+        self.assertIn(r"releases\nssm\nssm.exe", module_text("07-secrets.ps1"))
 
 
 class TestEngineModule(unittest.TestCase):
