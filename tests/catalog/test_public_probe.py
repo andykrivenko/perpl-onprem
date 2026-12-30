@@ -7,11 +7,38 @@ import pytest
 
 
 @pytest.fixture
-def probe(load_module, stack_root, monkeypatch):
+def probe(load_module, stack_root, tmp_path, monkeypatch):
     module = load_module("perpl-public-probe")
     for name in ("STATE", "HISTORY", "REPORT"):
         monkeypatch.setattr(module, name, stack_root / getattr(module, name).name)
+    endpoint = tmp_path / "fok-public-endpoint.txt"
+    endpoint.write_text("address=https://probe.example\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ENDPOINT", endpoint)
     return module
+
+
+@pytest.mark.unit
+def test_public_url_reads_address_from_node_file(probe, tmp_path, monkeypatch):
+    endpoint = tmp_path / "endpoint.txt"
+    endpoint.write_text("note=проба\naddress=https://probe.example/\n", encoding="utf-8")
+    monkeypatch.setattr(probe, "ENDPOINT", endpoint)
+    assert probe.public_url() == "https://probe.example/mcp"
+
+
+@pytest.mark.unit
+def test_public_url_fails_without_endpoint_file(probe, tmp_path, monkeypatch):
+    monkeypatch.setattr(probe, "ENDPOINT", tmp_path / "absent.txt")
+    with pytest.raises(RuntimeError, match="PUBLIC ENDPOINT MISSING"):
+        probe.public_url()
+
+
+@pytest.mark.unit
+def test_public_url_fails_when_address_empty(probe, tmp_path, monkeypatch):
+    endpoint = tmp_path / "empty-endpoint.txt"
+    endpoint.write_text("note=адреса нет\n", encoding="utf-8")
+    monkeypatch.setattr(probe, "ENDPOINT", endpoint)
+    with pytest.raises(RuntimeError, match="PUBLIC ENDPOINT EMPTY"):
+        probe.public_url()
 
 
 @pytest.mark.unit
@@ -25,13 +52,18 @@ def test_probe_reads_real_http_answer(probe, http_status, code, alive):
 @pytest.mark.unit
 def test_alarm_only_on_third_failure_and_reset_on_success(probe, call_flow, monkeypatch):
     answer = {"code": 502, "realm": ""}
-    monkeypatch.setattr(probe, "probe", lambda: answer)
+    seen = []
+    def fake_probe(url):
+        seen.append(url)
+        return answer
+    monkeypatch.setattr(probe, "probe", fake_probe)
     flow = probe.perpl_public_probe_flow
     assert [call_flow(flow)["fails"] for _ in range(2)] == [1, 2]
     with pytest.raises(RuntimeError):
         call_flow(flow)
     answer["code"] = 401
     assert call_flow(flow)["fails"] == 0
+    assert seen and set(seen) == {probe.public_url()}, "поток обязан спрашивать адрес у узла"
     assert len(probe.HISTORY.read_text(encoding="utf-8").splitlines()) == 4
     assert json.loads(probe.STATE.read_text(encoding="utf-8"))["fails"] == 0
 
@@ -99,8 +131,7 @@ def report_case(probe, call_flow, monkeypatch):
         "deepeval.test_case", reason="не установлен DeepEval: pip install -r tests/requirements-quality.txt")
 
     def build(answer):
-        monkeypatch.setattr(probe, "URL", "https://probe.example/mcp")
-        monkeypatch.setattr(probe, "probe", lambda: answer)
+        monkeypatch.setattr(probe, "probe", lambda url: answer)
         call_flow(probe.perpl_public_probe_flow)
         return test_case.LLMTestCase(
             input="Результат пробы: " + json.dumps(answer, ensure_ascii=False)
@@ -113,10 +144,16 @@ def report_case(probe, call_flow, monkeypatch):
 def report_text(probe, call_flow, monkeypatch):
     """Отчёт модуля как текст: без DeepEval, для судьи на жёстком правиле."""
     def build(answer):
-        monkeypatch.setattr(probe, "URL", "https://probe.example/mcp")
-        monkeypatch.setattr(probe, "probe", lambda: answer)
+        seen = []
+        def fake_probe(url):
+            seen.append(url)
+            return answer
+        monkeypatch.setattr(probe, "probe", fake_probe)
         call_flow(probe.perpl_public_probe_flow)
-        return probe.REPORT.read_text(encoding="utf-8")
+        text = probe.REPORT.read_text(encoding="utf-8")
+        assert seen == [probe.public_url()], "поток обязан спрашивать адрес у узла"
+        assert "- Адрес: " + seen[0] in text, "отчёт обязан показывать адрес с узла"
+        return text
     return build
 
 
