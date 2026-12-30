@@ -225,6 +225,43 @@ foreach ($af in $asFiles) {
 }
 if ($asInventory.Count -eq 0) { throw "в каталоге исходников API хранилища нечего класть в пакет: $AsServerSrc" }
 
+# Происхождение дерева upstream (находка досье шага 22, пункт 8): снимок едет из
+# живого узла, и в описи пакета было только as_server_src_source, то есть путь на
+# узле. По такой описи нельзя сказать, что это за проект и какой upstream-коммит
+# в нём лежит, а отпечатки файлов доказывают лишь неизменность после съёмки.
+# Поэтому в лок пишется то происхождение, которое видно в самом снимке: корневые
+# каталоги и git-метаданные с коммитом, если они есть. Чего в снимке нет, то
+# названо отсутствующим: коммит не выдумывается.
+$asTopDirs = @(Get-ChildItem -LiteralPath $AsServerSrc -Directory -Force | ForEach-Object { $_.Name } | Sort-Object)
+$asGitRoot = ''
+$asCands = @($AsServerSrc)
+foreach ($d in $asTopDirs) { $asCands += (Join-Path $AsServerSrc $d) }
+foreach ($cand in $asCands) {
+    if (Test-Path -LiteralPath (Join-Path $cand '.git')) { $asGitRoot = $cand; break }
+}
+# Имя проекта upstream берётся из первого заголовка README снимка: это то, чем
+# дерево себя называет. Нет README или заголовка — поле пустое, а не выдумано.
+$asUpstreamProject = ''
+foreach ($cand in $asCands) {
+    $readme = Join-Path $cand 'README.md'
+    if (Test-Path -LiteralPath $readme) {
+        $firstLine = [string](Get-Content -LiteralPath $readme -TotalCount 1)
+        if ($firstLine -match '^#\s*(.+)$') { $asUpstreamProject = $Matches[1].Trim() }
+        break
+    }
+}
+$asUpstreamCommit = ''
+$asUpstreamNote = 'git-метаданных в снимке нет: upstream-коммит не зафиксирован, снимок снят с живого узла'
+if ($asGitRoot) {
+    $gitOut = & git -C $asGitRoot rev-parse HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $gitOut) {
+        $asUpstreamCommit = ([string]$gitOut).Trim()
+        $asUpstreamNote = 'коммит прочитан из git-метаданных снимка'
+    } else {
+        $asUpstreamNote = 'каталог .git в снимке есть, но коммит не прочитан'
+    }
+}
+
 # Н6: каждый исходник из репозитория обязан быть в индексе git. Иначе в пакет
 # уедет файл, которого нет в HEAD, и сверка ZIP с HEAD на воротах станет ложной.
 foreach ($it in $items) {
@@ -343,6 +380,12 @@ $lock = [ordered]@{
     opaque_sidecar_sha256 = $opaqueHash
     as_server_src_status = $asStatus
     as_server_src_source = $AsServerSrc
+    as_server_src_origin = 'live-node-snapshot'
+    as_server_src_top_dirs = @($asTopDirs)
+    as_server_src_git_root = $asGitRoot
+    as_server_src_upstream_project = $asUpstreamProject
+    as_server_src_upstream_commit = $asUpstreamCommit
+    as_server_src_upstream_note = $asUpstreamNote
     as_server_src_files = @($asInventory)
     as_server_src_skipped = @($asSkipped)
 }
@@ -355,6 +398,7 @@ Write-Host "пакет собран: $bundlePath"
 Write-Host ("бинарники хранилища: " + $vaultStatus + ", файлов " + $vaultFiles.Count)
 Write-Host ("opaque-sidecar.exe: " + $opaqueStatus + ", " + $opaqueSize + " " + $opaqueHash)
 Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
+Write-Host ("происхождение исходников API хранилища: проект " + $asUpstreamProject + ", " + $asUpstreamNote + ", коммит " + $asUpstreamCommit)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
 Write-Host ("источник пакета: HEAD " + $sourceCommit + ", дерево исходников чистое")
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"
