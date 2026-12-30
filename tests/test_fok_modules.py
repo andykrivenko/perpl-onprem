@@ -241,13 +241,44 @@ class TestAgentSecretsModule(unittest.TestCase):
         self.assertIn("AgentSecretsKeychain", targets)
         self.assertNotIn("AgentSecretsApi", targets)
         self.assertNotIn("AgentSecretsOpaque", targets)
-        # Программа Api появляется только после сборки venv в модуле 07:
-        # в коде 06 нет ни одного пути к ней, упоминание осталось лишь в шапке.
+        # Программа Api появляется только после сборки venv в модуле 07, а
+        # исходники API по решению по находке Н4 несёт модуль 06. Поэтому
+        # запрет стоит на пути к программе и к venv, а не к исходникам.
         code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
         self.assertNotIn("as-venv", code)
-        self.assertNotIn("as-server-src", code)
+        self.assertNotIn("Scripts\\uvicorn.exe", code)
         env_block = text.split("$envRecords = @{}", 1)[1].split("$result.environment_records", 1)[0]
         self.assertNotIn("AgentSecretsApi", env_block)
+
+    def test_api_sources_travel_from_the_package_into_releases(self):
+        # Находка Н4: пакет несёт дерево as-server-src с описью files.json, а
+        # модуль 07 требует releases\as-server-src\agentsecrets-server-main.
+        # Копирование живёт в 06: он идёт раньше 07 и держит свой откат.
+        text = self.module()
+        self.assertIn("function Get-PerplApiSourceInventory {", text)
+        self.assertIn("function Add-PerplApiSourceTree {", text)
+        self.assertIn("Join-Path $PackageDir 'as-server-src\\files.json'", text)
+        self.assertIn("Join-Path $root 'releases\\as-server-src'", text)
+        self.assertIn("does not match the package inventory", text)
+        self.assertIn("read-back of API source", text)
+        body = text.split("function Add-PerplApiSourceTree {", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("Register-PerplRollback", body)
+
+    def test_api_sources_are_copied_before_initdb(self):
+        text = self.module()
+        call = text.index("Add-PerplApiSourceTree -PackageDir $env:PERPL_INSTALLER_DIR")
+        self.assertLess(call, text.index("# 4) initdb"))
+
+    def test_module_07_api_source_path_is_produced_by_module_06(self):
+        # Сверка через модули: путь, который требует 07, обязан лежать внутри
+        # каталога, который создаёт 06. Иначе чистая установка падает на 07.
+        seven = (ROOT / "installer" / "fok" / "modules" / "07-secrets.ps1").read_text(encoding="utf-8-sig")
+        six = self.module()
+        destination = "releases\\as-server-src"
+        required = "releases\\as-server-src\\agentsecrets-server-main"
+        self.assertIn(required, seven)
+        self.assertIn(destination, six)
+        self.assertTrue(required.startswith(destination + "\\"))
 
     def test_postgres_dependency_on_rpcss_is_set_and_read_back(self):
         text = self.module()
@@ -735,6 +766,32 @@ class TestPackageCarriers(unittest.TestCase):
         self.assertIn("$vaultFiles += @{ name = $opaqueName; size = $opaqueSize; sha256 = $opaqueHash; origin = $OpaqueSidecar }", t)
         self.assertIn('("agentsecrets-svc\\" + $opaqueName)', t)
         self.assertIn("opaque_sidecar_status = $opaqueStatus", t)
+
+
+class TestRequirementsReachTheInstallRoot(unittest.TestCase):
+    """Находка Н3: пакет несёт requirements, а в корень установки их никто не копировал."""
+
+    def catalog(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+
+    def test_catalog_copies_requirements_into_the_root(self):
+        t = self.catalog()
+        self.assertIn("foreach ($part in @('bin', 'tools', 'requirements'))", t)
+        self.assertIn("Join-Path $script:Root $part", t)
+
+    def test_uninstall_removes_requirements(self):
+        t = UNINSTALL.read_text(encoding="utf-8-sig")
+        self.assertIn("'catalog', 'bin', 'tools', 'requirements',", t)
+
+    def test_every_pinned_input_under_requirements_is_covered_by_the_copy(self):
+        # Закреплённые входы модулей 08 и 09 живут в requirements манифеста, а
+        # код ищет их от корня установки: копия каталога обязана быть.
+        manifest = json.loads((ROOT / "releases" / "manifest.json").read_text(encoding="utf-8-sig"))
+        paths = [e["inputs_path"] for e in manifest["entries"].values() if e.get("inputs_path")]
+        self.assertTrue(paths, "в манифесте нет ни одного inputs_path, сверять нечего")
+        for p in paths:
+            self.assertTrue(p.startswith("requirements\\"), p)
+        self.assertIn("'requirements'", self.catalog())
 
 
 class TestSingleAccountPasswordRegistry(unittest.TestCase):
@@ -1455,12 +1512,12 @@ class TestUninstallCoversInstallerFootprint(unittest.TestCase):
         "releases\\as-server-src", "releases\\as-venv", "releases\\mcp-proxy-venv",
         "releases\\opencode", "releases\\opencode-mcp", "releases\\pgsql",
         "state\\secrets", "state\\pgsql-data", "state\\perpl-profil-uzla.json",
-        "logs",
+        "logs", "requirements",
     ]
 
-    def test_list_has_twenty_three_paths_and_the_ten_added(self):
+    def test_list_has_twenty_four_paths_and_the_eleven_added(self):
         dirs = uninstall_dirs()
-        self.assertEqual(len(dirs), 23, dirs)
+        self.assertEqual(len(dirs), 24, dirs)
         for rel in self.ADDED:
             self.assertIn(rel, dirs)
 

@@ -87,6 +87,89 @@ function Get-PerplVaultBinary {
     return @{ name = $name; action = 'placed' }
 }
 
+function Get-PerplApiSourceInventory {
+    # Inventory of the vault API sources inside the FOK package: name, size,
+    # sha256. The builder writes it next to the tree as as-server-src\files.json.
+    param([Parameter(Mandatory=$true)][string]$PackageDir)
+    $path = Join-Path $PackageDir 'as-server-src\files.json'
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "package has no API source inventory: $path"
+    }
+    $doc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if (-not $doc.PSObject.Properties['files']) {
+        throw "API source inventory has no 'files' array: $path"
+    }
+    return @($doc.files)
+}
+
+function Add-PerplApiSourceTree {
+    # Places the vault API sources into releases\as-server-src after verifying
+    # every file against the package inventory. Module 07 builds the Api venv
+    # from these sources, so a mismatch stops the step here, before services.
+    # A failure inside the loop removes what this call placed: no mixed state.
+    param(
+        [Parameter(Mandatory=$true)][string]$PackageDir,
+        [Parameter(Mandatory=$true)][string]$TargetDir,
+        [Parameter(Mandatory=$true)][object[]]$Inventory
+    )
+    $srcRoot = Join-Path $PackageDir 'as-server-src'
+    $placed = @()
+    $madeDirs = @()
+    $unchanged = 0
+    try {
+        foreach ($item in $Inventory) {
+            $name = [string]$item.name
+            if ([string]::IsNullOrWhiteSpace($name)) { throw 'API source inventory entry without a file name' }
+            if ($name -match '(^|[\\/])\.\.([\\/]|$)') { throw "API source inventory entry escapes the tree: $name" }
+            $src = Join-Path $srcRoot $name
+            if (-not (Test-Path -LiteralPath $src)) { throw "API source is missing from the package: $src" }
+            $wantSize = [long]$item.size
+            $wantHash = ([string]$item.sha256).ToUpper()
+            $gotSize = (Get-Item -LiteralPath $src).Length
+            $gotHash = Get-PerplFileHash -Path $src
+            if ($gotSize -ne $wantSize -or $gotHash -ne $wantHash) {
+                throw "API source $name does not match the package inventory: size $gotSize vs $wantSize, sha256 $gotHash vs $wantHash"
+            }
+            $dst = Join-Path $TargetDir $name
+            $dstDir = Split-Path -Parent $dst
+            if (-not (Test-Path -LiteralPath $dstDir)) {
+                New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+                $madeDirs += $dstDir
+            }
+            if (Test-Path -LiteralPath $dst) {
+                if ((Get-Item -LiteralPath $dst).Length -eq $wantSize -and (Get-PerplFileHash -Path $dst) -eq $wantHash) {
+                    $unchanged++
+                    continue
+                }
+            }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+            # read-back: the placed source is the verified package file.
+            $rbSize = (Get-Item -LiteralPath $dst).Length
+            $rbHash = Get-PerplFileHash -Path $dst
+            if ($rbSize -ne $wantSize -or $rbHash -ne $wantHash) {
+                throw "read-back of API source $name failed: size $rbSize vs $wantSize, sha256 $rbHash vs $wantHash"
+            }
+            $placed += $dst
+        }
+    } catch {
+        foreach ($f in $placed) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+        foreach ($d in ($madeDirs | Sort-Object { $_.Length } -Descending)) {
+            if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Force }
+        }
+        throw
+    }
+    if ($placed.Count -gt 0 -or $madeDirs.Count -gt 0) {
+        $filesLocal = @($placed)
+        $dirsLocal = @($madeDirs | Sort-Object { $_.Length } -Descending)
+        Register-PerplRollback -Undo {
+            param($payload)
+            foreach ($f in $payload.files) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+            foreach ($d in $payload.dirs) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Force } }
+        } -UndoArgs @(@{ files = $filesLocal; dirs = $dirsLocal })
+    }
+    return @{ placed = @($placed); unchanged = $unchanged; dirs = @($madeDirs) }
+}
+
 function Initialize-PerplPostgresData {
     # initdb as the service account. PostgreSQL refuses to run with
     # administrative privileges, so the elevated installer cannot call initdb
@@ -214,7 +297,22 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
         }
     }
 
-    # 3) initdb, idempotent while the data directory is empty.
+    # 3) Vault API sources. The package carries the tree with its inventory in
+    # as-server-src\files.json; module 07 builds the Api venv from
+    # releases\as-server-src\agentsecrets-server-main. Copying here keeps the
+    # module order untouched: 06 runs before 07, verifies every file against
+    # the inventory and registers its own rollback.
+    $apiSrcTarget = Join-Path $root 'releases\as-server-src'
+    $apiSrcPkg = Join-Path $env:PERPL_INSTALLER_DIR 'as-server-src'
+    $apiSrcInventory = Get-PerplApiSourceInventory -PackageDir $env:PERPL_INSTALLER_DIR
+    if (@($apiSrcInventory).Count -eq 0) { throw "API source inventory is empty: $apiSrcPkg\files.json" }
+    $apiSrcResult = Add-PerplApiSourceTree -PackageDir $env:PERPL_INSTALLER_DIR -TargetDir $apiSrcTarget -Inventory @($apiSrcInventory)
+    $result.api_sources = @{ placed = @($apiSrcResult.placed).Count; unchanged = $apiSrcResult.unchanged; source = $apiSrcPkg }
+    if (-not (Test-Path -LiteralPath (Join-Path $apiSrcTarget 'agentsecrets-server-main\requirements.txt'))) {
+        throw "API sources have no agentsecrets-server-main\requirements.txt: $apiSrcTarget"
+    }
+
+    # 4) initdb, idempotent while the data directory is empty.
     $pgAccount = [string]$svc['AgentSecretsPostgres'].account
     if ([string]::IsNullOrWhiteSpace($pgAccount)) { throw 'installer config has no account for AgentSecretsPostgres' }
     $pgPassword = Get-PerplAccountPassword -Name $pgAccount
@@ -240,7 +338,7 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     }
     $result.pg_data_version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
 
-    # 4) Services. Postgres by the vendor mechanism, Keychain by NSSM.
+    # 5) Services. Postgres by the vendor mechanism, Keychain by NSSM.
     $result.postgres = Register-PerplPostgresService -PgHome $pgHome -DataDir $dataDir -Account $pgAccount -Password $pgPassword
 
     $targets = @{
@@ -256,7 +354,7 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     }
     $result.services_created = $created
 
-    # 5) Environment of the services installed here: literals now, vault markers
+    # 6) Environment of the services installed here: literals now, vault markers
     # are left to the step that resolves them.
     $envRecords = @{}
     $vaultMarkers = @{}
@@ -285,7 +383,7 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     $result.environment_records = $envRecords
     $result.vault_markers = $vaultMarkers
 
-    # 6) Start what this module installs.
+    # 7) Start what this module installs.
     $started = @{}
     foreach ($n in @('AgentSecretsPostgres', 'AgentSecretsKeychain')) {
         $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started

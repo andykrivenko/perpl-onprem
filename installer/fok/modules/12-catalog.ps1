@@ -40,10 +40,13 @@ Invoke-PerplStep -Name 'catalog' -Body {
         throw "каталог в пакете не найден: PERPL_INSTALLER_DIR='$pkgDir'"
     }
     $copied = @(); $conflicts = @(); $madeDirs = @()
-    # catalog — обязательная часть пакета; bin и tools — опциональные
-    # (пакет без них не роняет шаг, состав пакета управляется сборкой).
+    # catalog — обязательная часть пакета; bin, tools и requirements —
+    # опциональные (пакет без них не роняет шаг, состав пакета управляется
+    # сборкой). requirements обязана нести сборка: по ним модули 08 и 09
+    # строят venv, а искали они их в корне установки, куда никто не копировал
+    # (находка аудита шага 22 Н3).
     Copy-PerplTree -Src (Join-Path $pkgDir 'catalog') -Dst (Join-Path $script:Root 'catalog') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
-    foreach ($part in @('bin', 'tools')) {
+    foreach ($part in @('bin', 'tools', 'requirements')) {
         if (Test-Path (Join-Path $pkgDir $part)) {
             Copy-PerplTree -Src (Join-Path $pkgDir $part) -Dst (Join-Path $script:Root $part) -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
         }

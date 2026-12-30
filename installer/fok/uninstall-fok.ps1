@@ -80,7 +80,7 @@ if (-not $KeepState) {
         'releases\python', 'releases\node', 'releases\nssm', 'releases\installer',
         'releases\agentsecrets-cli', 'releases\prefect-venv',
         'state\install', 'state\ops', 'state\backup', 'state\prefect-home',
-        'catalog', 'bin', 'tools',
+        'catalog', 'bin', 'tools', 'requirements',
         # Остальное, что создаёт установщик: без этого второй цикл видит остатки
         # первого (база хранилища, блобы DPAPI, профиль узла, собранные venv).
         'releases\as-server-src', 'releases\as-venv', 'releases\mcp-proxy-venv',
