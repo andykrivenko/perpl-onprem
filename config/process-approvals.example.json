@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "approvals": [
+    {
+      "process": "example-process",
+      "version": "1.0.0",
+      "approved_by": "owner_placeholder",
+      "approved_at": "example approval moment"
+    }
+  ]
+}

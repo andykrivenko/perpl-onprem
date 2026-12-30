@@ -1,0 +1,24 @@
+name: process-approval-gate
+
+# Pre-merge gate of plan stage 7.5: every process description in the catalog
+# carries exactly one approval naming exactly its own version. Until this gate
+# the library process-approval.js had no caller in production, so the approval it
+# decides never stood on the way of a change. The check runs on every pull
+# request and on main, because a check that only runs on the way in can be
+# bypassed by a direct push.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: process-approval-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check that every process description carries an approval of its own version
+        run: node tools/process-approval-gate-cli.js
