@@ -20,6 +20,28 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Н6: состав пакета берётся по git ls-files, а не обходом каталогов. Обход
+# подхватывает любой мусор в рабочем каталоге (живой случай 30.12: лишний
+# uninstall-fok.ps1 в modules после копирования) и молча теряет файл, которого
+# в обходе нет. Индекс git — первоисточник состава, а запрет грязного дерева
+# ниже не даёт собрать пакет из правленого дерева: иначе ZIP и HEAD расходятся,
+# и это ровно находка Н6.
+function Invoke-PerplGit {
+    param([Parameter(Mandatory=$true)][string[]]$GitArgs)
+    $out = & git -C $RepoRoot @GitArgs 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw ("git " + ($GitArgs -join ' ') + " завершился с кодом " + $LASTEXITCODE + ": " + (($out | ForEach-Object { $_.ToString() }) -join ' '))
+    }
+    $out | ForEach-Object { $_.ToString() } | Where-Object { $_ -ne '' }
+}
+
+$sourceCommit = @(Invoke-PerplGit @('rev-parse', 'HEAD'))[0]
+$dirtyLines = @(Invoke-PerplGit @('status', '--porcelain'))
+if ($dirtyLines.Count -gt 0) {
+    throw ("сборка из грязного дерева запрещена: пакет обязан совпадать с HEAD, изменения: " + ($dirtyLines -join '; '))
+}
+$trackedFiles = @(Invoke-PerplGit @('ls-files'))
+
 # Запись в JSON обязана быть воспроизводимой: ConvertTo-Json перебирает ключи
 # обычной хеш-таблицы в порядке хеш-корзин, а он в .NET разный в разных
 # процессах. Живой прогон 30.12 дал три разных отпечатка одного и того же JSON
@@ -54,11 +76,12 @@ $items = @(
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
     @{ src = 'config\example.json'; dst = 'config\example.json' }
 )
-$modulesDir = Join-Path $RepoRoot 'installer\fok\modules'
-if (Test-Path $modulesDir) {
-    foreach ($f in Get-ChildItem $modulesDir -Filter '*.ps1') {
-        $items += @{ src = "installer\fok\modules\$($f.Name)"; dst = "modules\$($f.Name)" }
-    }
+# Модули: только файлы индекса git (Н6), по одному на .ps1.
+$modulePrefix = 'installer/fok/modules/'
+foreach ($rel in @($trackedFiles | Where-Object { $_.StartsWith($modulePrefix) })) {
+    $name = $rel.Substring($modulePrefix.Length)
+    if ($name -notlike '*.ps1') { continue }
+    $items += @{ src = "installer\fok\modules\$name"; dst = "modules\$name" }
 }
 $items += @{ src = 'releases\manifest.json'; dst = 'releases\manifest.json' }
 
@@ -67,30 +90,36 @@ $items += @{ src = 'releases\manifest.json'; dst = 'releases\manifest.json' }
 # чистая установка падает на первом же шаге Prefect.
 $reqDir = Join-Path $RepoRoot 'requirements'
 if (-not (Test-Path $reqDir)) { throw 'нет каталога закреплённых зависимостей: requirements' }
-$reqFiles = @(Get-ChildItem $reqDir -Recurse -File)
+$reqPrefix = 'requirements/'
+$reqFiles = @($trackedFiles | Where-Object { $_.StartsWith($reqPrefix) })
 if ($reqFiles.Count -eq 0) { throw 'каталог requirements пуст - пакет без закреплённых зависимостей не собирается' }
-foreach ($rf in $reqFiles) {
-    $rel = $rf.FullName.Substring($reqDir.Length + 1)
+foreach ($p in $reqFiles) {
+    $rel = $p.Substring($reqPrefix.Length) -replace '/', '\'
     $items += @{ src = "requirements\$rel"; dst = "requirements\$rel" }
 }
 
-# Каталог задач и обёртки переносятся как есть (дизайн, раздел 3).
-foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'catalog') -Recurse -File) {
-    $rel = $f.FullName.Substring((Join-Path $RepoRoot 'catalog').Length + 1)
-    $items += @{ src = "catalog\$rel"; dst = "catalog\$rel" }
-}
-foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'bin') -Recurse -File) {
-    $rel = $f.FullName.Substring((Join-Path $RepoRoot 'bin').Length + 1)
-    $items += @{ src = "bin\$rel"; dst = "bin\$rel" }
+# Каталог задач и обёртки переносятся как есть (дизайн, раздел 3). Состав — по
+# индексу git (Н6): посторонний файл в рабочем каталоге в пакет не попадёт.
+foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin/'; dst = 'bin' })) {
+    $groupFiles = @($trackedFiles | Where-Object { $_.StartsWith($group.prefix) })
+    if ($groupFiles.Count -eq 0) { throw ("каталог пуст в индексе git: " + $group.prefix) }
+    foreach ($rel in $groupFiles) {
+        $inner = $rel.Substring($group.prefix.Length) -replace '/', '\'
+        $items += @{ src = "$($group.dst)\$inner"; dst = "$($group.dst)\$inner" }
+    }
 }
 
 # Рантайм-инструменты, которые нужны узлу сразу после установки. stamp-lines.js
 # и prefect-schedules.py зовут обёртки bin\start-opencode-inner.cmd и
 # bin\start-prefect-schedules.cmd, без них эти службы не стартуют (находка
 # аудита шага 22 Н7). Список сверяется тестом с именами из обёрток.
+# Инструмент, которого нет в индексе git или нет на диске, — отказ сборки, а не
+# тихий пропуск: Н7 показал, чем кончается молчание списка.
 foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py')) {
+    if ($trackedFiles -notcontains "tools/$t") { throw "инструмент пакета не под контролем git: tools\$t" }
     $p = Join-Path $RepoRoot "tools\$t"
-    if (Test-Path $p) { $items += @{ src = "tools\$t"; dst = "tools\$t" } }
+    if (-not (Test-Path $p)) { throw "нет инструмента пакета: tools\$t" }
+    $items += @{ src = "tools\$t"; dst = "tools\$t" }
 }
 
 # Бинарники хранилища: на FOK они ставятся из пакета, а не тянутся по манифесту
@@ -180,6 +209,14 @@ foreach ($af in $asFiles) {
 }
 if ($asInventory.Count -eq 0) { throw "в каталоге исходников API хранилища нечего класть в пакет: $AsServerSrc" }
 
+# Н6: каждый исходник из репозитория обязан быть в индексе git. Иначе в пакет
+# уедет файл, которого нет в HEAD, и сверка ZIP с HEAD на воротах станет ложной.
+foreach ($it in $items) {
+    if ($it.from) { continue }
+    $gitPath = $it.src -replace '\\', '/'
+    if ($trackedFiles -notcontains $gitPath) { throw ("исходник пакета не под контролем git: " + $gitPath) }
+}
+
 foreach ($it in $items) {
     if ($it.from) { $srcPath = $it.from } else { $srcPath = Join-Path $RepoRoot $it.src }
     if (-not (Test-Path $srcPath)) { throw "нет исходника: $($it.src)" }
@@ -221,6 +258,31 @@ if ($asInventory.Count -gt 0) {
     if ($asSkipped.Count -gt 0) { Write-Host ("исключено из дерева исходников: " + ($asSkipped -join ', ')) }
 }
 
+# Н6: опись пакета с парами src→dst по файлам репозитория. Ворота CI читают её
+# из ZIP и сверяют каждый файл с git show HEAD:src, поэтому устаревший пакет
+# (живой случай: ZIP от 29.12 против HEAD) больше не может сойти за HEAD.
+# Вендорские носители сюда не входят: у них свои files.json с отпечатками.
+$pkgFiles = @()
+foreach ($it in $items) {
+    if ($it.from) { continue }
+    $staged = Join-Path $staging $it.dst
+    $pkgFiles += @{
+        src = ($it.src -replace '\\', '/')
+        dst = ($it.dst -replace '\\', '/')
+        size = (Get-Item $staged).Length
+        sha256 = (Get-FileHash $staged -Algorithm SHA256).Hash
+    }
+}
+$pkgInv = [ordered]@{
+    generated_by = 'tools/build-fok-package.ps1'
+    source_commit = $sourceCommit
+    worktree_clean = $true
+    files = @($pkgFiles)
+}
+$pkgInv['files'] = ConvertTo-StableRows $pkgFiles
+$pkgInv | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $staging 'files.json') -Encoding UTF8
+Write-Host ("опись пакета: files.json, файлов репозитория " + $pkgFiles.Count + ", источник HEAD " + $sourceCommit)
+
 # Манифест должен быть залочен: в пакет не уезжает недозаполненный.
 $m = Get-Content (Join-Path $staging 'releases\manifest.json') -Raw | ConvertFrom-Json
 $pending = @()
@@ -251,6 +313,8 @@ Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $bundlePath
 $lock = [ordered]@{
     bundle_file = $bundleName
     ts = (Get-Date).ToUniversalTime().ToString('o')
+    source_commit = $sourceCommit
+    worktree_clean = $true
     size_bytes = (Get-Item $bundlePath).Length
     sha256 = (Get-FileHash -Path $bundlePath -Algorithm SHA256).Hash
     manifest_locked = $true
@@ -276,4 +340,5 @@ Write-Host ("бинарники хранилища: " + $vaultStatus + ", фай
 Write-Host ("opaque-sidecar.exe: " + $opaqueStatus + ", " + $opaqueSize + " " + $opaqueHash)
 Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
+Write-Host ("источник пакета: HEAD " + $sourceCommit + ", дерево чистое")
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"

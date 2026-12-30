@@ -118,6 +118,47 @@ jobs:
           }
           Write-Host "пакет проверен: $($lock.bundle_file), $size байт, $hash, записей в архиве $($names.Count)"
 
+      - name: Prove the package matches HEAD file by file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Н6: пакет обязан совпадать с HEAD. Опись files.json внутри ZIP несёт
+          # пары src→dst по файлам репозитория, и каждый файл сверяется с blob из
+          # HEAD, поэтому устаревший ZIP (живой случай 29.12: собран до правок
+          # шагов 19 и 20, а выдавался за HEAD) ворота молча не пройдёт. Правило
+          # репозитория * -text в .gitattributes означает, что файлы в дереве и
+          # blob побайтово равны: сверка не зависит от перевода строк.
+          $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
+          $head = (& git rev-parse HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'git rev-parse HEAD не выполнился' }
+          if ($lock.source_commit -ne $head) { throw "источник пакета $($lock.source_commit) не совпадает с HEAD $head" }
+          if ($lock.worktree_clean -ne $true) { throw 'пакет собран из грязного дерева: сверка с HEAD недостоверна' }
+          $zip = Join-Path 'dist' $lock.bundle_file
+          $tmp = Join-Path $env:RUNNER_TEMP ('pkg-head-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+          try {
+              $inv = Get-Content (Join-Path $tmp 'files.json') -Raw | ConvertFrom-Json
+              if ($inv.source_commit -ne $head) { throw "опись пакета указывает источник $($inv.source_commit) вместо HEAD $head" }
+              $files = @($inv.files)
+              if ($files.Count -eq 0) { throw 'опись пакета files.json пуста' }
+              $bad = @()
+              foreach ($f in $files) {
+                  $local = Join-Path $tmp ($f.dst -replace '/', '\')
+                  if (-not (Test-Path -LiteralPath $local)) { $bad += "$($f.src): нет в пакете"; continue }
+                  $want = (& git rev-parse ("HEAD:" + $f.src))
+                  if ($LASTEXITCODE -ne 0) { $bad += "$($f.src): нет в HEAD"; continue }
+                  $have = (& git hash-object -- $local)
+                  if ($have -ne $want) { $bad += "$($f.src): $have против HEAD $want" }
+              }
+              if ($bad.Count -gt 0) { throw ("пакет не совпадает с HEAD: " + ($bad -join '; ')) }
+              foreach ($need in 'installer/fok/install-fok.ps1', 'installer/fok/uninstall-fok.ps1', 'tools/stamp-lines.js') {
+                  if (@($files | Where-Object { $_.src -eq $need }).Count -eq 0) { throw "в описи пакета нет $need" }
+              }
+              Write-Host "пакет совпадает с HEAD: файлов репозитория $($files.Count), источник $head"
+          } finally {
+              Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Prove the package is byte-reproducible
         shell: pwsh
         run: |

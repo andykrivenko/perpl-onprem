@@ -1261,8 +1261,8 @@ class TestModuleListMatchesPackage(unittest.TestCase):
 
     Шаг 19 плана, сценарий «отсутствие компонентов пакета»: модуль, забытый в списке
     оркестратора, не установится, а модуль, забытый в пакете, уронит установку на нём.
-    Сборщик копирует каталог modules целиком по маске *.ps1, поэтому каталог и есть
-    состав пакета; проверяется равенство трёх сторон и отсутствие дублей в списке.
+    Сборщик берёт состав модулей из индекса git (находка Н6), поэтому первоисточник
+    состава — git ls-files; проверяется равенство трёх сторон и отсутствие дублей в списке.
     """
 
     ORCHESTRATOR = ROOT / "installer" / "fok" / "install-fok.ps1"
@@ -1287,11 +1287,12 @@ class TestModuleListMatchesPackage(unittest.TestCase):
         listed = self.orchestrator_modules()
         self.assertEqual(len(listed), len(set(listed)), "модуль указан в списке дважды")
 
-    def test_package_copies_every_module_by_glob(self):
+    def test_package_takes_every_module_from_the_git_index(self):
         build = self.BUILDER.read_text(encoding="utf-8-sig")
-        self.assertIn(r"$modulesDir = Join-Path $RepoRoot 'installer\fok\modules'", build)
-        self.assertIn("Get-ChildItem $modulesDir -Filter '*.ps1'", build)
-        self.assertIn(r'dst = "modules\$($f.Name)"', build)
+        self.assertIn("$modulePrefix = 'installer/fok/modules/'", build)
+        self.assertIn("foreach ($rel in @($trackedFiles | Where-Object { $_.StartsWith($modulePrefix) })) {", build)
+        self.assertNotIn("Get-ChildItem $modulesDir -Filter '*.ps1'", build)
+        self.assertIn(r'dst = "modules\$name"', build)
 
     def test_orchestrator_refuses_a_module_missing_from_package(self):
         text = self.ORCHESTRATOR.read_text(encoding="utf-8-sig")
@@ -1764,3 +1765,56 @@ class TestUninstallProfileHonesty(unittest.TestCase):
             t.index("if ($problems.Count -gt 0) { $exitCode = 2 }"),
             "остаток профиля не поднимает код возврата",
         )
+
+
+class TestPackageProvenance(unittest.TestCase):
+    """Находка аудита Н6: пакет, который скачивает загрузчик, не соответствовал HEAD.
+
+    ZIP собирался из рабочего каталога, состав брался обходом каталогов, и в dist
+    лежал пакет от 29.12 против HEAD: оркестратор без предполётного прохода и
+    снятие без проверки чистоты. Ворота CI собирали свой ZIP и расхождение с
+    закоммиченным не ловили. Здесь закреплены три части правки: состав по
+    git ls-files, запрет сборки из грязного дерева с полями source_commit и
+    worktree_clean, и ворота ZIP=HEAD по парам src→dst из описи files.json.
+    """
+
+    BUILDER = ROOT / "tools" / "build-fok-package.ps1"
+    WORKFLOW = ROOT / ".github" / "workflows" / "build-fok-package.yml"
+
+    def builder_text(self):
+        return self.BUILDER.read_text(encoding="utf-8-sig")
+
+    def test_composition_comes_from_the_git_index(self):
+        t = self.builder_text()
+        self.assertIn("Invoke-PerplGit @('ls-files')", t)
+        for prefix in ("installer/fok/modules/", "requirements/", "catalog/", "bin/"):
+            self.assertIn(prefix, t, prefix)
+        self.assertNotIn("Get-ChildItem $modulesDir -Filter '*.ps1'", t)
+        self.assertNotIn("Get-ChildItem (Join-Path $RepoRoot 'catalog')", t)
+        self.assertNotIn("Get-ChildItem $reqDir -Recurse -File", t)
+        self.assertIn("if ($trackedFiles -notcontains $gitPath)", t)
+
+    def test_builder_refuses_a_dirty_tree_and_records_provenance(self):
+        t = self.builder_text()
+        self.assertIn("Invoke-PerplGit @('status', '--porcelain')", t)
+        self.assertIn("сборка из грязного дерева запрещена", t)
+        self.assertIn("$sourceCommit = @(Invoke-PerplGit @('rev-parse', 'HEAD'))[0]", t)
+        self.assertIn("source_commit = $sourceCommit", t)
+        self.assertIn("worktree_clean = $true", t)
+        self.assertIn(
+            "$pkgInv | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $staging 'files.json')",
+            t,
+        )
+        bs = chr(92) * 2
+        self.assertIn("src = ($it.src -replace '" + bs + "', '/')", t)
+
+    def test_gate_compares_every_shipped_file_with_head(self):
+        t = self.WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("- name: Prove the package matches HEAD file by file", t)
+        self.assertIn("git hash-object -- $local", t)
+        self.assertIn('"HEAD:" + $f.src', t)
+        gate = t.index("Prove the package matches HEAD file by file")
+        self.assertLess(t.index("Build package from synthesized inputs"), gate)
+        self.assertLess(gate, t.index("Prove the package is byte-reproducible"))
+        for need in ("installer/fok/install-fok.ps1", "installer/fok/uninstall-fok.ps1", "tools/stamp-lines.js"):
+            self.assertIn(need, t[gate:], need)
