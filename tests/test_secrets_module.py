@@ -146,7 +146,12 @@ def test_owner_delivered_secrets_are_stored_and_reported_by_name():
     # переменными сам, установщик их только читает. Поэтому запрет записи
     # сохранён и усилен, а чтение машинного значения закреплено отдельно.
     assert "GetEnvironmentVariable($m.variable, 'Machine')" in text
-    assert "SetEnvironmentVariable" not in text, "машинная запись секрета запрещена"
+    # Пункт 11 аудита 30.12.2026: значение в машинное окружение не пишется, но
+    # переменная снимается, когда значение уже лежит в хранилище узла.
+    machine_lines = [ln for ln in text.splitlines() if "SetEnvironmentVariable" in ln]
+    assert machine_lines, "снятие машинной переменной не найдено"
+    for ln in machine_lines:
+        assert "$null" in ln, "машинная запись секрета запрещена: " + ln
     assert "machine = $true" not in text
     assert "machine = $false" not in text
     assert "$result.external_machine" not in text

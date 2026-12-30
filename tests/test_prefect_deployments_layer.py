@@ -28,7 +28,7 @@ PERIODIC = {
     "perpl-db-backup": "30 2 * * *",
     "perpl-history-cleanup": "15 4 * * *",
 }
-MANUAL = {"perpl-guardcheck", "perpl-installer", "perpl-key-probe", "perpl-params-validate",
+MANUAL = {"perpl-guardcheck", "perpl-key-probe", "perpl-params-validate",
           "perpl-params-view", "perpl-session"}
 
 
@@ -151,7 +151,13 @@ def test_builder_refuses_an_unclassified_flow(repo_root):
     assert "артефакт называет ядерным отсутствующий поток: " in t
 
 
-def test_local_flows_have_no_deployment_function(repo_root):
+def test_local_flows_carry_no_registered_deployment(repo_root, snapshot):
+    # П4 аудита P4E 30.12.2026: perpl-installer стал локальным, потому что зовёт
+    # пакет installer, которого в пакете площадки нет. Функция потока у него
+    # осталась, поэтому проверка называет единственное исключение поимённо и
+    # требует, чтобы оно не было зарегистрировано развёртыванием. Любой новый
+    # локальный поток с функцией потока обязан появиться здесь отдельной строкой,
+    # а не проехать молча.
     doc = core_doc(repo_root)
     declared = []
     for name in doc["local_catalog"]:
@@ -163,7 +169,10 @@ def test_local_flows_have_no_deployment_function(repo_root):
             for dec in n.decorator_list:
                 if "flow(" in ast.unparse(dec) or ast.unparse(dec) == "flow":
                     declared.append(name + ":" + n.name)
-    assert not declared, "у локального потока есть функция потока: " + ", ".join(declared)
+    assert sorted(declared) == ["perpl-installer:perpl_installer_flow"], (
+        "локальные функции потока разошлись с ожиданием: " + ", ".join(declared))
+    registered = {d["name"] for d in snapshot["deployments"]}
+    assert "perpl-installer" not in registered, "локальный perpl-installer зарегистрирован развёртыванием"
 
 
 class FakeDeployment:

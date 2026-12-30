@@ -26,12 +26,6 @@ deployments:
       - cron: "*/10 * * * *"
         timezone: "UTC"
 
-  - name: perpl-installer
-    entrypoint: catalog/perpl-installer/flow.py:perpl_installer_flow
-    work_pool:
-      name: perpl-process
-    tags: [prod, install]
-
   - name: perpl-key-probe
     entrypoint: catalog/perpl-key-probe/flow.py:perpl_key_probe_flow
     work_pool:

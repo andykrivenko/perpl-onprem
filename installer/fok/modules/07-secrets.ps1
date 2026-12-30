@@ -5,10 +5,12 @@
 # MCP_BEARER). Owner values are read from the process environment first and from
 # the machine environment second, then written to the node store in the same
 # DPAPI format; the value is never printed and never written to a config file.
-# Manual entry through installer/secrets.py remains a separate path for values
-# the owner prefers to place in the store directly.
+# The node store is the only destination: the owner delivers a value as a
+# process or machine variable, this module moves it into the store, reads it
+# back, and then removes the machine variable so an open value does not stay
+# visible to every process on the node.
 #
-# Storage layout is byte-compatible with installer/secrets.py:
+# Storage layout of the node store:
 #   state\secrets\<NAME>.bin  =  base64( DPAPI blob, current-user scope )
 # Both writers use DPAPI without extra entropy, so a value written by this
 # module is readable by the python store and the other way round.
@@ -249,6 +251,7 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $externalStored = @()
     $externalAbsent = @()
     $externalSources = @()
+    $externalKept = @()
     $externalMap = @(
         @{ property = 'deepseek_api_key'; variable = 'DEEPSEEK_API_KEY' },
         @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN' },
@@ -261,6 +264,15 @@ Invoke-PerplStep -Name 'secrets' -Body {
             throw ('installer config has no secret name for ' + $m.property)
         }
         $secretName = [string]$prop.Value
+        # The store wins over the environment: a value already in the node store
+        # is newer than a machine variable left from an earlier run, and an old
+        # variable must never overwrite it (audit item 12, 30.12.2026).
+        $existing = Read-PerplSecretValue -Name $secretName
+        if (-not [string]::IsNullOrWhiteSpace([string]$existing)) {
+            $externalKept += ($secretName + ':' + ([string]$existing).Length)
+            $externalSources += ($secretName + ':store')
+            continue
+        }
         $value = [Environment]::GetEnvironmentVariable($m.variable, 'Process')
         $source = 'process'
         if ([string]::IsNullOrWhiteSpace($value)) {
@@ -275,12 +287,34 @@ Invoke-PerplStep -Name 'secrets' -Body {
             continue
         }
         Write-PerplSecretValue -Name $secretName -Value $value | Out-Null
+        # Read-back: the value counts only if the store returns it, the same way
+        # the tunnel and the bridge will read it later.
+        $back = Read-PerplSecretValue -Name $secretName
+        if ([string]::IsNullOrWhiteSpace([string]$back)) {
+            throw ('secret ' + $secretName + ' did not read back from the node store after write')
+        }
         $externalStored += ($secretName + ':' + $value.Length)
         $externalSources += ($secretName + ':' + $source)
+    }
+    # 3b2) Machine variables are removed once the store holds the value: an open
+    # value must not stay readable by every process on the node (audit item 11,
+    # 30.12.2026). Removal happens only when the store really returns a value,
+    # so a failed transfer never loses the owner's only copy.
+    $removedMachine = @()
+    foreach ($m in $externalMap) {
+        if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($m.variable, 'Machine'))) { continue }
+        $propM = $null
+        if ($cfg.secrets) { $propM = $cfg.secrets.PSObject.Properties[$m.property] }
+        if (-not $propM) { continue }
+        if ([string]::IsNullOrWhiteSpace([string](Read-PerplSecretValue -Name ([string]$propM.Value)))) { continue }
+        [Environment]::SetEnvironmentVariable($m.variable, $null, 'Machine')
+        $removedMachine += $m.variable
     }
     $result.external_secrets = $externalStored
     $result.external_absent = $externalAbsent
     $result.external_sources = $externalSources
+    $result.external_kept = $externalKept
+    $result.external_removed_machine = $removedMachine
 
     # 3c) OPAQUE sidecar secrets. The vendor sidecar refuses to run without
     #     both values and never generates key material when it starts: a record

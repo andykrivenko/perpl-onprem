@@ -1715,6 +1715,26 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         else:
             # На POSIX DPAPI физически нет: проверяется наличие, не содержимое.
             secret_file.write_text("AAAA", encoding="ascii")
+        # Пункт 13 аудита 30.12.2026: предусловие проверяет все три ключа до
+        # первого шага, поэтому временное хранилище получает и их. Иначе живой
+        # прогон останавливался бы отказом раньше проверяемого сценария.
+        for extra in ("DEEPSEEK_API_KEY", "NGROK_AUTHTOKEN"):
+            extra_file = secrets_dir / (extra + ".bin")
+            if os.name == "nt":
+                seal_extra = (
+                    "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                    "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                    "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                    "[System.IO.File]::WriteAllText('" + str(extra_file) + "', [Convert]::ToBase64String($p))"
+                )
+                sealed_extra = subprocess.run(
+                    [pwsh, "-NoProfile", "-Command", seal_extra],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                )
+                if sealed_extra.returncode != 0:
+                    self.skipTest("DPAPI-блоб секрета не создан: " + (sealed_extra.stderr or "").strip())
+            else:
+                extra_file.write_text("AAAA", encoding="ascii")
         pkg = self.build_package(tmp, missing, root)
         journal_dir = tmp / "state"
         made = tmp / "made"
@@ -2174,7 +2194,10 @@ class TestBridgeSecretPrecondition(unittest.TestCase):
         self.assertIn("DataProtectionScope]::CurrentUser", t)
         self.assertIn("отсутствует в хранилище узла", t)
         self.assertIn("не читается под текущей учёткой", t)
-        self.assertIn("installer/secrets.py", t)
+        # Пункт 6 аудита 30.12.2026: сообщение не ссылается на файл, которого в
+        # пакете нет, и называет рабочую переменную.
+        self.assertIn("Задайте машинную переменную " + '" + $Name + "' + "", t)
+        self.assertNotIn("installer/secrets.py", t)
 
     def test_platform_without_dpapi_is_written_to_the_journal(self):
         """Невозможность проверки читаемости обязана быть видна в журнале.
@@ -2443,6 +2466,26 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
                 self.skipTest("DPAPI-блоб секрета не создан: " + (sealed.stderr or "").strip())
         else:
             secret.write_text("AAAA", encoding="ascii")
+        # Пункт 13 аудита 30.12.2026: предусловие проверяет все три ключа до
+        # первого шага, поэтому временное хранилище получает и их. Иначе живой
+        # прогон останавливался бы отказом раньше проверяемого сценария.
+        for extra in ("DEEPSEEK_API_KEY", "NGROK_AUTHTOKEN"):
+            extra_file = root / "state" / "secrets" / (extra + ".bin")
+            if os.name == "nt":
+                seal_extra = (
+                    "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                    "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                    "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                    "[System.IO.File]::WriteAllText('" + str(extra_file) + "', [Convert]::ToBase64String($p))"
+                )
+                sealed_extra = subprocess.run(
+                    [pwsh, "-NoProfile", "-Command", seal_extra],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                )
+                if sealed_extra.returncode != 0:
+                    self.skipTest("DPAPI-блоб секрета не создан: " + (sealed_extra.stderr or "").strip())
+            else:
+                extra_file.write_text("AAAA", encoding="ascii")
         pkg = self.build_resume_package(tmp, root)
         journal_dir = tmp / "state"
         made = tmp / "made"
