@@ -1,8 +1,8 @@
 # FOK: регламент запуска установки (оператор)
 
-Версия 1.1.8. Дата: 2026-12-30. Владелец: стек Perpl_onprem.
+Версия 1.1.9. Дата: 2026-12-30. Владелец: стек Perpl_onprem.
 
-Источник решений: docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.21. Этот документ новых решений не вводит: в нём только то, что уже решено и лежит в репозитории. Где решения нет — это сказано прямо в разделе 8, домысливать нельзя.
+Источник решений: docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.22. Этот документ новых решений не вводит: в нём только то, что уже решено и лежит в репозитории. Где решения нет — это сказано прямо в разделе 8, домысливать нельзя.
 
 ## 1. Место регламента
 
@@ -43,7 +43,7 @@
 
 До первого шага установщик проверяет по порядку пять предусловий (installer/fok/install-fok.ps1, блок «Предусловия»): целевую конфигурацию и совпадение корня установки с полем install_root; права администратора; залоченность манифеста версий (releases\manifest.json, незалоченные версии — стоп); свободность семи портов из поля `ports_check` конфигурации — 8099 ограничитель perpl-limit, 8100 мост perpl-bridge, 4200 prefect, 4096 движок, 4040 локальный API ngrok, 8000 API AgentSecrets, 8790 Opaque AgentSecrets; наличие и читаемость секрета моста из поля secrets.bridge_token под учёткой установки. Любой отказ — запись fail с шагом preconditions в журнал и остановка до первого шага. Отдельным, шестым блоком читается замок служб стека stack-services-lock.json — справка о доноре laptop_2, а не источник значений: отсутствие файла или помощника stack-lock.ps1 даёт запись info (stack_lock = absent или helper_absent) и установку не останавливает, а битый или неполный замок останавливает до первого шага, потому что справке, которой нельзя верить, верить нельзя.
 
-Живой порядок шагов окна ведёт не этот регламент, а документ окна docs/perpl-okno-zhivogo-progona-fok.md, действующая версия 1.5.4: он задаёт последовательность шагов, пробы и условия отката, а регламент объясняет, что при этом происходит и как читать доказательства.
+Живой порядок шагов окна ведёт не этот регламент, а документ окна docs/perpl-okno-zhivogo-progona-fok.md, действующая версия 1.5.7: он задаёт последовательность шагов, пробы и условия отката, а регламент объясняет, что при этом происходит и как читать доказательства. Действующая версия документа ведётся реестром документов docs/perpl-docs-registry.json — здесь указана версия на момент выпуска этого регламента.
 
 Дальше идут восемнадцать модулей в порядке дизайна (раздел 4): 00-inventory, 01-accounts, 02-python, 03-node, 04-nssm, 05-ngrok, 06-agentsecrets, 07-secrets, 12-catalog, 08-prefect, 09-engine, 09-bridge, 09-limit, 10-watchdogs, 11-tunnel, 13-profile, 90-acceptance, 91-acceptance-82. Каталог, обёртки bin и tools идут до служб: движку нужен bin\start-opencode.cmd, мосту — bin\start-mcp-bridge.cmd, сторожу и туннелю — tools\watchdog-fok.ps1 и tools\start-ngrok-fok.ps1, рабочему потоку Prefect — catalog. Профиль узла (13-profile) собирается после всех служб и учёток и до приёмки. Окно 8.2 идёт отдельным шагом после окна 8.1.
 
@@ -132,7 +132,7 @@
 - installer/fok/install-fok.ps1 — предусловия, порядок модулей, журнал, сообщение о незаданном GITHUB_TOKEN_DEV.
 - installer/fok/common.psm1 — поля и события журнала, пропуск шагов со статусом ok, откат.
 - installer/fok/modules/90-acceptance.ps1 — состав отчёта fok-acceptance.json, проверка state\ops\fok-ngrok-endpoint.txt, список отложенных проверок 8.2.
-- docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.21 — принцип отсутствия шагов оператора, состав модулей, порты, хранение секретов, область GITHUB_TOKEN_DEV.
+- docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.22 — принцип отсутствия шагов оператора, состав модулей, порты, хранение секретов, область GITHUB_TOKEN_DEV.
 - installer/fok/modules/91-acceptance-82.ps1 — отчёт fok-acceptance-8.2.json, поля ts, window, checks, fails, green; запись артефакта fok-essential-tools.json и чтение fok-public-endpoint.txt.
 - installer/fok/modules/11-tunnel.ps1 — запись state\ops\fok-ngrok-endpoint.txt и state\ops\fok-public-endpoint.txt.
 - installer/fok/uninstall-fok.ps1 — фиксированный список снимаемых каталогов, замороженные позиции config и ngrok\ngrok.exe, копия state\backup\uninstall-<метка>, проверка чистоты, коды 0 и 2, ключи -KeepAccounts, -KeepState, -ForceAccounts, требование -ForceAccounts для pplx_svc.
