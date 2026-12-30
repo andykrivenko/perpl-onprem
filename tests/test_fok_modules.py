@@ -1700,11 +1700,16 @@ class TestUninstallCoversInstallerFootprint(unittest.TestCase):
         "logs", "requirements",
     ]
 
-    def test_list_has_twenty_four_paths_and_the_eleven_added(self):
+    def test_list_has_twenty_five_paths_and_the_eleven_added(self):
+        # Правка класса (i) по слову архитектора 30.12.2026: снятие установки
+        # убирает и prefect.yaml из корня, потому что его кладёт шаг каталога, а
+        # не оператор. Путей стало двадцать пять; смысл проверки не изменился —
+        # список по-прежнему обязан содержать всё, что создаёт установщик.
         dirs = uninstall_dirs()
-        self.assertEqual(len(dirs), 24, dirs)
+        self.assertEqual(len(dirs), 25, dirs)
         for rel in self.ADDED:
             self.assertIn(rel, dirs)
+        self.assertIn("prefect.yaml", dirs)
 
     def test_every_literal_module_path_is_covered(self):
         frozen_or_parent = {"ngrok", "config", "releases", "state"}

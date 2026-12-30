@@ -154,6 +154,10 @@ if (-not $KeepState) {
         'releases\as-server-src', 'releases\as-venv', 'releases\mcp-proxy-venv',
         'releases\opencode', 'releases\opencode-mcp', 'releases\pgsql',
         'state\secrets', 'state\pgsql-data', 'state\perpl-profil-uzla.json',
+        # Манифест развёртываний лежит в корне установки: его кладёт шаг
+        # каталога, поэтому снятие установки убирает и его. Слово архитектора
+        # 30.12.2026: это артефакт установки, а не файл оператора.
+        'prefect.yaml',
         'logs'
     )
     foreach ($rel in $dirs) {
