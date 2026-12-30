@@ -245,6 +245,17 @@ function policyNow() {
   polTs = now;
   return polCache;
 }
+function policyFault() {
+  // Fail-closed marker: null when the policy file is present and parses,
+  // otherwise a short reason. An absent or unreadable policy is not a reason
+  // to pass calls through: the caller sees a refusal, not a silent skip.
+  try {
+    if (!fs.existsSync(CFG.policyPath)) { return 'policy-missing'; }
+  } catch (e) { return 'policy-unreadable'; }
+  const p = readJson(CFG.policyPath);
+  if (!p || typeof p !== 'object' || !p.version) { return 'policy-unreadable'; }
+  return null;
+}
 function tokenFp(t) { try { return crypto.createHash('sha256').update(String(t)).digest('hex').slice(0, 16); } catch (e) { return 'err'; } }
 function levelOf(pol, token) {
   if (!token) { return 'anonymous'; }
@@ -311,7 +322,7 @@ const server = http.createServer(function (req, res) {
   if (req.url === '/__limit/health') {
     const L = limitsNow();
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, mode: CFG.mode || L.limits.mode, source: L.source, limits: L.limits, keys: state.size, policy_mode: ((policyNow()||{}).mode || 'none'), policy_enforced: (((policyNow()||{}).mode || 'none') === 'enforce'), reg: 1 }));
+    res.end(JSON.stringify({ ok: true, mode: CFG.mode || L.limits.mode, source: L.source, limits: L.limits, keys: state.size, policy_mode: ((policyNow()||{}).mode || 'none'), policy_enforced: (((policyNow()||{}).mode || 'none') === 'enforce') || !!policyFault(), policy_fault: (policyFault() || ''), reg: 1 }));
     return;
   }
 
@@ -387,8 +398,13 @@ const server = http.createServer(function (req, res) {
         const lvlA = levelOf(polA, tokA);
         if (!toolA) { toolA = 'transport'; } /*A5B*/
         const dA = decideAccess(polA, lvlA, toolA || 'unknown', objA, stepA);
-        const modeA = (polA && typeof polA.mode === 'string') ? polA.mode : 'none';
-        let denyA = (modeA === 'enforce') && !dA.allow;
+        // Fail-closed (пункт П19): an absent or corrupt rules file refuses every
+        // call, and only the health endpoint above stays open. The bridge token
+        // check remains the second layer.
+        const faultA = policyFault();
+        const modeA = faultA ? 'enforce' : ((polA && typeof polA.mode === 'string') ? polA.mode : 'none');
+        let denyA = faultA ? true : ((modeA === 'enforce') && !dA.allow);
+        if (faultA) { dA.allow = false; dA.reason = faultA; }
         if (clsA.indexOf('unclassified') === 0) { denyA = true; dA.allow = false; dA.reason = 'unclassified: ' + clsA; }
         if (pluginDeny) { denyA = true; dA.allow = false; dA.reason = 'plugin: ' + pluginDeny.code; req.__perplPluginDeny = pluginDeny; }
         req.__perplChunks = chA; try { if (clsA === 'rpc') { const bT = Buffer.concat(chA).toString('utf8'); req.__perplBody = sbSessionBody(bT, toolA, tokA); sbDedupe(req, bT, toolA, tokA); } } catch (eSB) {} req.__perplDeny = denyA; req.__perplReason = dA.reason || '';

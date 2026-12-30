@@ -260,7 +260,10 @@ test('unclassified forms are refused even when the policy mode is none', async (
   }
 });
 
-test('without a policy file the call passes and the decision is recorded as would_deny', async () => {
+// Пункт П19: прежнее поведение «нет файла правил — вызов проходит» снято.
+// Тест утверждает новое: отсутствие файла правил отказывает, решение в журнале
+// deny с applied, и вызов не доходит до моста. Откат правки делает его красным.
+test('without a policy file the call is refused and the decision is recorded as deny', async () => {
   const dir = tmp();
   const up = await upstream();
   const port = await freePort();
@@ -269,14 +272,17 @@ test('without a policy file the call passes and the decision is recorded as woul
   try {
     const health = await waitHealth(port, Date.now() + 5000);
     assert.strictEqual(health.policy_mode, 'none');
+    assert.strictEqual(health.policy_enforced, true);
+    assert.strictEqual(health.policy_fault, 'policy-missing');
     const r = await call(port, TOKEN, 'read', { path: '/x' });
-    assert.strictEqual(r.status, 200);
-    assert.strictEqual(up.seen.length, 1);
+    assert.strictEqual(r.status, 403);
+    assert.match(String(r.body), /policy-missing/);
+    assert.strictEqual(up.seen.length, 0, 'вызов при отсутствии файла правил не доходит до моста');
     const rows = accessRows(dir);
     assert.strictEqual(rows.length, 1);
-    assert.strictEqual(rows[0].decision, 'would_deny');
-    assert.strictEqual(rows[0].applied, false);
-    assert.match(String(rows[0].reason), /no-policy/);
+    assert.strictEqual(rows[0].decision, 'deny');
+    assert.strictEqual(rows[0].applied, true);
+    assert.match(String(rows[0].reason), /policy-missing/);
   } finally {
     await stop(child);
     await new Promise((resolve) => up.server.close(resolve));
