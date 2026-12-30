@@ -1,0 +1,119 @@
+# Ворота сборщика пакета FOK: сборщик не читается, а исполняется.
+#
+# Почему Windows: сборщик собирает пути через Join-Path с относительными
+# строками вида installer\fok\..., на Linux-раннере такой разбор не работает.
+#
+# Почему синтезированные входы: настоящий opaque-sidecar.exe (11237888 байт) и
+# настоящее дерево исходников API хранилища в репозиторий не входят и входить не
+# должны. Сборщик принимает четыре параметра источника, поэтому ворота подставляют
+# временные каталоги раннера и проверяют весь путь сборки: копирование позиций,
+# обе описи files.json, проверку залоченности манифеста, ZIP, опись пакета,
+# исключения и удаление промежуточного каталога.
+#
+# Чего ворота не доказывают: работу с настоящим вендорским бинарником и с полным
+# деревом исходников API на 574 файла. Это доказано живым прогоном 29.12 на узле
+# и записано в dist/bundle.lock.json полем as_server_src_skipped. Windows-раннер
+# GitHub не равен машине сборки laptop_2.
+#
+# Ветки в триггере не перечисляются: сборщик должен краснеть на любой ветке.
+name: build-fok-package
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Synthesize builder inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'builder-gate'
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          $vault = Join-Path $root 'vault-bin'
+          $asSrc = Join-Path $root 'as-server-src'
+          $lockDir = Join-Path $root 'lock'
+          New-Item -ItemType Directory -Path $vault, $asSrc, $lockDir -Force | Out-Null
+          Set-Content -Path (Join-Path $vault 'keychain-auth.exe') -Value 'stub-keychain' -NoNewline
+          Set-Content -Path (Join-Path $vault 'LICENSE') -Value 'stub-license' -NoNewline
+          foreach ($dir in 'sub', 'logs', '__pycache__', '.venv') {
+            New-Item -ItemType Directory -Path (Join-Path $asSrc $dir) -Force | Out-Null
+          }
+          Set-Content -Path (Join-Path $asSrc 'app.py') -Value 'print(1)' -NoNewline
+          Set-Content -Path (Join-Path $asSrc 'sub\mod.py') -Value 'x=1' -NoNewline
+          Set-Content -Path (Join-Path $asSrc '.env') -Value 'SECRET=dummy' -NoNewline
+          Set-Content -Path (Join-Path $asSrc '.env.example') -Value 'SECRET=' -NoNewline
+          Set-Content -Path (Join-Path $asSrc 'logs\django.log') -Value 'log' -NoNewline
+          Set-Content -Path (Join-Path $asSrc '__pycache__\x.pyc') -Value 'pyc' -NoNewline
+          Set-Content -Path (Join-Path $asSrc '.venv\lib.py') -Value 'v' -NoNewline
+          $exe = Join-Path $root 'opaque-sidecar.exe'
+          $bytes = New-Object byte[] 2048
+          for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [byte]($i % 251) }
+          [System.IO.File]::WriteAllBytes($exe, $bytes)
+          $size = (Get-Item $exe).Length
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $good = @{ bin_files = @(@{ name = 'opaque-sidecar.exe'; size = $size; sha256 = $hash }) }
+          $good | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $lockDir 'services-good.json') -Encoding utf8
+          $bad = @{ bin_files = @(@{ name = 'opaque-sidecar.exe'; size = $size; sha256 = ('0' * 64) }) }
+          $bad | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $lockDir 'services-bad.json') -Encoding utf8
+          Write-Host "входы готовы: бинарников хранилища 2, opaque-sidecar.exe $size $hash"
+
+      - name: Reject mismatched fingerprint before copying
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'builder-gate'
+          $before = @(Get-ChildItem dist -Filter 'fok-installer-*.zip' -ErrorAction SilentlyContinue).Count
+          $out = & pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-fok-package.ps1 -VaultBin (Join-Path $root 'vault-bin') -AsServerSrc (Join-Path $root 'as-server-src') -OpaqueSidecar (Join-Path $root 'opaque-sidecar.exe') -ServicesLock (Join-Path $root 'lock\services-bad.json') 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { throw 'сборщик принял чужой отпечаток: ожидался отказ' }
+          if ($out -notmatch 'opaque-sidecar\.exe') { throw "отказ без упоминания бинарника: $out" }
+          $after = @(Get-ChildItem dist -Filter 'fok-installer-*.zip' -ErrorAction SilentlyContinue).Count
+          if ($after -ne $before) { throw 'отказ оставил новый ZIP: сборка обязана останавливаться до копирования' }
+          Write-Host "чужой отпечаток отвергнут до копирования, код $code"
+          # Код возврата вложенного pwsh остаётся в LASTEXITCODE, поэтому шаг
+          # завершается явным успехом: отказ уже проверен выше.
+          exit 0
+
+      - name: Build package from synthesized inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'builder-gate'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-fok-package.ps1 -VaultBin (Join-Path $root 'vault-bin') -AsServerSrc (Join-Path $root 'as-server-src') -OpaqueSidecar (Join-Path $root 'opaque-sidecar.exe') -ServicesLock (Join-Path $root 'lock\services-good.json')
+          if ($LASTEXITCODE -ne 0) { throw "сборщик завершился с кодом $LASTEXITCODE" }
+
+      - name: Verify package contents and fingerprint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
+          if ($lock.manifest_locked -ne $true) { throw 'манифест в описи пакета не помечен залоченным' }
+          if ($lock.agentsecrets_svc_status -ne 'included') { throw "статус бинарников хранилища: $($lock.agentsecrets_svc_status)" }
+          if ($lock.opaque_sidecar_status -ne 'included') { throw "статус opaque-sidecar: $($lock.opaque_sidecar_status)" }
+          $zip = Join-Path 'dist' $lock.bundle_file
+          if (-not (Test-Path $zip)) { throw "нет пакета по описи: $zip" }
+          $size = (Get-Item $zip).Length
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($size -ne [long]$lock.size_bytes) { throw "размер пакета $size против описи $($lock.size_bytes)" }
+          if ($hash -ne ([string]$lock.sha256).ToUpper()) { throw "отпечаток пакета $hash против описи $($lock.sha256)" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $stream = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try { $names = @($stream.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }) } finally { $stream.Dispose() }
+          foreach ($want in 'install-fok.ps1', 'modules/07-secrets.ps1', 'config/schema.json', 'agentsecrets-svc/files.json', 'as-server-src/files.json', 'as-server-src/.env.example') {
+            if ($names -notcontains $want) { throw "в пакете нет $want" }
+          }
+          $leaks = @($names | Where-Object { $_ -match '(^|/)\.env$' -or $_ -match '(^|/)logs/' -or $_ -match '__pycache__' -or $_ -match '(^|/)\.venv/' })
+          if ($leaks.Count -gt 0) { throw "в пакет попали исключаемые файлы: $($leaks -join ', ')" }
+          $vaultShipped = @($names | Where-Object { $_ -match '^agentsecrets-svc/(keychain-auth\.exe|LICENSE)$' }).Count
+          if ($vaultShipped -ne 2) { throw "в пакете файлов бинарников хранилища $vaultShipped вместо 2" }
+          if (Test-Path (Join-Path 'dist' 'staging')) { throw 'промежуточный каталог сборки не удалён' }
+          $skipped = @($lock.as_server_src_skipped)
+          foreach ($need in '.env', 'logs\django.log') {
+            if ($skipped -notcontains $need) { throw "в исключениях сборки нет $need : $($skipped -join ', ')" }
+          }
+          Write-Host "пакет проверен: $($lock.bundle_file), $size байт, $hash, записей в архиве $($names.Count)"
