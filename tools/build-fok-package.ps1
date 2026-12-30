@@ -46,6 +46,28 @@ function Invoke-PerplGit {
     $out | ForEach-Object { $_.ToString() } | Where-Object { $_ -ne '' }
 }
 
+# П36: состав пакета не зависит от платформы. Get-ChildItem без -Force не
+# перечисляет файлы, помеченные скрытыми: в PowerShell для Linux это все имена с
+# точки в начале, в Windows — файлы с атрибутом Hidden. Живой случай 30.12.2026:
+# сборка на Linux положила в пакет 567 файлов исходников API хранилища вместо 574
+# и смолчала, а скрытыми оказались .dockerignore, .env.example, .gitignore и
+# .vercelignore. Поэтому перечисление с -Force и без обязано совпадать, а
+# расхождение — отказ сборки с именами файлов, а не другой состав пакета.
+function Get-PackageCompositionFiles {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [switch]$Recurse
+    )
+    $withForce = @(Get-ChildItem -LiteralPath $Path -File -Force -Recurse:$Recurse -ErrorAction SilentlyContinue)
+    $plain = @(Get-ChildItem -LiteralPath $Path -File -Recurse:$Recurse -ErrorAction SilentlyContinue)
+    $missing = @($withForce | Where-Object { $plain.FullName -notcontains $_.FullName })
+    if ($missing.Count -gt 0) {
+        $names = @($missing | ForEach-Object { $_.FullName.Substring($Path.Length + 1) } | Sort-Object)
+        throw ("перечисление состава пакета расходится: " + $Path + ": скрытые файлы " + ($names -join ', ') + " - пакет на этой платформе получил бы другой состав. Сборка остановлена.")
+    }
+    return $withForce
+}
+
 $sourceCommit = @(Invoke-PerplGit @('rev-parse', 'HEAD'))[0]
 # Артефакты предыдущей сборки в dist — не правка исходников: проверка
 # воспроизводимости в CI собирает пакет дважды в одном дереве, и второй запуск
@@ -217,7 +239,7 @@ foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-
 $vaultStatus = 'source-missing'
 $vaultFiles = @()
 if (Test-Path $VaultBin) {
-    $vaultFound = @(Get-ChildItem $VaultBin -File -ErrorAction SilentlyContinue)
+    $vaultFound = @(Get-PackageCompositionFiles -Path $VaultBin)
     if ($vaultFound.Count -eq 0) {
         $vaultStatus = 'source-empty'
         Write-Host ("ВНИМАНИЕ: каталог бинарников хранилища пуст: " + $VaultBin + " - пакет собран БЕЗ бинарников хранилища")
@@ -279,8 +301,9 @@ $asStatus = 'included'
 $asInventory = @()
 $asSkipped = @()
 if (-not (Test-Path $AsServerSrc)) { throw "нет каталога исходников API хранилища: $AsServerSrc" }
-$asFiles = @(Get-ChildItem $AsServerSrc -Recurse -File)
+$asFiles = @(Get-PackageCompositionFiles -Path $AsServerSrc -Recurse)
 if ($asFiles.Count -eq 0) { throw "каталог исходников API хранилища пуст: $AsServerSrc" }
+$asEnumerated = $asFiles.Count
 foreach ($af in $asFiles) {
     $rel = $af.FullName.Substring($AsServerSrc.Length + 1)
     if ($rel -match '(^|[\\/])(__pycache__|\.venv|venv|node_modules|\.git|logs)([\\/]|$)') {
@@ -302,6 +325,11 @@ foreach ($af in $asFiles) {
     $items += @{ src = $rel; dst = ("as-server-src\" + $rel); from = $af.FullName }
 }
 if ($asInventory.Count -eq 0) { throw "в каталоге исходников API хранилища нечего класть в пакет: $AsServerSrc" }
+# Три числа состава (П36): перечислено, отгружено, исключено. Лок обязан нести
+# все три, иначе по нему нельзя отличить платформенную потерю файлов от
+# намеренного исключения: у прежнего лока было только «файлов» и «исключено».
+$asShipped = $asInventory.Count
+$asExcluded = $asSkipped.Count
 
 # Происхождение дерева upstream (находка досье шага 22, пункт 8): снимок едет из
 # живого узла, и в описи пакета было только as_server_src_source, то есть путь на
@@ -464,6 +492,9 @@ $lock = [ordered]@{
     as_server_src_upstream_project = $asUpstreamProject
     as_server_src_upstream_commit = $asUpstreamCommit
     as_server_src_upstream_note = $asUpstreamNote
+    as_server_src_enumerated = $asEnumerated
+    as_server_src_shipped = $asShipped
+    as_server_src_excluded = $asExcluded
     as_server_src_files = @($asInventory)
     as_server_src_skipped = @($asSkipped)
 }
@@ -475,7 +506,7 @@ Remove-Item $staging -Recurse -Force
 Write-Host "пакет собран: $bundlePath"
 Write-Host ("бинарники хранилища: " + $vaultStatus + ", файлов " + $vaultFiles.Count)
 Write-Host ("opaque-sidecar.exe: " + $opaqueStatus + ", " + $opaqueSize + " " + $opaqueHash)
-Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
+Write-Host ("исходники API хранилища: " + $asStatus + ", перечислено " + $asEnumerated + ", отгружено " + $asShipped + ", исключено " + $asExcluded)
 Write-Host ("происхождение исходников API хранилища: проект " + $asUpstreamProject + ", " + $asUpstreamNote + ", коммит " + $asUpstreamCommit)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
 Write-Host ("источник пакета: HEAD " + $sourceCommit + ", дерево исходников чистое")
