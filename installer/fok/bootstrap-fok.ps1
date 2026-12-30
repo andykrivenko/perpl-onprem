@@ -68,9 +68,22 @@ try {
     Get-PerplRaw -Repo $Repo -Path 'dist/bundle.lock.json' -OutFile $lockFile
     $lock = Get-Content $lockFile -Raw | ConvertFrom-Json
 
+    # 1а) Имя файла пакета и его отпечаток. Имя приходит из лока и подставляется
+    #     в путь dist\, поэтому принимается только простое имя файла: лок с
+    #     каталогами или с '..' уводил бы загрузку за пределы dist. Лок без
+    #     sha256 останавливает установку человеческой строкой: без отпечатка
+    #     пакет нечем проверить, и слово «проверено» стало бы обещанием.
+    $bundleName = [string]$lock.bundle_file
+    if ([string]::IsNullOrWhiteSpace($bundleName) -or ($bundleName -ne [IO.Path]::GetFileName($bundleName)) -or ($bundleName -match '\.\.')) {
+        throw "bundle_file в локе - не простое имя файла: '$bundleName'"
+    }
+    if (-not $lock.PSObject.Properties['sha256'] -or [string]::IsNullOrWhiteSpace([string]$lock.sha256)) {
+        throw 'в локе нет sha256: без отпечатка пакета установка не проверяется'
+    }
+
     # 2) Пакет установщика (скрипты + манифест, без бинарников вендоров).
-    $zip = Join-Path $work $lock.bundle_file
-    Get-PerplRaw -Repo $Repo -Path ("dist/" + $lock.bundle_file) -OutFile $zip
+    $zip = Join-Path $work $bundleName
+    Get-PerplRaw -Repo $Repo -Path ("dist/" + $bundleName) -OutFile $zip
     $size = (Get-Item $zip).Length
     $hasSize = ($lock.PSObject.Properties['size_bytes'] -and $null -ne $lock.size_bytes -and $lock.size_bytes -ge 0)
     if ($hasSize -and $size -ne $lock.size_bytes) { throw "размер пакета не совпал: lock $($lock.size_bytes), факт $size" }
