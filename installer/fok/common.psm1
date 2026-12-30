@@ -350,6 +350,33 @@ function Install-PerplNssmService {
     return @{ created = $true; status = $svc.Status.ToString() }
 }
 
+function Grant-PerplServiceControl {
+    # Даёт учётке права на управление службой: запуск, остановку и управляющий
+    # код. Без них Restart-Service от непривилегированной учётки возвращает
+    # отказ 5, и перезапуск сторожем молча не происходит (находка аудита
+    # 30.12.2026, пункт А). SDDL снимается до правки и возвращается откатом
+    # шага, после записи идёт обратное чтение тем же sc.exe sdshow, поэтому
+    # «выдано» без подтверждения не бывает.
+    param(
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][string]$Account
+    )
+    $sid = (New-Object System.Security.Principal.NTAccount($Account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $ace = '(A;;RPWPCR;;;' + $sid + ')'
+    $before = (& sc.exe sdshow $ServiceName) -join ''
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($before)) { throw "SDDL службы $ServiceName не прочитан: sc.exe sdshow вернул $LASTEXITCODE" }
+    if ($before.Contains($ace)) { return 'already' }
+    $open = $before.IndexOf('(')
+    if ($open -lt 1) { throw "SDDL службы $ServiceName не разобран, в нём нет списка доступа: $before" }
+    $after = $before.Substring(0, $open) + $ace + $before.Substring($open)
+    Register-PerplRollback -Undo { param($p) & sc.exe sdset $p.name $p.sddl | Out-Null } -UndoArgs @(@{ name = $ServiceName; sddl = $before })
+    & sc.exe sdset $ServiceName $after | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe sdset службы $ServiceName вернул $LASTEXITCODE" }
+    $back = (& sc.exe sdshow $ServiceName) -join ''
+    if (-not $back.Contains($ace)) { throw "обратное чтение прав $Account на службу ${ServiceName}: записи $ace нет" }
+    return 'granted'
+}
+
 function Start-PerplService {
     param(
         [Parameter(Mandatory=$true)][string]$Name,

@@ -51,6 +51,15 @@ Invoke-PerplStep -Name 'catalog' -Body {
             Copy-PerplTree -Src (Join-Path $pkgDir $part) -Dst (Join-Path $script:Root $part) -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
         }
     }
+    # config — обязательная часть пакета: модуль 09 берёт из корня установки
+    # config\limit-params.example.json, и на чистой машине этому файлу неоткуда
+    # взяться, если пакет не переносит каталог (блокер окна 30.12.2026: шаг 09
+    # падал с 'limiter params example is absent' и откатывал все шаги). Правило
+    # то же, что у деревьев: одинаковый файл пропускается, отличающийся —
+    # конфликт, отсутствие каталога в пакете — отказ шага, а не тихий пропуск.
+    $cfgSrc = Join-Path $pkgDir 'config'
+    if (-not (Test-Path $cfgSrc)) { throw "каталог config в пакете не найден: $cfgSrc" }
+    Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
     # Манифест развёртываний лежит в корне пакета одним файлом, а шаг
     # регистрации читает его из корня установки. Правило то же, что у деревьев:
     # одинаковый файл пропускается, отличающийся — конфликт, а не молчаливая

@@ -19,10 +19,25 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
 
     $null = Start-PerplService -Name 'perpl-watchdog-fok' -TimeoutSec 60
 
+    # Права на перезапуск. Сторож перезапускает службы через Restart-Service, а
+    # идёт он от perpl_svc: без прав на объект службы управляющий вызов получает
+    # отказ 5, и первый же рестарт по кулдауну пропал бы молча в журнале сторожа.
+    # Находка аудита 30.12.2026 (пункт А): служба сторожа ставилась без этих прав.
+    # Список служб — ровно те, что сторож перезапускает по своему набору
+    # компонентов; туннель получает права в модуле 11, где его служба создаётся.
+    $wdGranted = @()
+    foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect')) {
+        $wdGranted += ($wdSvc + ':' + (Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'))
+    }
+
     # Живая контрольная проверка: одиночный проход -Check от того же бинаря.
     $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
         -WorkingDirectory (Join-Path $script:Root 'tools') -TimeoutSec 120
     # -Check всегда exit 0; здоровье смотрим в stdout.
-    return @{ service_created = $created.created; check_stdout = $r.stdout.Trim().Substring(0, [Math]::Min(200, $r.stdout.Trim().Length)) }
+    return @{
+        service_created = $created.created
+        restart_rights = ($wdGranted -join ',')
+        check_stdout = $r.stdout.Trim().Substring(0, [Math]::Min(200, $r.stdout.Trim().Length))
+    }
 }

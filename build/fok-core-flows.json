@@ -60,7 +60,7 @@
   "decisions": {
     "agentsecrets-webinput": "локальный: модуль 06-agentsecrets службу WebInput не ставит, в стеке служб её нет, на площадке секреты приходят машинными переменными через шаг 07. Проверено поиском по installer/fok и config.",
     "as-cli": "ядерный по слову архитектора: переносится в пакет, службы не требует",
-    "core_deployments": "регистрируются в prefect.yaml: это ядерные потоки, у которых объявлена функция @flow. Ядерные скрипты без @flow (perpl-engsvc, perpl-svclist, perpl-limitstatus, perpl-filehash, perpl-asdoctor, perpl-params-edit, perpl-preflight, perpl-asbackup-wire, perpl-taskset, as-cli, agentsecrets-webinput) в пакет едут, но развёртываниями не становятся: у них нет функции потока",
+    "core_deployments": "регистрируются в prefect.yaml: это ядерные потоки, у которых объявлена функция @flow. Ядерные скрипты без @flow (perpl-engsvc, perpl-svclist, perpl-limitstatus, perpl-filehash, perpl-asdoctor, perpl-params-edit, perpl-preflight, perpl-asbackup-wire, perpl-taskset, as-cli) в пакет едут, но развёртываниями не становятся: у них нет функции потока",
     "local_deployments": "ни одного: у локальных потоков функция @flow не объявлена, регистрировать нечего"
   }
 }

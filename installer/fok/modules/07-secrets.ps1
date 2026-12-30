@@ -535,6 +535,16 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     #     under a working Api. The password is never printed or journalled.
     $apiAccount = [string]$svc['AgentSecretsApi'].account
     if ([string]::IsNullOrWhiteSpace($apiAccount)) { throw 'installer config has no account for AgentSecretsApi' }
+    # The catalog flow perpl-db-backup runs on the Prefect worker, and the worker
+    # service runs under its own account, not under the Api account. The auditor
+    # finding of 30.12.2026 proved that a .env readable by the Api account alone
+    # is closed for catalog/perpl-db-backup/flow.py, which reads POSTGRES_* from
+    # this very file: the first backup would fail on access denied. The worker
+    # account therefore gets read as well, and not only on a fresh write: a node
+    # that already carries the file gets the missing read granted in place,
+    # because the values stay untouched and only the access list grows.
+    $workerAccount = [string]$svc['perpl-worker'].account
+    if ([string]::IsNullOrWhiteSpace($workerAccount)) { throw 'installer config has no account for perpl-worker' }
     $envState = 'existing'
     if (-not (Test-Path -LiteralPath $envFile)) {
         $envText = 'POSTGRES_HOST=127.0.0.1' + "`r`n" +
@@ -544,9 +554,23 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
             'POSTGRES_PASSWORD=' + $dbPassword + "`r`n"
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($envFile)
         [System.IO.File]::WriteAllText($envFile, $envText, (New-Object System.Text.ASCIIEncoding))
-        & icacls $envFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ($apiAccount + ':(R)') | Out-Null
+        & icacls $envFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ($apiAccount + ':(R)') ($workerAccount + ':(R)') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls of the application .env returned $LASTEXITCODE" }
         $envState = 'written'
+    }
+    # A node that already has the file keeps its bytes and its own access list:
+    # only the reads this step now needs are added, no inheritance is cut and no
+    # existing entry is replaced, so a working Api does not lose access. icacls
+    # with /grant adds or updates the entries of the named accounts only.
+    if ($envState -eq 'existing') {
+        & icacls $envFile /grant ($apiAccount + ':(R)') ($workerAccount + ':(R)') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls of the existing application .env returned $LASTEXITCODE" }
+    }
+    # Read-back of the access list for both branches: the file is only reported as
+    # ready when the Api account and the worker account are really on it.
+    $envAcl = (Get-Acl -LiteralPath $envFile).Access | ForEach-Object { $_.IdentityReference.Value }
+    foreach ($need in @($apiAccount, $workerAccount)) {
+        if (-not ($envAcl -match [regex]::Escape([string]$need))) { throw "read-back ACL of the application .env: account $need is absent" }
     }
     if ($envState -eq 'written') {
         $envUser = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_USER'
@@ -559,7 +583,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     $result.api_env = @{
         state = $envState
         path = $envFile
-        acl = 'system+administrators+api-account-read'
+        acl = 'system+administrators+api-account-read+worker-account-read'
     }
 
     # 5b) Schema of the Api database. Django owns the schema and ships its
