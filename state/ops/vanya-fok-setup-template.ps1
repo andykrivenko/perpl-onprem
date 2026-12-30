@@ -17,7 +17,9 @@ Say ('start ' + (Get-Date).ToString('s') + ' host=' + $env:COMPUTERNAME)
 $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
 if (-not $gw) { Fail 'no default gateway found' }
 Say ('gateway ' + $gw)
-foreach ($ip in @('31.173.85.80', '87.121.115.207')) {
+# live addresses are not kept in the public repo: fill both placeholders from the node state before running;
+# the second one is the external address of laptop_2
+foreach ($ip in @('<protected-address-1>', '<protected-address-2>')) {
     route add $ip mask 255.255.255.255 $gw -p | Out-Null
     Say ('route protected ' + $ip + ' via ' + $gw)
 }
