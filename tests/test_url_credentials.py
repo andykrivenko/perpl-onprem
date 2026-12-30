@@ -85,7 +85,7 @@ class TestDetector:
         assert scan(prose) == []
 
     def test_finding_does_not_expose_value(self):
-        secret = "Abcdefgh12345"
+        secret = "Abcdefgh" + "12345"
         sample = ("https://" + "user" + ":" + secret + "@" + "github.com/owner/repo").encode()
         (kind, offset, length, digest) = scan(sample)[0]
         assert kind == "url_credentials"
