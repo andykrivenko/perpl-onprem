@@ -1,4 +1,4 @@
-# 11-tunnel.ps1 — две службы туннелей: perpl-ngrok-fok (управление, tcp 5985)
+﻿# 11-tunnel.ps1 — две службы туннелей: perpl-ngrok-fok (управление, tcp 5985)
 # и perpl-ngrok-bridge (публичный вход моста, https на 127.0.0.1:8099).
 # NGROK_AUTHTOKEN берётся из хранилища (шаг 07 положил его туда) и уходит в
 # ОКРУЖЕНИЕ СЛУЖБЫ через nssm; обёртки tools\start-ngrok-fok.ps1 и
@@ -39,9 +39,25 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -ObjectName '.\perpl_svc' `
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
 
-    # Токен уходит в окружение самой службы: обёртка читает его как переменную
+    # Токен уходит в окружение самой службы: обёртка читает её как переменную
     # процесса, ngrok наследует её же. В отчёт и журнал идёт только длина.
     $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_AUTHTOKEN = $ngrokToken }
+
+    # Зарезервированный адрес туннеля: единый источник истины — конфигурация
+    # установки (поле tunnel.tcp_remote_addr). Поля нет — поведение прежнее,
+    # адрес выдаёт ngrok при каждом старте. Поле есть — оно уходит в окружение
+    # службы отдельной записью (слияние по именам сохраняет токен выше), и
+    # обёртка передаёт адрес агенту как --url tcp://<адрес>.
+    $remoteAddr = ''
+    if ($cfg.PSObject.Properties['tunnel'] -and $cfg.tunnel -and $cfg.tunnel.PSObject.Properties['tcp_remote_addr']) {
+        $remoteAddr = [string]$cfg.tunnel.tcp_remote_addr
+    }
+    if (-not [string]::IsNullOrWhiteSpace($remoteAddr)) {
+        if ($remoteAddr -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}$') {
+            throw "tunnel.tcp_remote_addr не в виде host:port: нужен зарезервированный адрес ngrok, например 1.tcp.eu.ngrok.io:14332"
+        }
+        $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }
+    }
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
 
     # Ждём локальный API ngrok и снимаем адрес туннеля.

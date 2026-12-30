@@ -20,5 +20,15 @@ if ([string]::IsNullOrWhiteSpace($token)) {
     exit 3
 }
 
-& $ngrok tcp 5985 --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
+# Зарезервированный адрес туннеля необязателен: шаг 11 передаёт его в окружение
+# службы из поля tunnel.tcp_remote_addr конфигурации установки (единый источник
+# истины). Переменной нет — поведение прежнее, адрес выдаёт ngrok при каждом
+# старте. Флаг --url в текущем агенте заменяет устаревший --remote-addr
+# (справка ngrok, раздел ngrok tcp).
+$remoteAddr = [Environment]::GetEnvironmentVariable('NGROK_TCP_REMOTE_ADDR', 'Process')
+if ([string]::IsNullOrWhiteSpace($remoteAddr)) {
+    & $ngrok tcp 5985 --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
+} else {
+    & $ngrok tcp 5985 --url ("tcp://" + $remoteAddr) --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
+}
 exit $LASTEXITCODE
