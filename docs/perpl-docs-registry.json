@@ -1065,6 +1065,21 @@
       "retention": null,
       "links": [],
       "acceptance": null
+    },
+    {
+      "id": "perpl-zamysel-i-granicy",
+      "file": "perpl-zamysel-i-granicy.md",
+      "title": "\u0417\u0430\u043c\u044b\u0441\u0435\u043b \u0438 \u0433\u0440\u0430\u043d\u0438\u0446\u044b Perpl_onprem",
+      "version": "1.0.0",
+      "registered": "2026-12-30",
+      "revised": "2026-12-30",
+      "size": 50138,
+      "sha256": "FFC437C2D63223A70E1CE4E4B379E24616D179F4C912F96D7EF502274EA9E2AF",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
