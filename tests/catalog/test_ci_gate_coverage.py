@@ -17,6 +17,7 @@ CI ни разу. Пять были без метки, а test_narrow_rights с 
 from __future__ import annotations
 
 import ast
+import re
 import shlex
 from pathlib import Path
 
@@ -27,6 +28,9 @@ pytestmark = pytest.mark.unit
 REPO = Path(__file__).resolve().parents[2]
 LEVELS = ("unit", "integration", "quality")
 PYTEST_CMDS = ("python -m pytest", "python3 -m pytest", "pytest ")
+# Служебная обвязка перед командой в строке воркфлоу: элемент списка YAML,
+# ключ run и присваивание переменной оболочки. Всё остальное — не команда.
+CMD_LEAD = re.compile(r"^(?:-\s+|run:\s+|\$\w+\s*=\s*)*")
 
 
 def _mark_names(node: ast.AST) -> set[str]:
@@ -86,16 +90,23 @@ def _testpaths() -> list[str]:
     return []
 
 
+def _commands_in_text(text: str) -> list[list[str]]:
+    """Аргументы команд pytest из текста воркфлоу."""
+    commands: list[list[str]] = []
+    for line in text.splitlines():
+        rest = CMD_LEAD.sub("", line.strip())
+        for prefix in PYTEST_CMDS:
+            if rest.startswith(prefix):
+                commands.append(shlex.split(rest))
+                break
+    return commands
+
+
 def _gate_commands() -> list[list[str]]:
     """Аргументы всех команд pytest из воркфлоу."""
     commands: list[list[str]] = []
     for wf in sorted((REPO / ".github" / "workflows").glob("*.yml")):
-        for line in wf.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            for prefix in PYTEST_CMDS:
-                if prefix in stripped:
-                    commands.append(shlex.split(stripped[stripped.index(prefix):]))
-                    break
+        commands.extend(_commands_in_text(wf.read_text(encoding="utf-8")))
     return commands
 
 
@@ -162,3 +173,15 @@ def test_every_test_file_is_gated_or_excluded():
         "файлы тестов вне ворот CI и вне перечня integration/quality: "
         + "; ".join(uncovered)
     )
+
+def test_command_lines_only_are_parsed():
+    """Строка с упоминанием pytest вне команды не разбирается и не роняет сторож."""
+    text = "\n".join([
+        "python -m pytest tests/test_x.py -q",
+        'if ($code -ne 0) { throw "pytest завершился с кодом $code" }',
+        "run: pytest tests -m unit",
+    ])
+    assert _commands_in_text(text) == [
+        ["python", "-m", "pytest", "tests/test_x.py", "-q"],
+        ["pytest", "tests", "-m", "unit"],
+    ]
