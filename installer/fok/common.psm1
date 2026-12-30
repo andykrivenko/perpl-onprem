@@ -866,10 +866,69 @@ function New-PerplNodeProfile {
     return [pscustomobject]$profile
 }
 
+function Assert-PerplSecretReadable {
+    # Проверка секрета в хранилище узла до старта шагов (находка аудита Н8).
+    # Хранилище — state\secrets\<NAME>.bin = base64(DPAPI CurrentUser), так его
+    # пишут и модуль 07, и installer/secrets.py. Читаем тем же способом, поэтому
+    # проверка видит ровно то, что увидит шаг туннеля. Отсутствие файла и блоб,
+    # зашифрованный другой учёткой, дают разные сообщения: без этого владелец не
+    # поймёт, что вносить секрет надо под учёткой установки, а не под своей.
+    param(
+        [Parameter(Mandatory=$true)][string]$Root,
+        [Parameter(Mandatory=$true)][string]$Name
+    )
+    # Путь собирается Path::Combine, а не Join-Path: Join-Path разрешает диск и на
+    # не-Windows прогоне с путём вида C:\... падает, давая пустой путь вместо
+    # честного «секрета нет». Combine берёт разделители, родные для платформы, поэтому
+    # проверка одинаково отвечает и на Windows, и в прогонах на POSIX.
+    $path = [System.IO.Path]::Combine($Root, 'state', 'secrets', $Name + '.bin')
+    if (-not [System.IO.File]::Exists($path)) {
+        throw ("секрет " + $Name + " отсутствует в хранилище узла: " + $path + ". Внесите его до установки через installer/secrets.py под той же учёткой, из-под которой идёт установка: хранилище зашифровано DPAPI CurrentUser, а шаг туннеля без секрета моста остановится и откатит сделанное")
+    }
+    Add-Type -AssemblyName System.Security
+    $b64 = [System.IO.File]::ReadAllText($path).Trim()
+    if ([string]::IsNullOrWhiteSpace($b64)) {
+        throw ("секрет " + $Name + " в хранилище узла пуст: " + $path)
+    }
+    try {
+        $blob = [Convert]::FromBase64String($b64)
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    } catch {
+        # Два разных исхода не должны слиться в один: «секрет внесён под другой
+        # учёткой» — ошибка владельца, её видно отказом; «DPAPI на этой платформе
+        # физически нет» — не ошибка, а невозможность проверки. Установщик ставит
+        # только Windows, поэтому послабление не открывает дыру на цели, а факт
+        # невозможности уходит в журнал: молчаливого пропуска нет.
+        $inner = $_.Exception
+        $noDpapi = $false
+        while ($inner) {
+            if ($inner -is [System.PlatformNotSupportedException]) { $noDpapi = $true; break }
+            $inner = $inner.InnerException
+        }
+        if (-not $noDpapi) {
+            throw ("секрет " + $Name + " в хранилище узла не читается под текущей учёткой: " + $path + ". Хранилище зашифровано DPAPI CurrentUser, поэтому секрет вносится под той же учёткой, из-под которой идёт установка")
+        }
+        if ($script:JournalPath) {
+            Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
+                bridge_secret = $Name
+                readability = 'unchecked-platform'
+                reason = 'DPAPI is not supported on this platform'
+            }
+        }
+        return 'unchecked-platform'
+    }
+    $value = [System.Text.Encoding]::UTF8.GetString($plain)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        throw ("секрет " + $Name + " в хранилище узла пуст: " + $path)
+    }
+    return 'readable'
+}
+
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
-    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile
+    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable

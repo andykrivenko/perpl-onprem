@@ -106,6 +106,22 @@ foreach ($cp in @($cfg.ports_check)) {
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ ports_free = $true; ports = @($cfg.ports_check) }
 
+# 4) Секрет моста уже в хранилище узла (находка аудита Н8). Хранилище — DPAPI
+#    CurrentUser, поэтому владелец вносит секрет до установки и под той же
+#    учёткой, из-под которой идёт установка. Без этой проверки установка
+#    доходила до шага туннеля, падала на отсутствии MCP_BEARER и откатывала всё
+#    сделанное, хотя решение владельца нужно было раньше и стоило одного шага.
+$bridgeTokenName = [string]$cfg.secrets.bridge_token
+if ([string]::IsNullOrWhiteSpace($bridgeTokenName)) {
+    Fail-BeforeStart 'в конфигурации установщика нет secrets.bridge_token'
+}
+try {
+    $bridgeSecretState = Assert-PerplSecretReadable -Root $Root -Name $bridgeTokenName
+} catch {
+    Fail-BeforeStart $_.Exception.Message
+}
+Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ bridge_secret = $bridgeTokenName; present = $true; readability = $bridgeSecretState }
+
 # --- Шаги ----------------------------------------------------------------
 
 # Порядок фиксирован дизайном (раздел 4). Каждый файл модуля сам вызывает

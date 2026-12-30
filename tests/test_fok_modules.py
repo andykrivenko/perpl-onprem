@@ -1388,15 +1388,23 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
 }}
 """
 
-    def build_package(self, tmp: Path, missing: str | None) -> Path:
-        """Собирает временный пакет установщика; возвращает его корень."""
+    def build_package(self, tmp: Path, missing: str | None, root: Path) -> Path:
+        """Собирает временный пакет установщика под переданный корень установки."""
         pkg = tmp / "pkg"
         for name in ("install-fok.ps1", "common.psm1", "config-validate.ps1"):
             (pkg).mkdir(parents=True, exist_ok=True)
             (pkg / name).write_bytes((self.INSTALLER / name).read_bytes())
         (pkg / "config").mkdir(parents=True, exist_ok=True)
+        # Целевая конфигурация фиксирует корень установки, а оркестратор отказывает
+        # при расхождении с ним. Зашитый C:\Perpl_onprem делал живой прогон
+        # непереносимым, поэтому корень временный и копия конфигурации говорит то же.
+        cfg = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8-sig"))
+        cfg["install_root"] = str(root)
         for name in ("schema.json", "example.json"):
-            data = (ROOT / "config" / name).read_bytes()
+            if name == "example.json":
+                data = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+            else:
+                data = (ROOT / "config" / name).read_bytes()
             (pkg / "config" / name).write_bytes(data)
             if os.name != "nt":
                 # Оркестратор собирает путь как config\\schema.json: на Windows это тот
@@ -1426,13 +1434,40 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
             self.skipTest("pwsh недоступен: живой прогон оркестратора не проверяется")
         tmp = Path(tempfile.mkdtemp(prefix="perpl-preflight-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
-        pkg = self.build_package(tmp, missing)
+        root = tmp / "root"
+        secrets_dir = root / "state" / "secrets"
+        secrets_dir.mkdir(parents=True)
+        secret_file = secrets_dir / "MCP_BEARER.bin"
+        if os.name == "nt":
+            # На Windows хранилище читается по-настоящему, поэтому и фикстура честная:
+            # блоб шифруется DPAPI CurrentUser тем же pwsh и той же учёткой.
+            seal = (
+                "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                "[System.IO.File]::WriteAllText('" + str(secret_file) + "', [Convert]::ToBase64String($p))"
+            )
+            sealed = subprocess.run(
+                [pwsh, "-NoProfile", "-Command", seal],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+            if sealed.returncode != 0:
+                self.skipTest("DPAPI-блоб секрета не создан: " + (sealed.stderr or "").strip())
+        else:
+            # На POSIX DPAPI физически нет: проверяется наличие, не содержимое.
+            secret_file.write_text("AAAA", encoding="ascii")
+        pkg = self.build_package(tmp, missing, root)
         journal_dir = tmp / "state"
         made = tmp / "made"
         made.mkdir()
         script = (
             "function global:Get-NetTCPConnection { param([int]$LocalPort,[string]$State) return @() }\n"
-            f". '{pkg / 'install-fok.ps1'}' -Root 'C:\\Perpl_onprem' -JournalDir '{journal_dir}' "
+            f". '{pkg / 'install-fok.ps1'}' -Root '{root}' -JournalDir '{journal_dir}' "
             f"-ConfigPath '{pkg / 'config' / 'example.json'}'\n"
         )
         env = dict(os.environ)
@@ -1830,3 +1865,134 @@ class TestPackageProvenance(unittest.TestCase):
         self.assertLess(gate, t.index("Prove the package is byte-reproducible"))
         for need in ("installer/fok/install-fok.ps1", "installer/fok/uninstall-fok.ps1", "tools/stamp-lines.js"):
             self.assertIn(need, t[gate:], need)
+
+
+class TestBridgeSecretPrecondition(unittest.TestCase):
+    """Находка аудита Н8: секрет моста MCP_BEARER на чистом узле никто не создаёт.
+
+    11-tunnel.ps1 останавливает шаг, если секрета моста нет в хранилище, а
+    загрузчик передаёт только GITHUB_TOKEN_DEV, DEEPSEEK_API_KEY и
+    NGROK_AUTHTOKEN. Предусловия этого не проверяли, поэтому установка доходила
+    до шага туннеля, падала и откатывала всё сделанное, хотя от владельца нужно
+    было одно действие до старта. Хранилище — DPAPI CurrentUser, поэтому секрет
+    вносится под той же учёткой, из-под которой идёт установка. Здесь закреплено:
+    проверка стоит в предусловиях до первого шага, а сообщение различает
+    «секрета нет» и «секрет не читается под текущей учёткой».
+    """
+
+    COMMON = ROOT / "installer" / "fok" / "common.psm1"
+    INSTALLER = ROOT / "installer" / "fok" / "install-fok.ps1"
+
+    def installer_text(self) -> str:
+        return self.INSTALLER.read_text(encoding="utf-8-sig")
+
+    def common_text(self) -> str:
+        return self.COMMON.read_text(encoding="utf-8-sig")
+
+    def test_secret_is_checked_before_the_first_step(self):
+        t = self.installer_text()
+        self.assertIn("$bridgeTokenName = [string]$cfg.secrets.bridge_token", t)
+        self.assertIn("Assert-PerplSecretReadable -Root $Root -Name $bridgeTokenName", t)
+        check = t.index("Assert-PerplSecretReadable -Root $Root -Name $bridgeTokenName")
+        self.assertLess(check, t.index("$modules = @("), "проверка секрета обязана идти до шагов")
+        self.assertLess(check, t.index("foreach ($mod in $modules)"))
+
+    def test_store_reader_distinguishes_missing_and_foreign_account(self):
+        t = self.common_text()
+        self.assertIn("function Assert-PerplSecretReadable {", t)
+        self.assertIn("Assert-PerplSecretReadable", t.split("Export-ModuleMember", 1)[1])
+        self.assertIn("[System.IO.Path]::Combine($Root, 'state', 'secrets', $Name + '.bin')", t)
+        self.assertIn("DataProtectionScope]::CurrentUser", t)
+        self.assertIn("отсутствует в хранилище узла", t)
+        self.assertIn("не читается под текущей учёткой", t)
+        self.assertIn("installer/secrets.py", t)
+
+    def test_platform_without_dpapi_is_written_to_the_journal(self):
+        """Невозможность проверки читаемости обязана быть видна в журнале.
+
+        Иначе платформенная ветка станет молчаливым пропуском: установка пойдёт
+        дальше, а следов того, что секрет не проверялся, не останется.
+        """
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: платформенная ветка не проверяется")
+        script = "$ErrorActionPreference = 'Stop'\n"
+        script += f"Import-Module '{self.COMMON}' -Force\n"
+        script += "$root = Join-Path ([System.IO.Path]::GetTempPath()) ('n8p-' + [guid]::NewGuid().ToString('N'))\n"
+        script += "$journal = Join-Path $root 'journal'\n"
+        script += "$secrets = Join-Path (Join-Path $root 'state') 'secrets'\n"
+        script += "New-Item -ItemType Directory -Path $secrets -Force | Out-Null\n"
+        script += "[System.IO.File]::WriteAllText((Join-Path $secrets 'MCP_BEARER.bin'), 'AAAA')\n"
+        script += "Initialize-PerplInstaller -Root $root -JournalDir $journal\n"
+        script += "try {\n"
+        script += "    $state = Assert-PerplSecretReadable -Root $root -Name 'MCP_BEARER'\n"
+        script += "    Write-Output ('STATE=' + $state)\n"
+        script += "} catch {\n"
+        script += "    Write-Output ('REFUSED=' + $_.Exception.Message)\n"
+        script += "}\n"
+        script += "$jp = Join-Path $journal 'install-journal.jsonl'\n"
+        script += "if ([System.IO.File]::Exists($jp)) { Write-Output ('JOURNAL=' + [System.IO.File]::ReadAllText($jp)) }\n"
+        script += "Remove-Item $root -Recurse -Force\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            run = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        out = run.stdout or ""
+        if os.name == "nt":
+            # Windows: DPAPI есть, а блоб чужой — это отказ владельцу, не пропуск.
+            self.assertIn("REFUSED=", out, out)
+            self.assertIn("не читается под текущей учёткой", out)
+            self.assertNotIn("unchecked-platform", out)
+        else:
+            self.assertIn("STATE=unchecked-platform", out, out)
+            self.assertIn("JOURNAL=", out, out)
+            journal = out.split("JOURNAL=", 1)[1]
+            self.assertIn('"step":"bootstrap"', journal)
+            self.assertIn('"readability":"unchecked-platform"', journal)
+
+    def test_missing_secret_is_refused_with_the_path(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой отказ по секрету не проверяется")
+        script = "$ErrorActionPreference = 'Stop'\n"
+        script += f"Import-Module '{self.COMMON}' -Force\n"
+        script += "$root = Join-Path ([System.IO.Path]::GetTempPath()) ('n8-' + [guid]::NewGuid().ToString('N'))\n"
+        script += "New-Item -ItemType Directory -Path (Join-Path $root 'state" + chr(92) + "secrets') -Force | Out-Null\n"
+        script += "try {\n"
+        script += "    Assert-PerplSecretReadable -Root $root -Name 'MCP_BEARER'\n"
+        script += "    Write-Output 'NO-THROW'\n"
+        script += "} catch {\n"
+        script += "    Write-Output ('REFUSED=' + $_.Exception.Message)\n"
+        script += "}\n"
+        script += "Remove-Item $root -Recurse -Force\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        out = proc.stdout
+        self.assertNotIn("NO-THROW", out, "отсутствующий секрет обязан давать отказ")
+        self.assertIn("REFUSED=", out, proc.stderr[:400])
+        self.assertIn("MCP_BEARER", out)
+        self.assertIn("отсутствует в хранилище узла", out)
