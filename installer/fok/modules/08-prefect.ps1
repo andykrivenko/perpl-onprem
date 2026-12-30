@@ -21,8 +21,8 @@
 # alone: the built CLI has to answer with it.
 #
 # The installer does not repeat that wrapper shape. Decision N5, variant B: both
-# services run under pplx_svc, the account that owns the vault, their command
-# lines name the program directly, and their secrets reach them as vault markers
+# services run under the account the installer config names for them, perpl_svc,
+# their command lines name the program directly, and their secrets reach them as vault markers
 # resolved in this module. The wrapper stays in bin as a diagnostic tool of the
 # operator, and no service depends on it: module 07 still installs it, and the
 # check below stops only when a configured command line still mentions the

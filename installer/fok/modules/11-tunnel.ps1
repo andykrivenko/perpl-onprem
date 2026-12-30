@@ -60,6 +60,11 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }
     }
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
+    # Право сторожу на перезапуск этой службы: Restart-Service идёт от perpl_svc,
+    # а служба туннеля создаётся только здесь, поэтому права выдаются здесь, а не
+    # в модуле 10 (находка аудита 30.12.2026, пункт А). Подтверждение — обратным
+    # чтением SDDL внутри помощника, откат — восстановлением прежнего SDDL.
+    $tunnelCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-fok' -Account 'perpl_svc'
 
     # Ждём локальный API ngrok и снимаем адрес туннеля.
     $endpoint = $null
@@ -219,6 +224,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     return @{
         dependencies = @{ applied = $depsApplied; count = @($depsApplied.Keys).Count }
         service_created = $created.created
+        watchdog_restart_right = $tunnelCtrl
         endpoint = $endpoint
         bridge_service_created = $createdBridge.created
         bridge_policy = @{ path = $policyPath; sha256_16 = $policySha; token_name = $tokenName; token_length = $tokenValue.Length }

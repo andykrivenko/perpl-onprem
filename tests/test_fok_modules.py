@@ -895,6 +895,80 @@ class TestRequirementsReachTheInstallRoot(unittest.TestCase):
         self.assertIn("'requirements'", self.catalog())
 
 
+class TestConfigTreeReachesTheInstallRoot(unittest.TestCase):
+    """Блокер окна 30.12.2026: 09-limit берёт из корня config\\limit-params.example.json,
+    а 12-catalog переносил только catalog, bin, tools, requirements и prefect.yaml."""
+
+    def catalog(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+
+    def test_catalog_copies_config_into_the_root(self):
+        t = self.catalog()
+        self.assertIn("$cfgSrc = Join-Path $pkgDir 'config'", t)
+        self.assertIn("Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config')", t)
+        # копия идёт тем же механизмом, что и деревья: файлы попадают в списки
+        # копии и каталогов, по которым шаг регистрирует откат
+        line = "Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)"
+        self.assertIn(line, t)
+
+    def test_missing_config_in_package_stops_the_step(self):
+        t = self.catalog()
+        self.assertIn('if (-not (Test-Path $cfgSrc)) { throw "каталог config в пакете не найден: $cfgSrc" }', t)
+
+    def test_builder_ships_the_limit_params_example(self):
+        t = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("config\\limit-params.example.json", t)
+
+
+class TestWatchdogRestartRights(unittest.TestCase):
+    """Находка аудита 30.12.2026, пункт А: сторож перезапускает службы от perpl_svc,
+    а прав на управление службой у этой учётки не было — Restart-Service вернул бы
+    отказ 5, и первый рестарт по кулдауну пропал бы молча."""
+
+    def read(self, rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8-sig")
+
+    def test_helper_takes_sddl_before_the_change_and_registers_rollback(self):
+        t = self.read("installer/fok/common.psm1")
+        self.assertIn("function Grant-PerplServiceControl", t)
+        self.assertIn("$before = (& sc.exe sdshow $ServiceName) -join ''", t)
+        self.assertIn("Register-PerplRollback -Undo { param($p) & sc.exe sdset $p.name $p.sddl | Out-Null } -UndoArgs @(@{ name = $ServiceName; sddl = $before })", t)
+        self.assertIn("$ace = '(A;;RPWPCR;;;' + $sid + ')'", t)
+
+    def test_helper_reads_the_rights_back(self):
+        t = self.read("installer/fok/common.psm1")
+        self.assertIn("$back = (& sc.exe sdshow $ServiceName) -join ''", t)
+        self.assertIn("if (-not $back.Contains($ace)) { throw", t)
+
+    def test_every_watched_service_gets_the_right(self):
+        t = self.read("installer/fok/modules/10-watchdogs.ps1")
+        self.assertIn("foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect'))", t)
+        self.assertIn("Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'", t)
+        self.assertIn("restart_rights = ($wdGranted -join ',')", t)
+
+    def test_tunnel_service_gets_the_right_where_it_is_created(self):
+        t = self.read("installer/fok/modules/11-tunnel.ps1")
+        self.assertIn("$tunnelCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-fok' -Account 'perpl_svc'", t)
+        self.assertIn("watchdog_restart_right = $tunnelCtrl", t)
+
+    def test_watchdog_checks_the_bridge_on_its_own_port(self):
+        # Мост держит 8100, 8099 занят ограничителем: проба моста на 8099 мерила
+        # чужую службу и перезапускала здоровый мост.
+        t = self.read("tools/watchdog-fok.ps1")
+        self.assertIn("'http://127.0.0.1:8100/mcp'", t)
+        self.assertNotIn("'http://127.0.0.1:8099/mcp'", t)
+
+
+class TestLimiterWatchdogNssmPath(unittest.TestCase):
+    """Находка аудита 30.12.2026, пункт Б: сторож ограничителя искал nssm в tools,
+    а установщик кладёт его в releases\nssm."""
+
+    def test_nssm_path_points_at_the_release_directory(self):
+        t = (ROOT / "catalog" / "perpl-limiter-watchdog" / "flow.py").read_text(encoding="utf-8-sig")
+        self.assertIn('NSSM = ROOT + "/releases/nssm/nssm.exe"', t)
+        self.assertNotIn('NSSM = ROOT + "/tools/nssm.exe"', t)
+
+
 class TestSingleAccountPasswordRegistry(unittest.TestCase):
     """Один реестр паролей учёток в common.psm1 (шаг 9 плана установщика).
 

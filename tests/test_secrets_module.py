@@ -348,6 +348,15 @@ def test_report_carries_fingerprint_not_the_password():
     assert "$dbPassword.Length" in fields
 
 
+def test_application_env_read_is_granted_to_the_worker_account():
+    # Находка аудита 30.12.2026, пункт про ACL: .env с доступом только учётке Api
+    # закрыт для потока perpl-db-backup, который идёт под учёткой perpl-worker.
+    # Учётка берётся из конфигурации службы, а не пишется строкой в коде.
+    text = _text()
+    assert "$workerAccount = [string]$svc['perpl-worker'].account" in text
+    assert "installer config has no account for perpl-worker" in text
+
+
 def test_application_env_is_written_when_the_package_carries_none():
     # Находка аудита CODE 2: сборщик пакета .env не несёт (tools/build-fok-package.ps1
     # исключает его), а поток perpl-db-backup и Api читают именно этот файл.
@@ -361,13 +370,28 @@ def test_application_env_is_written_when_the_package_carries_none():
     assert "'POSTGRES_PASSWORD=' + $dbPassword" in text
     # Файл пишется только когда его нет: узел с готовым .env сохраняет свои байты.
     assert "if (-not (Test-Path -LiteralPath $envFile)) {" in text
-    # Доступ сужен: наследование снято, SYSTEM и администраторы полные, учётка
-    # Api только на чтение — тот же вид icacls, что в модуле 11.
+    # Доступ сужен: наследование снято, SYSTEM и администраторы полные, учётки
+    # Api и рабочего процесса только на чтение — тот же вид icacls, что в модуле 11.
+    # Находка аудита 30.12.2026: поток perpl-db-backup идёт под учёткой
+    # perpl-worker и читает .env сам, поэтому одной учётки Api мало.
     acl = [ln for ln in text.splitlines() if "icacls $envFile" in ln]
-    assert len(acl) == 1, acl
-    assert "/inheritance:r" in acl[0]
-    assert "*S-1-5-18:(F)" in acl[0] and "*S-1-5-32-544:(F)" in acl[0]
-    assert "($apiAccount + ':(R)')" in acl[0]
+    assert len(acl) == 2, acl
+    write_acl = [ln for ln in acl if "/inheritance:r" in ln]
+    assert len(write_acl) == 1, write_acl
+    assert "*S-1-5-18:(F)" in write_acl[0] and "*S-1-5-32-544:(F)" in write_acl[0]
+    assert "($apiAccount + ':(R)')" in write_acl[0]
+    assert "($workerAccount + ':(R)')" in write_acl[0]
+    # Узел с готовым .env сохраняет свои байты и свой список доступа: чтение
+    # рабочему процессу добавляется на месте, наследование не снимается.
+    existing_acl = [ln for ln in acl if "/grant " in ln]
+    assert len(existing_acl) == 1, existing_acl
+    assert "($workerAccount + ':(R)')" in existing_acl[0]
+    assert "($apiAccount + ':(R)')" in existing_acl[0]
+    assert "/inheritance:r" not in existing_acl[0]
+    # Обратное чтение ACL: шаг отчитывается о готовности только когда обе
+    # учётки действительно в списке доступа.
+    assert "$envAcl = (Get-Acl -LiteralPath $envFile).Access" in text
+    assert "read-back ACL of the application .env: account $need is absent" in text
     # Обратное чтение: записанное сверяется с ролью и паролем этого шага.
     assert "$envUser -cne $dbRole" in text
     assert "$envPw -cne $dbPassword" in text
