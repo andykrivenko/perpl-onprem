@@ -19,6 +19,7 @@ $script:JournalDir = $null
 $script:JournalPath = $null
 $script:RollbackStack = @()
 $script:FailFast = $true
+$script:StackKeptOnFail = $false
 $script:PerplAccounts = @{}
 
 function Initialize-PerplInstaller {
@@ -118,9 +119,15 @@ function Invoke-PerplRollbackAll {
 
 function Invoke-PerplStep {
     # Единственная обёртка шагов. Журнал start -> ok/skip/fail; fail = откат всего созданного + стоп.
+    # Исключение — шаг со свитчем -NoRollback: это приёмка, то есть свидетельство
+    # о уже поднятом стеке, а не его сборка. Её красный результат оставляет стек
+    # как есть (отчёт приёмки уже записан телом шага) и поднимает флаг, по
+    # которому оркестратор ставит отдельный код возврата 3. Установочные шаги
+    # 00-13 откатываются как прежде.
     param(
         [Parameter(Mandatory=$true)][string]$Name,
-        [Parameter(Mandatory=$true)][scriptblock]$Body
+        [Parameter(Mandatory=$true)][scriptblock]$Body,
+        [switch]$NoRollback
     )
     $prior = Get-PerplStepStatus -Step $Name
     if ($prior -eq 'ok') {
@@ -133,9 +140,19 @@ function Invoke-PerplStep {
         Write-PerplJournal -Event ok -Step $Name -Data $result
     } catch {
         Write-PerplJournal -Event fail -Step $Name -Data @{ error = $_.Exception.Message }
-        Invoke-PerplRollbackAll
+        if ($NoRollback) {
+            # Стек не трогаем: он рабочий, красная приёмка — его свидетельство.
+            $script:StackKeptOnFail = $true
+        } else {
+            Invoke-PerplRollbackAll
+        }
         if ($script:FailFast) { throw "Шаг $Name красный: $($_.Exception.Message)" }
     }
+}
+
+function Get-PerplStackKeptOnFail {
+    # Флаг для оркестратора: последний красный шаг был приёмкой, откат не делался.
+    return $script:StackKeptOnFail
 }
 
 function Get-PerplAccountPassword {
@@ -968,7 +985,7 @@ function Assert-PerplSecretReadable {
 
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
-    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, `
+    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `

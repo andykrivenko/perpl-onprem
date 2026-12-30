@@ -6,7 +6,7 @@
 # worker/AgentSecrets, публичный вход 401, 4200 401, живой секрет) — отложенный
 # список: в отчёте фиксируются как deferred и красным НЕ считаются.
 
-Invoke-PerplStep -Name 'acceptance' -Body {
+Invoke-PerplStep -Name 'acceptance' -NoRollback -Body {
     $fails = @()
     $notes = @()
     $deferred = [ordered]@{}
