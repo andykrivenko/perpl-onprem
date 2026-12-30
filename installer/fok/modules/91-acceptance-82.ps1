@@ -308,6 +308,22 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
             else {
                 $liveTools = @($rl.json.result.tools | ForEach-Object { [string]$_.name } | Sort-Object)
                 if ($liveTools.Count -eq 0) { $f5 += 'tools_list_unavailable: список инструментов пуст' }
+                # Усиление ревизии 10 (пункт 17-4 аудита 30.12.2026): рукопожатия
+                # и списка мало — обрыв между мостом и движком виден только на
+                # вызове. opencode_status безопасен: он читает состояние движка
+                # и ничего не запускает. Отказ вызова — красный критерий, а не
+                # заметка: иначе мост без движка прошёл бы приёмку.
+                if ($liveTools.Count -gt 0) {
+                    $callBody = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"opencode_status","arguments":{}}}'
+                    $rcall = Invoke-Perpl82Mcp -Uri $uri -Headers $h -Body $callBody
+                    if (-not $rcall.ok) {
+                        $f5 += ('tool_call_unavailable: вызов opencode_status не прошёл, код ' + [string]$rcall.code)
+                    } elseif ($rcall.json -and $rcall.json.error) {
+                        $f5 += ('tool_call_failed: ' + [string]$rcall.json.error.message)
+                    } else {
+                        $n5 += 'tool_call_answered: opencode_status'
+                    }
+                }
             }
         }
     }

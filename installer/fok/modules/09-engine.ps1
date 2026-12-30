@@ -201,6 +201,19 @@ Invoke-PerplStep -Name 'engine' -Body {
     if ($kc.Status -ne 'Running') { throw "AgentSecretsKeychain is $($kc.Status): the engine starts after it (design section 4 item 10)" }
     $result.keychain = $kc.Status.ToString()
 
+    # 4b) The server password is a hard requirement of engine 2.6.4: without it
+    #     every call gets 401, the bridge cannot reach the engine and the model
+    #     probe of this step cannot answer (audit item 17-3, 30.12.2026). The
+    #     password is created by step 07, so an absent value is a fault of the
+    #     run, not an optional marker: the step stops before the service exists
+    #     instead of leaving a service that answers 401 to everything.
+    $serverPw = Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'
+    if ([string]::IsNullOrWhiteSpace([string]$serverPw)) {
+        throw 'секрет OPENCODE_SERVER_PASSWORD отсутствует в хранилище: движок 2.6.4 без пароля отвечает 401 на любой вызов, поэтому шаг остановлен до создания службы. Пароль создаёт шаг 07'
+    }
+    $result.server_password_state = 'store'
+    $result.server_password_length = ([string]$serverPw).Length
+
     # 5) The service in the live shape: cmd.exe, the wrapper, restart on exit,
     #    logs under logs\. Install-PerplCmdService is defined by module 08 and
     #    dot-sourced into the same scope, so one implementation covers both.
@@ -248,6 +261,10 @@ Invoke-PerplStep -Name 'engine' -Body {
             if ($envName -eq 'DEEPSEEK_API_KEY') { $keyPresent = $true }
         }
     }
+    # The engine and the bridge must carry the same password, otherwise the
+    # bridge authenticates with one value while the engine expects another and
+    # every call through the bridge gets 401 (audit item 17-2, 30.12.2026).
+    $vars['OPENCODE_SERVER_PASSWORD'] = [string]$serverPw
     $result.environment_records = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $name -Variables $vars).total
     $result.optional_markers_absent = $absentOptional
     if ($absentOptional.Count -gt 0) {

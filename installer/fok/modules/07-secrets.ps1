@@ -316,6 +316,32 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $result.external_kept = $externalKept
     $result.external_removed_machine = $removedMachine
 
+    # 3b3) Engine server password. Engine 2.6.4 always requires a server
+    #      password: without it every call answers 401, the bridge cannot reach
+    #      the engine and no model answer is possible (audit item 17-1,
+    #      30.12.2026). The step creates a random value once and never changes an
+    #      existing one: the engine, the bridge and the worker read this same
+    #      store name, so rotating it under a working node would break them. The
+    #      value is never printed: the report carries the state and the length.
+    $enginePwName = 'OPENCODE_SERVER_PASSWORD'
+    $enginePwState = 'existing'
+    $enginePwValue = Read-PerplSecretValue -Name $enginePwName
+    if ([string]::IsNullOrWhiteSpace([string]$enginePwValue)) {
+        $enginePwBytes = New-Object 'byte[]' 24
+        $enginePwRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $enginePwRng.GetBytes($enginePwBytes) } finally { $enginePwRng.Dispose() }
+        $enginePwValue = [Convert]::ToBase64String($enginePwBytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
+        Write-PerplSecretValue -Name $enginePwName -Value $enginePwValue | Out-Null
+        $enginePwBack = Read-PerplSecretValue -Name $enginePwName
+        if ([string]::IsNullOrWhiteSpace([string]$enginePwBack)) {
+            throw ('secret ' + $enginePwName + ' did not read back from the node store after write')
+        }
+        $enginePwState = 'generated'
+    }
+    $result.engine_password_name = $enginePwName
+    $result.engine_password_state = $enginePwState
+    $result.engine_password_length = ([string]$enginePwValue).Length
+
     # 3c) OPAQUE sidecar secrets. The vendor sidecar refuses to run without
     #     both values and never generates key material when it starts: a record
     #     enrolled under one key set cannot authenticate under another, and the
