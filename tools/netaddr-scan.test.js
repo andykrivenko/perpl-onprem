@@ -37,6 +37,7 @@ const TUNNEL_FULL = TUNNEL_HOST + ':14332';
 const DEV_DOMAIN = ['example', 'ngrok-free', 'app'].join('.');
 const PATTERN = '^[a-z]+$';
 const TAIL = ['eu', 'ngrok', 'io'].join('.');
+const VER = ['1', '0', '0', '0'].join('.');
 
 function manifest(dir, allowlist) {
   put(dir, 'manifests/netaddr-scan.json', JSON.stringify({
@@ -282,4 +283,56 @@ test('a document with several addresses reports every line', () => {
   const listed = result.errors.filter((e) => e.code === 'address_not_listed').map((e) => e.id);
   assert.ok(listed.includes('docs/many.md ' + NODE_ADDR), JSON.stringify(listed));
   assert.ok(listed.includes('docs/many.md ' + TUNNEL_HOST), JSON.stringify(listed));
+});
+
+test('a live address without a port is refused, not only with a port', () => {
+  const dir = green();
+  put(dir, 'docs/noport.md', 'Узел отвечает на ' + NODE_IP + '.\n');
+  const result = S.verify({ root: dir });
+  assert.strictEqual(result.ok, false, 'адрес без порта обязан быть красным');
+  assert.ok(hasId(result, 'address_not_listed', 'docs/noport.md ' + NODE_IP), JSON.stringify(codes(result)));
+});
+
+test('an address with a port is reported once, with its port', () => {
+  const found = S.findingsOf('Узел ' + NODE_ADDR + '.\n');
+  assert.deepStrictEqual(found.map((f) => f.address), [NODE_ADDR], JSON.stringify(found));
+});
+
+test('a sentence period after a bare address does not hide it', () => {
+  const found = S.findingsOf('Первый узел ' + NODE_IP + '. Второй узел ' + NODE_IP + '/24.\n');
+  assert.strictEqual(found.length, 2, JSON.stringify(found));
+});
+
+test('loopback and the all-zero address without a port are not findings', () => {
+  const found = S.findingsOf("const a = '127.0.0.1';\nconst b = '0.0.0.0';\nconst c = '127.1.2.3';\n");
+  assert.strictEqual(found.length, 0, JSON.stringify(found));
+});
+
+test('a fifth dotted number and a number glued to a name are not addresses', () => {
+  const five = ['1', '2', '3', '4', '5'].join('.');
+  const glued = 'v' + ['9', '9', '9', '9'].join('.');
+  const found = S.findingsOf('Версия ' + five + ' и метка ' + glued + ' в тексте.\n');
+  assert.strictEqual(found.length, 0, JSON.stringify(found));
+});
+
+test('a version of four numbers without a port is a finding until it is listed', () => {
+  const dir = green();
+  put(dir, 'docs/ver.md', 'Значение версии ' + VER + ' в примере.\n');
+  const refused = S.verify({ root: dir });
+  assert.strictEqual(refused.ok, false, 'четыре числа без порта неотличимы от адреса');
+  assert.ok(hasId(refused, 'address_not_listed', 'docs/ver.md ' + VER), JSON.stringify(codes(refused)));
+  manifest(dir, [
+    { file: 'docs/one.md', address: NODE_ADDR, category: 'пример значения в документации', reason: 'Образец формы адреса, живого узла за ним нет.' },
+    { file: 'docs/ver.md', address: VER, category: 'тестовое значение', reason: 'Отрицательный пример версии, адреса узла за ним нет.' }
+  ]);
+  const passed = S.verify({ root: dir });
+  assert.strictEqual(passed.ok, true, JSON.stringify(passed.errors));
+});
+
+test('a bare address in code is refused, not only in documents', () => {
+  const dir = green();
+  put(dir, 'tools/probe.js', "const target = '" + NODE_IP + "';\n");
+  const result = S.verify({ root: dir });
+  assert.strictEqual(result.ok, false, 'адрес без порта в коде обязан быть красным');
+  assert.ok(hasId(result, 'address_not_listed', 'tools/probe.js ' + NODE_IP), JSON.stringify(codes(result)));
 });

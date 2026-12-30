@@ -11,10 +11,14 @@
 //   3. a whitelist entry whose address is not in its file is a defect: the list
 //      keeps no memory of the past and a dead entry hides a real one.
 //
-// What counts as a live address: an IPv4 address with a port, and a public ngrok
-// host name (ngrok.io, ngrok-free.app, ngrok-free.dev, ngrok.app and their
-// subdomains). A port outside 1-65535 is not a port, and an octet above 255 is not
-// an address, so those forms are not findings.
+// What counts as a live address: an IPv4 address with or without a port, and a
+// public ngrok host name (ngrok.io, ngrok-free.app, ngrok-free.dev, ngrok.app and
+// their subdomains). A port outside 1-65535 is not a port, and an octet above 255
+// is not an address, so those forms are not findings. An address written without a
+// port is the same defect as one with a port: the port is what made the address
+// look like a target, not what made it the address of a site, and a document that
+// names the node without its port names it just as well. The form with a port is
+// reported once, with the port; the bare form does not report it a second time.
 //
 // Loopback and the all-zero address are excluded by rule rather than by the
 // whitelist: 127.0.0.1 and 0.0.0.0 name no site, and listing every local port of
@@ -43,6 +47,12 @@ const NGROK_DOMAINS = ['ngrok-free.app', 'ngrok-free.dev', 'ngrok.app', 'ngrok.i
 const NGROK_RE = new RegExp('(?<![\\w.-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\\.)+(?:'
   + NGROK_DOMAINS.map((d) => d.replace(/\./g, '\\.')).join('|') + '))(?!\\w|-)', 'gi');
 const IP_PORT_RE = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})(?!\w)/g;
+// IP_BARE_RE keeps an address that carries no port. The lookahead refuses the form
+// with a port, which IP_PORT_RE already reports, and a fifth dotted number, which
+// is not an IPv4 address; a letter or a digit right after the last octet means the
+// numbers are part of a longer name. A sentence period after the address is not a
+// reason to miss it, so a dot is refused only when a digit follows it.
+const IP_BARE_RE = /(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w:])(?!\.\d)/g;
 
 function problem(code, id, detail) {
   return { code: code, id: id, detail: detail || '' };
@@ -116,9 +126,10 @@ function portIsValid(port) {
 }
 
 // findingsOf() returns the live addresses of one text with their line numbers.
-// Both matchers are applied to the same text, so an ngrok address written with a
-// port is reported once, as its host name: the host is the part that names the
-// node, and the port of a tunnel address is assigned by the service.
+// All three matchers are applied to the same text, so an ngrok address written
+// with a port is reported once, as its host name: the host is the part that names
+// the node, and the port of a tunnel address is assigned by the service. An IPv4
+// address with a port is likewise reported once, with its port.
 function findingsOf(text) {
   const out = [];
   const lineAt = (index) => text.slice(0, index).split('\n').length;
@@ -128,6 +139,12 @@ function findingsOf(text) {
     const octets = [m[1], m[2], m[3], m[4]];
     if (!octetsAreValid(octets) || isLoopback(octets) || isAllZero(octets)) { continue; }
     if (!portIsValid(m[5])) { continue; }
+    out.push({ address: m[0], line: lineAt(m.index) });
+  }
+  IP_BARE_RE.lastIndex = 0;
+  while ((m = IP_BARE_RE.exec(text)) !== null) {
+    const octets = [m[1], m[2], m[3], m[4]];
+    if (!octetsAreValid(octets) || isLoopback(octets) || isAllZero(octets)) { continue; }
     out.push({ address: m[0], line: lineAt(m.index) });
   }
   NGROK_RE.lastIndex = 0;
