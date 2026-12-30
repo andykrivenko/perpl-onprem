@@ -76,13 +76,16 @@ def test_only_lengths_go_to_report():
 
 def test_manual_owner_input_is_not_asked_for_here():
     # Ручной ввод владельца остаётся в secrets.py: модуль 07 ничего не
-    # спрашивает. По решению 29.12.2026 NGROK_AUTHTOKEN берётся из окружения
-    # процесса установщика, поэтому имя появляется в коде ровно одной строкой
-    # разбора окружения, а MCP_BEARER этим путём не идёт вовсе.
+    # спрашивает. NGROK_AUTHTOKEN берётся из окружения процесса установщика,
+    # поэтому имя появляется в коде ровно одной строкой разбора окружения.
+    # Решение владельца от 30.12.2026: секреты вносятся машинными переменными,
+    # поэтому токен моста MCP_BEARER идёт тем же путём и появляется в коде ровно
+    # одним вхождением — строкой карты внешних секретов с variable.
     text = _text()
     assert "getpass" not in text.lower(), "ручной ввод остаётся в secrets.py"
     code_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
-    assert [ln for ln in code_lines if "MCP_BEARER" in ln] == []
+    hits_bearer = [ln for ln in code_lines if "MCP_BEARER" in ln]
+    assert len(hits_bearer) == 1 and "variable = 'MCP_BEARER'" in hits_bearer[0], hits_bearer
     hits = [ln for ln in code_lines if "NGROK_AUTHTOKEN" in ln]
     assert len(hits) == 1, f"ожидалась одна строка с именем туннельного токена: {hits}"
     assert "Write-PerplSecretValue" not in hits[0] and "SetEnvironmentVariable" not in hits[0]
@@ -139,7 +142,11 @@ def test_owner_delivered_secrets_are_stored_and_reported_by_name():
     # Слово архитектора 30.12.2026: машинной записи секретов больше нет. В
     # реестре машины значение видит любой процесс узла, поэтому токен туннеля
     # живёт только в хранилище, а службы получают его своим окружением (шаг 11).
-    assert "'Machine'" not in text, "машинная запись секрета запрещена"
+    # Решение владельца от 30.12.2026: владелец задаёт секреты машинными
+    # переменными сам, установщик их только читает. Поэтому запрет записи
+    # сохранён и усилен, а чтение машинного значения закреплено отдельно.
+    assert "GetEnvironmentVariable($m.variable, 'Machine')" in text
+    assert "SetEnvironmentVariable" not in text, "машинная запись секрета запрещена"
     assert "machine = $true" not in text
     assert "machine = $false" not in text
     assert "$result.external_machine" not in text

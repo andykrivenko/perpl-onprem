@@ -1,8 +1,12 @@
 # 07-secrets.ps1 -- internal generated secrets for the Perpl_onprem stack.
 #
-# Scope: values the installer creates itself and never asks the owner for.
-# Manual owner input (NGROK_AUTHTOKEN, MCP_BEARER) stays in installer/secrets.py
-# and is NOT mixed with this path.
+# Scope: values the installer creates itself, plus owner-delivered external
+# values taken from environment variables (DEEPSEEK_API_KEY, NGROK_AUTHTOKEN,
+# MCP_BEARER). Owner values are read from the process environment first and from
+# the machine environment second, then written to the node store in the same
+# DPAPI format; the value is never printed and never written to a config file.
+# Manual entry through installer/secrets.py remains a separate path for values
+# the owner prefers to place in the store directly.
 #
 # Storage layout is byte-compatible with installer/secrets.py:
 #   state\secrets\<NAME>.bin  =  base64( DPAPI blob, current-user scope )
@@ -220,12 +224,15 @@ Invoke-PerplStep -Name 'secrets' -Body {
     }
     $result.present = $present
 
-    # 3b) Owner-delivered external secrets. The loader passes DEEPSEEK_API_KEY
-    #     and NGROK_AUTHTOKEN in the WinRM process environment of this run, and
-    #     the configuration carries only their names: the installer neither
+    # 3b) Owner-delivered external secrets: DEEPSEEK_API_KEY, NGROK_AUTHTOKEN
+    #     and the bridge token MCP_BEARER. The loader passes them in the WinRM
+    #     process environment of this run; the owner may also set them once as
+    #     machine environment variables on the node (decision of 30.12.2026),
+    #     so the process value is read first and the machine value second. The
+    #     configuration carries only their names: the installer neither
     #     generates nor asks for these values. A present value goes to the
     #     store and nowhere else: no copy is written to the machine-wide
-    #     registry environment any more (decision of 30.12.2026). The tunnel
+    #     registry environment by this step (decision of 30.12.2026). The tunnel
     #     services get NGROK_AUTHTOKEN from their own service environment,
     #     which module 11 sets from the store, so the token is visible only to
     #     whoever can read the service parameters and not to every process on
@@ -235,9 +242,11 @@ Invoke-PerplStep -Name 'secrets' -Body {
     #     acceptance. The report carries names and lengths only.
     $externalStored = @()
     $externalAbsent = @()
+    $externalSources = @()
     $externalMap = @(
         @{ property = 'deepseek_api_key'; variable = 'DEEPSEEK_API_KEY' },
-        @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN' }
+        @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN' },
+        @{ property = 'bridge_token'; variable = 'MCP_BEARER' }
     )
     foreach ($m in $externalMap) {
         $prop = $null
@@ -247,15 +256,25 @@ Invoke-PerplStep -Name 'secrets' -Body {
         }
         $secretName = [string]$prop.Value
         $value = [Environment]::GetEnvironmentVariable($m.variable, 'Process')
+        $source = 'process'
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            # Machine scope: the owner sets the variable once per node, and every
+            # new process inherits it. Where the loader already passed the value
+            # in the process environment, the process value wins without a change.
+            $value = [Environment]::GetEnvironmentVariable($m.variable, 'Machine')
+            $source = 'machine'
+        }
         if ([string]::IsNullOrWhiteSpace($value)) {
             $externalAbsent += $secretName
             continue
         }
         Write-PerplSecretValue -Name $secretName -Value $value | Out-Null
         $externalStored += ($secretName + ':' + $value.Length)
+        $externalSources += ($secretName + ':' + $source)
     }
     $result.external_secrets = $externalStored
     $result.external_absent = $externalAbsent
+    $result.external_sources = $externalSources
 
     # 3c) OPAQUE sidecar secrets. The vendor sidecar refuses to run without
     #     both values and never generates key material when it starts: a record
