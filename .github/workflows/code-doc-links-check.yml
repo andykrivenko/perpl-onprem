@@ -1,0 +1,25 @@
+name: code-doc-links-check
+
+# Gate of КОНТУР 2.0.0 principle 17: a module without a document or a declared
+# exception is refused, a document that is neither a product document nor a
+# declared service document is refused, and the refusal has to stop the merge
+# instead of being printed and ignored. Both directions are checked from the
+# sources, so a new file or a new document cannot slip past a hand-written list.
+# The check runs on every pull request and on main, because a check that only
+# runs on the way in can be bypassed by a direct push.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: code-doc-links-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the code and document links against the sources
+        run: node tools/code-doc-links-cli.js
