@@ -9,6 +9,7 @@
 .gitignore
 .github/
 README.md
+LICENSE
 prefect.yaml
 pytest.ini
 
