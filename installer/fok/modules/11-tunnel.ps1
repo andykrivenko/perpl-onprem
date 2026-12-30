@@ -45,20 +45,23 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_AUTHTOKEN = $ngrokToken }
 
     # Зарезервированный адрес туннеля: единый источник истины — конфигурация
-    # установки (поле tunnel.tcp_remote_addr). Поля нет — поведение прежнее,
-    # адрес выдаёт ngrok при каждом старте. Поле есть — оно уходит в окружение
-    # службы отдельной записью (слияние по именам сохраняет токен выше), и
-    # обёртка передаёт адрес агенту как --url tcp://<адрес>.
+    # установки (поле tunnel.tcp_remote_addr). Пустое или отсутствующее поле —
+    # именованный отказ точки подготовки (provisioning fault), а не молчаливый
+    # запуск со случайным адресом: на случайном адресе удалённое управление
+    # площадкой теряется после каждого перезапуска службы (блокер E, П32).
+    # Значение уходит в окружение службы отдельной записью (слияние по именам
+    # сохраняет токен выше), и обёртка передаёт адрес агенту как --url tcp://<адрес>.
     $remoteAddr = ''
     if ($cfg.PSObject.Properties['tunnel'] -and $cfg.tunnel -and $cfg.tunnel.PSObject.Properties['tcp_remote_addr']) {
         $remoteAddr = [string]$cfg.tunnel.tcp_remote_addr
     }
-    if (-not [string]::IsNullOrWhiteSpace($remoteAddr)) {
-        if ($remoteAddr -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}$') {
-            throw "tunnel.tcp_remote_addr не в виде host:port: нужен зарезервированный адрес ngrok, например 1.tcp.eu.ngrok.io:14332"
-        }
-        $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }
+    if ([string]::IsNullOrWhiteSpace($remoteAddr)) {
+        throw 'provisioning fault: tunnel.tcp_remote_addr не задан в конфигурации установки. Нужен зарезервированный адрес ngrok вида host:port; без него служба туннеля получила бы случайный адрес и удалённое управление площадкой потерялось бы после перезапуска. Конфигурация узла передаётся загрузчику параметром: bootstrap-fok.ps1 -ConfigPath <путь>'
     }
+    if ($remoteAddr -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}$') {
+        throw "tunnel.tcp_remote_addr не в виде host:port: нужен зарезервированный адрес ngrok, например 1.tcp.eu.ngrok.io:14332"
+    }
+    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
     # Право сторожу на перезапуск этой службы: Restart-Service идёт от perpl_svc,
     # а служба туннеля создаётся только здесь, поэтому права выдаются здесь, а не

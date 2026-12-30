@@ -101,6 +101,48 @@ Invoke-PerplStep -Name 'limit' -Body {
     }
     $result.params = $paramsPath
 
+    # 4a) The access rules file. Fail-closed now refuses every call when the file
+    #     is absent or corrupt, so the installer lays the file down instead of
+    #     leaving the limiter without one. The example starts in observation
+    #     (mode none): decisions are written, calls pass. Enforce is the owner's
+    #     separate documented step after the live window, not an installer
+    #     decision, because it needs real identities. An existing file is the
+    #     operator's and is never overwritten.
+    $policyPath = Join-Path $paramsDir 'access-policy.json'
+    if (Test-Path -LiteralPath $policyPath) {
+        $result.access_policy_created = $false
+    } else {
+        $policyExample = Join-Path $root 'config\limit-policy.example.json'
+        if (-not (Test-Path -LiteralPath $policyExample)) {
+            throw "limiter access policy example is absent: $policyExample. The package carries config\limit-policy.example.json."
+        }
+        Copy-Item -LiteralPath $policyExample -Destination $policyPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($policyPath)
+        $result.access_policy_created = $true
+    }
+    $result.access_policy = $policyPath
+
+    # 4b) The watchdog manifest. The limiter watchdog flow refuses the cycle when
+    #     the manifest is absent, so the installer lays it down once from the
+    #     package example instead of leaving the watchdog without its input. The
+    #     example starts with restore disabled: an automatic restore needs copies
+    #     proven by a live run in the last-good record, and a fresh install has
+    #     none, so enabling the right is the owner's step after a live proof, not
+    #     an installer decision. An existing manifest is the operator's.
+    $manPath = Join-Path $paramsDir 'limiter-watchdog-manifest.json'
+    if (Test-Path -LiteralPath $manPath) {
+        $result.watchdog_manifest_created = $false
+    } else {
+        $manExample = Join-Path $root 'config\limiter-watchdog-manifest.example.json'
+        if (-not (Test-Path -LiteralPath $manExample)) {
+            throw "limiter watchdog manifest example is absent: $manExample. The package carries config\limiter-watchdog-manifest.example.json."
+        }
+        Copy-Item -LiteralPath $manExample -Destination $manPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($manPath)
+        $result.watchdog_manifest_created = $true
+    }
+    $result.watchdog_manifest = $manPath
+
     # 5) The service: node.exe with the script path, restart on exit, logs under
     #    logs\ in the donor names.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
@@ -144,5 +186,58 @@ Invoke-PerplStep -Name 'limit' -Body {
     $answer = Wait-PerplHttpAnswer -Url $probe -TimeoutSec 120
     $result.readiness = $probe
     $result.readiness_status = $answer.code
+
+    # 7a) Closedness, proven live. A request without a token through the limiter
+    #     has to be refused: the limiter refuses with 403 by policy, the bridge
+    #     refuses with 401 by its token check. Any other answer, a 200 above all,
+    #     means the entry is open, and that is a defect of the step, not a policy
+    #     setting. This holds in observation mode too: the rules file exists and
+    #     the bridge still checks its token, so a pass-through answer is never
+    #     the expected one. Architecture decision of 30.12.2026: closedness is
+    #     proven by a refusal, not by one particular code.
+    $probeClosed = 'http://' + $bind + ':' + $port + '/mcp'
+    $closedCode = 0
+    try {
+        $null = Invoke-WebRequest -Uri $probeClosed -Method Post -Body '{"jsonrpc":"2.0","id":1,"method":"ping"}' -ContentType 'application/json' -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+        $closedCode = 200
+    } catch {
+        $resp = $_.Exception.Response
+        if ($resp -and $resp.StatusCode) { $closedCode = [int]$resp.StatusCode }
+    }
+    $result.closed_probe = $probeClosed
+    $result.closed_status = $closedCode
+    if ($closedCode -ne 401 -and $closedCode -ne 403) {
+        throw ("limiter entry is not closed: a request without a token answered $closedCode at $probeClosed instead of 401 or 403. A pass-through answer means the entry accepts callers without a token; the limiter refuses with 403 by policy and the bridge refuses with 401 by token, so neither code is a pass.")
+    }
+
+    # 8) The last-good reference of the limiter watchdog. The watchdog restores
+    #    the limiter from a separate copy kept in state\ops, not from the working
+    #    file: if the reference pointed at tools\mcp-limit.js, a damaged working
+    #    file would fail its own hash check and the restore would never happen
+    #    (yellow F, P33). The copy is taken from the installed limiter after the
+    #    live closedness proof above, so it is the first copy known to work, not a
+    #    copy that merely lies in the package, and the record carries the hash of
+    #    the copy itself. An existing record belongs to the operator and is never
+    #    overwritten; new files are rolled back with the other files of the step.
+    #    Both files are written without a BOM, because the watchdog reads the
+    #    record as UTF-8 JSON and a BOM breaks the parse.
+    $lastGoodPath = Join-Path $paramsDir 'limiter-last-good.json'
+    $lastGoodCopyDir = Join-Path $stateDir 'ops'
+    $lastGoodCopyPath = Join-Path $lastGoodCopyDir 'mcp-limit.last-good.js'
+    if (Test-Path -LiteralPath $lastGoodPath) {
+        $result.last_good_created = $false
+    } else {
+        New-Item -ItemType Directory -Path $lastGoodCopyDir -Force | Out-Null
+        Copy-Item -LiteralPath $limitScript -Destination $lastGoodCopyPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($lastGoodCopyPath)
+        $limitSha = (Get-FileHash -LiteralPath $lastGoodCopyPath -Algorithm SHA256).Hash
+        $lastGood = [ordered]@{ records = @([ordered]@{ source = 'state/ops/mcp-limit.last-good.js'; sha256 = $limitSha }) }
+        $lastGoodText = $lastGood | ConvertTo-Json -Depth 6
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($lastGoodPath, $lastGoodText, $utf8NoBom)
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($lastGoodPath)
+        $result.last_good_created = $true
+        $result.last_good_sha256 = $limitSha
+    }
     return $result
 }

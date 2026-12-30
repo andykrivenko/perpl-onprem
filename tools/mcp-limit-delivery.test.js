@@ -12,6 +12,18 @@ const { spawn } = require('child_process');
 
 const SCRIPT = path.join(__dirname, 'mcp-limit.js');
 
+// Правила доступа теперь обязательны: без файла ограничитель отказывает
+// (пункт П19). Этот тест проверяет не правила, поэтому даёт файл в режиме
+// наблюдения: решения пишутся в журнал, но вызов не блокируется.
+function nonePolicy(dir) {
+  const file = path.join(dir, 'access-policy.json');
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1, mode: 'none', identities: [], rules: [],
+    default: { allow: false, reason: 'наблюдение' }
+  }));
+  return file;
+}
+
 function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-limit-delivery-'));
 }
@@ -81,7 +93,7 @@ function start(port, upPort, dir) {
     LIMIT_ACCESS_JOURNAL: path.join(dir, 'access-decisions.jsonl'),
     // Файла политики нет намеренно: без него режим политики 'none', и мост не читает живую политику узла.
     // Переменную LIMIT_POLICY_MODE код не читает, поэтому её здесь нет.
-    LIMIT_POLICY: path.join(dir, 'no-access-policy.json')
+    LIMIT_POLICY: nonePolicy(dir)
   });
   const child = spawn(process.execPath, [SCRIPT], { env: env, stdio: 'ignore' });
   return child;

@@ -8,7 +8,7 @@
 
 1. Получить от ноутбука (доверенным каналом, НЕ по создаваемому SSH): `TargetHost`,
    `TargetPort` и отпечаток host key вида `SHA256:...`. Хост и порт выдаёт ngrok, и они
-   регион-зависимые (фактически был `2.tcp.eu.ngrok.io:24316`).
+   регион-зависимые (фактически был `<ngrok host>:<port>`).
 2. Запустить:
    ```
    powershell -NoProfile -ExecutionPolicy Bypass -File .\server\connect-laptop2.ps1 `

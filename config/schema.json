@@ -258,7 +258,7 @@
       "properties": {
         "tcp_remote_addr": {
           "type": "string",
-          "description": "Reserved TCP address in host:port form, for example 1.tcp.eu.ngrok.io:14332. The tunnel step rejects any other form, and the wrapper passes the address to the agent as --url tcp://<address>."
+          "description": "Reserved TCP address in host:port form, for example 1.tcp.eu.ngrok.io:14332. The address is delivered by the site configuration at deployment, so the public sample stays empty; the tunnel step rejects any other form, and the wrapper passes the address to the agent as --url tcp://<address>."
         }
       }
     },

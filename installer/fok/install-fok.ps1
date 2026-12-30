@@ -172,13 +172,37 @@ try {
         $bridgeEnvScope = 'Machine'
     }
     if ([string]::IsNullOrWhiteSpace($bridgeEnvValue)) {
-        Fail-BeforeStart ($storeError + '. Переменной ' + $bridgeTokenName + ' нет ни в окружении процесса, ни в машинном окружении: внесите секрет в хранилище узла через installer/secrets.py под учёткой установки либо задайте машинную переменную с этим именем')
+        Fail-BeforeStart ('Задайте машинную переменную ' + $bridgeTokenName + ' и запустите установку заново в новой сессии; шаг 07 перенесёт значение в хранилище узла')
     }
     # Значение не печатается и в журнал не идёт: шаг 07 положит его в хранилище.
     $bridgeSecretState = ('env-' + $bridgeEnvScope)
     $bridgeSecretSource = 'environment'
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ bridge_secret = $bridgeTokenName; present = $true; source = $bridgeSecretSource; readability = $bridgeSecretState }
+
+# 4b) Два внешних ключа проверяются до первого шага тем же порядком, что и секрет
+#    моста: хранилище узла, затем окружение процесса, затем машинное окружение.
+#    Отказ называет машинную переменную по имени: это единственный способ, которым
+#    владелец передаёт значение, а шаг 07 переносит его в хранилище узла.
+foreach ($extKey in @(
+    @{ name = [string]$cfg.secrets.deepseek_api_key; variable = 'DEEPSEEK_API_KEY' },
+    @{ name = [string]$cfg.secrets.ngrok_authtoken; variable = 'NGROK_AUTHTOKEN' }
+)) {
+    $extPresent = $true
+    try {
+        $null = Assert-PerplSecretReadable -Root $Root -Name $extKey.name
+    } catch {
+        $extPresent = $false
+        $extValue = [Environment]::GetEnvironmentVariable($extKey.variable, 'Process')
+        if ([string]::IsNullOrWhiteSpace($extValue)) {
+            $extValue = [Environment]::GetEnvironmentVariable($extKey.variable, 'Machine')
+        }
+        if ([string]::IsNullOrWhiteSpace($extValue)) {
+            Fail-BeforeStart ('Задайте машинную переменную ' + $extKey.variable + ' и запустите установку заново в новой сессии; шаг 07 перенесёт значение в хранилище узла')
+        }
+    }
+}
+Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ external_secrets_checked = @('DEEPSEEK_API_KEY', 'NGROK_AUTHTOKEN', $bridgeTokenName) }
 
 # 5) Замок служб стека (stack-services-lock.json) — справка о доноре, а не источник
 #    значений: цели установки берутся из конфигурации и живых проверок, а с замком
@@ -250,7 +274,7 @@ $modules = @(
     'modules\13-profile.ps1',
     'modules\90-acceptance.ps1',
     # Окно 8.2 идёт отдельным шагом после окна 8.1: тринадцать критериев
-    # живых проб (чек-лист acceptance-8.2-checklist.json, ревизия 8).
+    # живых проб (чек-лист acceptance-8.2-checklist.json, ревизия 10).
     'modules\91-acceptance-82.ps1'
 )
 

@@ -1,0 +1,951 @@
+{
+  "map": "module-map",
+  "version": "1.0.0",
+  "entries": [
+    {
+      "path": "bin/README.md",
+      "role": "документ",
+      "purpose": "Описание поставляемого двоичного компонента хранилища секретов."
+    },
+    {
+      "path": "bin/perpl-apply-keys.ps1",
+      "role": "установка",
+      "purpose": "Применение ключей узла и подготовка каталогов."
+    },
+    {
+      "path": "bin/prefect-run.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск команды Prefect с домашним каталогом узла."
+    },
+    {
+      "path": "bin/restore-bridge-stage2.ps1",
+      "role": "исполнение",
+      "purpose": "Возврат второй ступени моста из резервной копии."
+    },
+    {
+      "path": "bin/start-mcp-bridge.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск моста MCP через прокси с журналом."
+    },
+    {
+      "path": "bin/start-opencode-inner.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск движка OpenCode без обёртки хранилища."
+    },
+    {
+      "path": "bin/start-opencode.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск движка OpenCode со средой службы."
+    },
+    {
+      "path": "bin/start-prefect-schedules.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск расписаний Prefect."
+    },
+    {
+      "path": "bin/start-prefect-server.cmd",
+      "role": "исполнение",
+      "purpose": "Пуск постоянного сервера Prefect."
+    },
+    {
+      "path": "bootstrap/README-access.md",
+      "role": "документ",
+      "purpose": "Описание временного доступа к ноутбуку."
+    },
+    {
+      "path": "bootstrap/README.md",
+      "role": "документ",
+      "purpose": "Описание проекта начальной настройки узла."
+    },
+    {
+      "path": "bootstrap/bootstrap-access.ps1",
+      "role": "установка",
+      "purpose": "Настройка временного доступа SSH и SFTP к ноутбуку."
+    },
+    {
+      "path": "bootstrap/bootstrap.ps1",
+      "role": "установка",
+      "purpose": "Вход начальной настройки узла без заранее установленного Python."
+    },
+    {
+      "path": "bootstrap/generate-access-key.ps1",
+      "role": "установка",
+      "purpose": "Создание отдельной пары ключей доступа к ноутбуку."
+    },
+    {
+      "path": "catalog/agentsecrets-webinput/flow.py",
+      "role": "исполнение",
+      "purpose": "Локальная веб-форма ввода ключей владельцем, только loopback."
+    },
+    {
+      "path": "catalog/as-cli/flow.py",
+      "role": "исполнение",
+      "purpose": "Универсальный запуск CLI AgentSecrets на узле."
+    },
+    {
+      "path": "catalog/as-seed/flow.py",
+      "role": "исполнение",
+      "purpose": "Перенос секретов из файлов узла в хранилище AgentSecrets."
+    },
+    {
+      "path": "catalog/cred-scan/README.md",
+      "role": "документ",
+      "purpose": "Описание задачи поиска утечек секретов на узле."
+    },
+    {
+      "path": "catalog/cred-scan/cred_scan_ci.py",
+      "role": "контроль",
+      "purpose": "Ворота CI: поиск секретов в рабочем дереве репозитория."
+    },
+    {
+      "path": "catalog/cred-scan/cred_scan_scanners.py",
+      "role": "контроль",
+      "purpose": "Обвязка готовых сканеров секретов Gitleaks и TruffleHog."
+    },
+    {
+      "path": "catalog/cred-scan/flow.py",
+      "role": "исполнение",
+      "purpose": "Поиск утечек секретов в файлах узла."
+    },
+    {
+      "path": "catalog/perpl-asbackup-wire/flow.py",
+      "role": "исполнение",
+      "purpose": "Подключение резервного копирования AgentSecrets к расписанию."
+    },
+    {
+      "path": "catalog/perpl-asdoctor/flow.py",
+      "role": "исполнение",
+      "purpose": "Самовосстановление хранилища секретов без печати значений."
+    },
+    {
+      "path": "catalog/perpl-catalogguard/flow.py",
+      "role": "контроль",
+      "purpose": "Проверка каталога задач стека."
+    },
+    {
+      "path": "catalog/perpl-db-backup/flow.py",
+      "role": "исполнение",
+      "purpose": "Резервная копия базы хранилища AgentSecrets."
+    },
+    {
+      "path": "catalog/perpl-engsvc/flow.py",
+      "role": "исполнение",
+      "purpose": "Служба движка: настройка и состояние."
+    },
+    {
+      "path": "catalog/perpl-filehash/flow.py",
+      "role": "контроль",
+      "purpose": "Отпечатки файлов узла для сверки."
+    },
+    {
+      "path": "catalog/perpl-guardcheck/flow.py",
+      "role": "контроль",
+      "purpose": "Проверка сторожа стека."
+    },
+    {
+      "path": "catalog/perpl-heartbeat/flow.py",
+      "role": "исполнение",
+      "purpose": "Сердцебиение стека."
+    },
+    {
+      "path": "catalog/perpl-history-cleanup/flow.py",
+      "role": "исполнение",
+      "purpose": "Уборка истории прогонов Prefect."
+    },
+    {
+      "path": "catalog/perpl-installer/README.md",
+      "role": "документ",
+      "purpose": "Описание задачи установки на ноутбуке."
+    },
+    {
+      "path": "catalog/perpl-installer/flow.py",
+      "role": "установка",
+      "purpose": "Прогон фазы prefect при установке на ноутбуке."
+    },
+    {
+      "path": "catalog/perpl-installer/test_flow.py",
+      "role": "контроль",
+      "purpose": "Структурные проверки задачи установки."
+    },
+    {
+      "path": "catalog/perpl-key-probe/flow.py",
+      "role": "контроль",
+      "purpose": "Проверка ключей: хранилище против окружения."
+    },
+    {
+      "path": "catalog/perpl-limiter-watchdog/flow.py",
+      "role": "исполнение",
+      "purpose": "Сторож ограничителя моста."
+    },
+    {
+      "path": "catalog/perpl-limitstatus/flow.py",
+      "role": "контроль",
+      "purpose": "Состояние ограничителя и портов моста."
+    },
+    {
+      "path": "catalog/perpl-mirror/flow.py",
+      "role": "исполнение",
+      "purpose": "Зеркало документов стека на узле."
+    },
+    {
+      "path": "catalog/perpl-params-edit/flow.py",
+      "role": "исполнение",
+      "purpose": "Правка параметров стека."
+    },
+    {
+      "path": "catalog/perpl-params-validate/flow.py",
+      "role": "контроль",
+      "purpose": "Проверка параметров стека."
+    },
+    {
+      "path": "catalog/perpl-params-view/flow.py",
+      "role": "исполнение",
+      "purpose": "Витрина параметров стека только чтением."
+    },
+    {
+      "path": "catalog/perpl-preflight/flow.py",
+      "role": "контроль",
+      "purpose": "Предварительные проверки узла перед работами."
+    },
+    {
+      "path": "catalog/perpl-promote/flow.py",
+      "role": "исполнение",
+      "purpose": "Перевод подготовленной миграции ограничителя в живое применение."
+    },
+    {
+      "path": "catalog/perpl-public-probe/flow.py",
+      "role": "контроль",
+      "purpose": "Внешняя проба публичной точки с ноутбука."
+    },
+    {
+      "path": "catalog/perpl-refscan/flow.py",
+      "role": "контроль",
+      "purpose": "Поиск упоминаний по запросу в файлах узла."
+    },
+    {
+      "path": "catalog/perpl-session/flow.py",
+      "role": "исполнение",
+      "purpose": "Открытие, закрытие и аудит сессии агента."
+    },
+    {
+      "path": "catalog/perpl-staging/flow.py",
+      "role": "контроль",
+      "purpose": "Где упоминается STAGING в сценариях."
+    },
+    {
+      "path": "catalog/perpl-svclist/flow.py",
+      "role": "контроль",
+      "purpose": "Список служб стека на узле."
+    },
+    {
+      "path": "catalog/perpl-taskset/flow.py",
+      "role": "исполнение",
+      "purpose": "Настройки задач планировщика на узле."
+    },
+    {
+      "path": "installer/__init__.py",
+      "role": "установка",
+      "purpose": "Пакет переносимого установщика Perpl_onprem."
+    },
+    {
+      "path": "installer/__main__.py",
+      "role": "установка",
+      "purpose": "Запуск установщика как модуля Python."
+    },
+    {
+      "path": "installer/access.py",
+      "role": "установка",
+      "purpose": "Решения по доступу к ноутбуку при начальной настройке."
+    },
+    {
+      "path": "installer/cli.py",
+      "role": "установка",
+      "purpose": "Единая точка локального запуска установщика."
+    },
+    {
+      "path": "installer/fok/acceptance-8.2-checklist.md",
+      "role": "документ",
+      "purpose": "Чек-лист приёмки окна 8.2 на FOK."
+    },
+    {
+      "path": "installer/fok/bootstrap-fok.ps1",
+      "role": "установка",
+      "purpose": "Малый загрузчик, доставляемый на FOK."
+    },
+    {
+      "path": "installer/fok/config-validate.ps1",
+      "role": "контроль",
+      "purpose": "Загрузка и проверка конфигурации установщика FOK."
+    },
+    {
+      "path": "installer/fok/install-fok.ps1",
+      "role": "установка",
+      "purpose": "Оркестратор установки стека на FOK."
+    },
+    {
+      "path": "installer/fok/modules/00-inventory.ps1",
+      "role": "установка",
+      "purpose": "Инвентаризация площадки до установки."
+    },
+    {
+      "path": "installer/fok/modules/01-accounts.ps1",
+      "role": "установка",
+      "purpose": "Служебные учётные записи стека."
+    },
+    {
+      "path": "installer/fok/modules/02-python.ps1",
+      "role": "установка",
+      "purpose": "Базовый интерпретатор Python той же версии, что в прод-стеке."
+    },
+    {
+      "path": "installer/fok/modules/03-node.ps1",
+      "role": "установка",
+      "purpose": "Node.js для движка, распаковка в поставку."
+    },
+    {
+      "path": "installer/fok/modules/04-nssm.ps1",
+      "role": "установка",
+      "purpose": "Средство создания служб NSSM."
+    },
+    {
+      "path": "installer/fok/modules/05-ngrok.ps1",
+      "role": "установка",
+      "purpose": "Проверка и настройка уже установленного ngrok."
+    },
+    {
+      "path": "installer/fok/modules/06-agentsecrets.ps1",
+      "role": "установка",
+      "purpose": "Хранилище AgentSecrets: Postgres и Keychain."
+    },
+    {
+      "path": "installer/fok/modules/07-secrets.ps1",
+      "role": "установка",
+      "purpose": "Внутренние сгенерированные секреты стека."
+    },
+    {
+      "path": "installer/fok/modules/08-prefect.ps1",
+      "role": "установка",
+      "purpose": "Диспетчер Prefect и его работник."
+    },
+    {
+      "path": "installer/fok/modules/09-bridge.ps1",
+      "role": "установка",
+      "purpose": "Мост Perpl MCP как служба."
+    },
+    {
+      "path": "installer/fok/modules/09-engine.ps1",
+      "role": "установка",
+      "purpose": "Движок OpenCode как служба."
+    },
+    {
+      "path": "installer/fok/modules/09-limit.ps1",
+      "role": "установка",
+      "purpose": "Ограничитель частоты Perpl как служба."
+    },
+    {
+      "path": "installer/fok/modules/10-watchdogs.ps1",
+      "role": "установка",
+      "purpose": "Сторож стека FOK как служба."
+    },
+    {
+      "path": "installer/fok/modules/11-tunnel.ps1",
+      "role": "установка",
+      "purpose": "Две службы туннелей площадки."
+    },
+    {
+      "path": "installer/fok/modules/12-catalog.ps1",
+      "role": "установка",
+      "purpose": "Каталог задач, обёртки bin и инструменты tools на узле."
+    },
+    {
+      "path": "installer/fok/modules/13-profile.ps1",
+      "role": "установка",
+      "purpose": "Документ профиля узла."
+    },
+    {
+      "path": "installer/fok/modules/90-acceptance.ps1",
+      "role": "установка",
+      "purpose": "Приёмка установки FOK."
+    },
+    {
+      "path": "installer/fok/modules/91-acceptance-82.ps1",
+      "role": "установка",
+      "purpose": "Приёмка окна 8.2 на FOK."
+    },
+    {
+      "path": "installer/fok/run-bootstrap.cmd",
+      "role": "установка",
+      "purpose": "Пуск загрузчика установки на FOK."
+    },
+    {
+      "path": "installer/fok/stack-lock.ps1",
+      "role": "контроль",
+      "purpose": "Чтение и проверка замка служб стека."
+    },
+    {
+      "path": "installer/fok/uninstall-fok.ps1",
+      "role": "установка",
+      "purpose": "Полное снятие стека с FOK."
+    },
+    {
+      "path": "installer/layout.py",
+      "role": "установка",
+      "purpose": "Раскладка каталогов поставки, настроек, состояния и данных."
+    },
+    {
+      "path": "installer/manifest.py",
+      "role": "установка",
+      "purpose": "Манифест компонент с источниками и отпечатками."
+    },
+    {
+      "path": "installer/ngrok.py",
+      "role": "установка",
+      "purpose": "Решение о необязательном входе ngrok."
+    },
+    {
+      "path": "installer/package_build.py",
+      "role": "установка",
+      "purpose": "Сборка ZIP поставки с проверкой целостности и секретов."
+    },
+    {
+      "path": "installer/runner.py",
+      "role": "установка",
+      "purpose": "Конкретные и подставные исполнители команд установки."
+    },
+    {
+      "path": "installer/secrets.py",
+      "role": "установка",
+      "purpose": "Защищённый локальный ввод секретов установки."
+    },
+    {
+      "path": "installer/selftest.py",
+      "role": "контроль",
+      "purpose": "Синтетический набор проверок установщика без сети."
+    },
+    {
+      "path": "installer/state.py",
+      "role": "установка",
+      "purpose": "Состояние установки: журнал, повтор, возобновление и откат."
+    },
+    {
+      "path": "installer/steps.py",
+      "role": "установка",
+      "purpose": "Шаги установки и цикл прогона."
+    },
+    {
+      "path": "installer/verify.py",
+      "role": "контроль",
+      "purpose": "Проверка подлинности, версий и синтаксиса."
+    },
+    {
+      "path": "server/README.md",
+      "role": "документ",
+      "purpose": "Описание серверной части подключения к ноутбуку."
+    },
+    {
+      "path": "server/connect-laptop2.ps1",
+      "role": "исполнение",
+      "purpose": "Подключение к ноутбуку по туннелю с проверкой отпечатка узла."
+    },
+    {
+      "path": "tools/as_backup.ps1",
+      "role": "исполнение",
+      "purpose": "Резервная копия базы хранилища AgentSecrets и чистка старых копий по сроку хранения."
+    },
+    {
+      "path": "tools/as_init_pty.py",
+      "role": "установка",
+      "purpose": "Первичная настройка хранилища AgentSecrets через псевдотерминал."
+    },
+    {
+      "path": "tools/as_pty.py",
+      "role": "исполнение",
+      "purpose": "Запуск команд CLI AgentSecrets через псевдотерминал по описанию в файле."
+    },
+    {
+      "path": "tools/backup-db.ps1",
+      "role": "исполнение",
+      "purpose": "Резервная копия базы планировщика Prefect в каталог копий узла."
+    },
+    {
+      "path": "tools/boot-report.ps1",
+      "role": "контроль",
+      "purpose": "Отчёт о загрузке узла: когда после старта поднялись порты стека."
+    },
+    {
+      "path": "tools/bridge-plugin.js",
+      "role": "исполнение",
+      "purpose": "Правило вставки проверок плагина в живой вызов моста."
+    },
+    {
+      "path": "tools/bridge-plugin.test.js",
+      "role": "контроль",
+      "purpose": "Проверки правила вставки проверок плагина в вызов моста."
+    },
+    {
+      "path": "tools/bridge-policy.js",
+      "role": "исполнение",
+      "purpose": "Политика моста: личность по отпечатку токена и решение по инструменту, объекту и шагу процесса."
+    },
+    {
+      "path": "tools/bridge-policy.test.js",
+      "role": "контроль",
+      "purpose": "Проверки политики моста: допуск, отказ и журнал отказов."
+    },
+    {
+      "path": "tools/build-fok-package.ps1",
+      "role": "установка",
+      "purpose": "Сборка пакета установщика FOK в каталог поставки."
+    },
+    {
+      "path": "tools/call-event.js",
+      "role": "исполнение",
+      "purpose": "Запись одного вызова инструмента и журнал вызовов."
+    },
+    {
+      "path": "tools/call-event.test.js",
+      "role": "контроль",
+      "purpose": "Проверки записи вызова инструмента и журнала вызовов."
+    },
+    {
+      "path": "tools/caller-source.js",
+      "role": "исполнение",
+      "purpose": "Два поля журнала вызова: порт источника и признак запроса."
+    },
+    {
+      "path": "tools/caller-source.test.js",
+      "role": "контроль",
+      "purpose": "Проверки полей источника вызова."
+    },
+    {
+      "path": "tools/collect-stack-services-laptop2.ps1",
+      "role": "контроль",
+      "purpose": "Съём конфигураций служб стека laptop_2 только чтением."
+    },
+    {
+      "path": "tools/collect-versions-laptop2.ps1",
+      "role": "контроль",
+      "purpose": "Съём версий прод-стека laptop_2 только чтением."
+    },
+    {
+      "path": "tools/db-createdb-fix-v2.ps1",
+      "role": "установка",
+      "purpose": "Создание базы и ролей PostgreSQL узла, вторая версия исправления."
+    },
+    {
+      "path": "tools/db-roles-read.ps1",
+      "role": "контроль",
+      "purpose": "Чтение ролей и прав PostgreSQL узла."
+    },
+    {
+      "path": "tools/delivery-attempts.js",
+      "role": "исполнение",
+      "purpose": "Номера попыток доставки: один ключ доставки может прийти дважды."
+    },
+    {
+      "path": "tools/delivery-attempts.test.js",
+      "role": "контроль",
+      "purpose": "Проверки нумерации попыток доставки."
+    },
+    {
+      "path": "tools/delivery-fields.js",
+      "role": "исполнение",
+      "purpose": "Поля журнала доставки: ключ запроса и признак повтора."
+    },
+    {
+      "path": "tools/delivery-fields.test.js",
+      "role": "контроль",
+      "purpose": "Проверки полей журнала доставки."
+    },
+    {
+      "path": "tools/delivery-store.js",
+      "role": "исполнение",
+      "purpose": "Хранилище ключей доставки: повтор запроса не создаёт второй эффект."
+    },
+    {
+      "path": "tools/delivery-store.test.js",
+      "role": "контроль",
+      "purpose": "Проверки хранилища ключей доставки."
+    },
+    {
+      "path": "tools/doc-mirror.js",
+      "role": "исполнение",
+      "purpose": "Зеркала документов стека для пользователей при единственном каноническом документе."
+    },
+    {
+      "path": "tools/doc-mirror.test.js",
+      "role": "контроль",
+      "purpose": "Проверки зеркал документов."
+    },
+    {
+      "path": "tools/docs-registry-check-cli.js",
+      "role": "контроль",
+      "purpose": "Обёртка командной строки проверки реестра документов, ворота выпуска."
+    },
+    {
+      "path": "tools/docs-registry-check-cli.test.js",
+      "role": "контроль",
+      "purpose": "Проверки обёртки проверки реестра документов."
+    },
+    {
+      "path": "tools/docs-registry-check.js",
+      "role": "контроль",
+      "purpose": "Проверка реестра документов, оглавления, журнала изменений и связей."
+    },
+    {
+      "path": "tools/docs-registry-check.test.js",
+      "role": "контроль",
+      "purpose": "Проверки правил реестра документов."
+    },
+    {
+      "path": "tools/document-access-log.js",
+      "role": "исполнение",
+      "purpose": "Журнал доступа к документам."
+    },
+    {
+      "path": "tools/document-access-log.test.js",
+      "role": "контроль",
+      "purpose": "Проверки журнала доступа к документам."
+    },
+    {
+      "path": "tools/document-guard.js",
+      "role": "исполнение",
+      "purpose": "Допуск к чтению документа до открытия файла."
+    },
+    {
+      "path": "tools/document-guard.test.js",
+      "role": "контроль",
+      "purpose": "Проверки допуска к чтению документов."
+    },
+    {
+      "path": "tools/document-retention.js",
+      "role": "исполнение",
+      "purpose": "Решение об удалении или хранении документа по сроку."
+    },
+    {
+      "path": "tools/document-retention.test.js",
+      "role": "контроль",
+      "purpose": "Проверки решения о сроке хранения документов."
+    },
+    {
+      "path": "tools/drill-boot.ps1",
+      "role": "контроль",
+      "purpose": "Учебный прогон загрузки узла с проверкой публичной точки."
+    },
+    {
+      "path": "tools/drill-perpl-tunnel.ps1",
+      "role": "контроль",
+      "purpose": "Учебный прогон самовосстановления туннеля."
+    },
+    {
+      "path": "tools/gen-agentsecrets-hashes.py",
+      "role": "установка",
+      "purpose": "Отпечатки sha256 для требований agentsecrets при установке."
+    },
+    {
+      "path": "tools/gen-mcp-proxy-hashes.py",
+      "role": "установка",
+      "purpose": "Отпечатки sha256 для требований mcp-proxy при установке."
+    },
+    {
+      "path": "tools/gen-prefect-hashes.py",
+      "role": "установка",
+      "purpose": "Отпечатки sha256 для требований prefect при установке."
+    },
+    {
+      "path": "tools/install-ngrok-service.ps1",
+      "role": "установка",
+      "purpose": "Установка, снятие и отчёт состояния службы ngrok."
+    },
+    {
+      "path": "tools/install-perpl-services.ps1",
+      "role": "установка",
+      "purpose": "Создание служб стека Perpl через NSSM."
+    },
+    {
+      "path": "tools/install-watchdog.ps1",
+      "role": "установка",
+      "purpose": "Установка и снятие задачи сторожа стека."
+    },
+    {
+      "path": "tools/mcp-limit-delivery.test.js",
+      "role": "контроль",
+      "purpose": "Живая проверка полей журнала ограничителя на настоящем ограничителе."
+    },
+    {
+      "path": "tools/mcp-limit-policy-allow.test.js",
+      "role": "контроль",
+      "purpose": "Живая проверка политики допуска на настоящем ограничителе."
+    },
+    {
+      "path": "tools/mcp-limit-policy-content.test.js",
+      "role": "контроль",
+      "purpose": "Живая проверка политики на недоверенном содержимом."
+    },
+    {
+      "path": "tools/mcp-limit-policy-failclosed.test.js",
+      "role": "контроль",
+      "purpose": "Проверка отказа ограничителя при неясной политике."
+    },
+    {
+      "path": "tools/mcp-limit-policy-mode.test.js",
+      "role": "контроль",
+      "purpose": "Проверка недопустимого режима политики ограничителя."
+    },
+    {
+      "path": "tools/mcp-limit-policy-refusal.test.js",
+      "role": "контроль",
+      "purpose": "Живая проверка отказов политики ограничителя."
+    },
+    {
+      "path": "tools/mcp-limit-upstream.test.js",
+      "role": "контроль",
+      "purpose": "Живая проверка ограничителя при недоступном канале."
+    },
+    {
+      "path": "tools/mcp-limit.js",
+      "role": "исполнение",
+      "purpose": "Ограничитель вызовов моста: политика допуска, журнал доставки и отказы."
+    },
+    {
+      "path": "tools/module-map-cli.js",
+      "role": "контроль",
+      "purpose": "Обёртка командной строки карты модулей, ворота CI."
+    },
+    {
+      "path": "tools/module-map.js",
+      "role": "контроль",
+      "purpose": "Сборка карты модулей из перечня файлов и источника описаний, проверка карты."
+    },
+    {
+      "path": "tools/module-map.test.js",
+      "role": "контроль",
+      "purpose": "Проверки карты модулей: каждое правило карты падает при своём дефекте."
+    },
+    {
+      "path": "tools/narrow-rights.ps1",
+      "role": "установка",
+      "purpose": "Сужение прав по долгам D06, D33 и находкам чтения прав."
+    },
+    {
+      "path": "tools/ngrok-rollback.ps1",
+      "role": "исполнение",
+      "purpose": "Возврат настройки ngrok по таймеру при неудачном применении."
+    },
+    {
+      "path": "tools/ngrok-safe-apply4.ps1",
+      "role": "исполнение",
+      "purpose": "Безопасное применение настройки ngrok с проверкой и откатом."
+    },
+    {
+      "path": "tools/node-return-batch-fok.ps1",
+      "role": "исполнение",
+      "purpose": "Узловая очередь возврата канала управления на FOK."
+    },
+    {
+      "path": "tools/params-levels.js",
+      "role": "исполнение",
+      "purpose": "Уровни параметров: параметр принадлежит ровно одному уровню."
+    },
+    {
+      "path": "tools/params-levels.test.js",
+      "role": "контроль",
+      "purpose": "Проверки раскладки параметров по уровням."
+    },
+    {
+      "path": "tools/perpl-health-check.ps1",
+      "role": "контроль",
+      "purpose": "Живая проба каждого компонента стека."
+    },
+    {
+      "path": "tools/perpl-inspect-verify.ps1",
+      "role": "контроль",
+      "purpose": "Проверка INSPECT для стека Perpl_onprem."
+    },
+    {
+      "path": "tools/plugin-credits.js",
+      "role": "исполнение",
+      "purpose": "Разбор ответа сервера плагина: что вернулось и чем это считать."
+    },
+    {
+      "path": "tools/plugin-credits.test.js",
+      "role": "контроль",
+      "purpose": "Проверки разбора ответа сервера плагина."
+    },
+    {
+      "path": "tools/plugin-guard.js",
+      "role": "исполнение",
+      "purpose": "Проверка записи реестра плагинов и допуск плагина."
+    },
+    {
+      "path": "tools/plugin-guard.test.js",
+      "role": "контроль",
+      "purpose": "Проверки допуска плагинов."
+    },
+    {
+      "path": "tools/plugin-thread.js",
+      "role": "исполнение",
+      "purpose": "Привязка возврата вызова к беседе Perplexity."
+    },
+    {
+      "path": "tools/plugin-thread.test.js",
+      "role": "контроль",
+      "purpose": "Проверки привязки возврата к беседе."
+    },
+    {
+      "path": "tools/prefect-db-schema.py",
+      "role": "контроль",
+      "purpose": "Снимок схемы базы планировщика Prefect."
+    },
+    {
+      "path": "tools/prefect-deploy-heartbeat.py",
+      "role": "исполнение",
+      "purpose": "Сердцебиение развёртываний планировщика Prefect."
+    },
+    {
+      "path": "tools/prefect-deployments.py",
+      "role": "установка",
+      "purpose": "Манифест развёртываний и состояние постоянного сервера Prefect."
+    },
+    {
+      "path": "tools/prefect-schedules.py",
+      "role": "установка",
+      "purpose": "Расписания модулей стека на стороне Prefect."
+    },
+    {
+      "path": "tools/process-approval.js",
+      "role": "исполнение",
+      "purpose": "Три решения вокруг утверждённого запуска процесса."
+    },
+    {
+      "path": "tools/process-approval.test.js",
+      "role": "контроль",
+      "purpose": "Проверки решений утверждения и запуска процесса."
+    },
+    {
+      "path": "tools/process-step-guard.js",
+      "role": "исполнение",
+      "purpose": "Детерминированное правило шага процесса вне модели."
+    },
+    {
+      "path": "tools/process-step-guard.test.js",
+      "role": "контроль",
+      "purpose": "Проверки правила шага процесса."
+    },
+    {
+      "path": "tools/process-verify.js",
+      "role": "контроль",
+      "purpose": "Проверка описания процесса перед использованием."
+    },
+    {
+      "path": "tools/process-verify.test.js",
+      "role": "контроль",
+      "purpose": "Проверки проверки описания процесса."
+    },
+    {
+      "path": "tools/server-mode-power.ps1",
+      "role": "контроль",
+      "purpose": "Отчёт о режиме питания и доступности стека на сервере."
+    },
+    {
+      "path": "tools/session-counters.js",
+      "role": "исполнение",
+      "purpose": "Счётчики вызовов по сессии."
+    },
+    {
+      "path": "tools/session-counters.test.js",
+      "role": "контроль",
+      "purpose": "Проверки счётчиков сессии."
+    },
+    {
+      "path": "tools/session-map.js",
+      "role": "исполнение",
+      "purpose": "Соответствие внешнего идентификатора сессии внутреннему идентификатору движка."
+    },
+    {
+      "path": "tools/session-map.test.js",
+      "role": "контроль",
+      "purpose": "Проверки соответствия идентификаторов сессии."
+    },
+    {
+      "path": "tools/session-report.js",
+      "role": "исполнение",
+      "purpose": "Отчёт сессии по её вызовам."
+    },
+    {
+      "path": "tools/session-report.test.js",
+      "role": "контроль",
+      "purpose": "Проверки отчёта сессии."
+    },
+    {
+      "path": "tools/session-request.js",
+      "role": "исполнение",
+      "purpose": "Сторона запроса правила сессии: идентификатор сессии и запроса."
+    },
+    {
+      "path": "tools/session-request.test.js",
+      "role": "контроль",
+      "purpose": "Проверки стороны запроса правила сессии."
+    },
+    {
+      "path": "tools/shell-permission-log.js",
+      "role": "исполнение",
+      "purpose": "Запись решений по правам оболочки на стороне вызова."
+    },
+    {
+      "path": "tools/shell-permission-log.test.js",
+      "role": "контроль",
+      "purpose": "Проверки решений и журнала прав оболочки."
+    },
+    {
+      "path": "tools/stamp-lines.js",
+      "role": "исполнение",
+      "purpose": "Метка времени в начале каждой строки потока."
+    },
+    {
+      "path": "tools/stamp-lines.test.js",
+      "role": "контроль",
+      "purpose": "Проверки разметки строк потока временем."
+    },
+    {
+      "path": "tools/stand-run.js",
+      "role": "исполнение",
+      "purpose": "Прогон поведенческого стенда."
+    },
+    {
+      "path": "tools/stand-run.test.js",
+      "role": "контроль",
+      "purpose": "Проверки прогона стенда: серии, вердикт и счёт."
+    },
+    {
+      "path": "tools/stand-scenarios.js",
+      "role": "исполнение",
+      "purpose": "Набор сценариев поведенческого стенда как данные."
+    },
+    {
+      "path": "tools/start-ngrok-bridge-fok.ps1",
+      "role": "исполнение",
+      "purpose": "Обёртка службы туннеля публичного моста."
+    },
+    {
+      "path": "tools/start-ngrok-fok.ps1",
+      "role": "исполнение",
+      "purpose": "Обёртка службы туннеля perpl-ngrok-fok."
+    },
+    {
+      "path": "tools/validate-fok-config.ps1",
+      "role": "контроль",
+      "purpose": "Отдельная проверка конфигурации установщика FOK."
+    },
+    {
+      "path": "tools/watchdog-fok.ps1",
+      "role": "исполнение",
+      "purpose": "Сторож стека FOK."
+    },
+    {
+      "path": "tools/watchdog.ps1",
+      "role": "исполнение",
+      "purpose": "Сторож стека на узле: проверка компонентов и восстановление."
+    }
+  ]
+}

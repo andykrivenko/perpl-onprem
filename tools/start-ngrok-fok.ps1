@@ -20,15 +20,16 @@ if ([string]::IsNullOrWhiteSpace($token)) {
     exit 3
 }
 
-# Зарезервированный адрес туннеля необязателен: шаг 11 передаёт его в окружение
+# Зарезервированный адрес туннеля обязателен: шаг 11 передаёт его в окружение
 # службы из поля tunnel.tcp_remote_addr конфигурации установки (единый источник
-# истины). Переменной нет — поведение прежнее, адрес выдаёт ngrok при каждом
-# старте. Флаг --url в текущем агенте заменяет устаревший --remote-addr
-# (справка ngrok, раздел ngrok tcp).
+# истины). Переменной нет или она пуста — именованный отказ точки подготовки:
+# без адреса ngrok выдал бы случайный, и удалённое управление площадкой терялось
+# бы после каждого перезапуска службы (блокер E, П32). Флаг --url в текущем агенте
+# заменяет устаревший --remote-addr (справка ngrok, раздел ngrok tcp).
 $remoteAddr = [Environment]::GetEnvironmentVariable('NGROK_TCP_REMOTE_ADDR', 'Process')
 if ([string]::IsNullOrWhiteSpace($remoteAddr)) {
-    & $ngrok tcp 5985 --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
-} else {
-    & $ngrok tcp 5985 --url ("tcp://" + $remoteAddr) --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
+    Write-Output 'NGROK_TCP_REMOTE_ADDR_NOT_SET provisioning fault: зарезервированный адрес туннеля не задан; служба не запускается, чтобы не получить случайный адрес'
+    exit 4
 }
+& $ngrok tcp 5985 --url ("tcp://" + $remoteAddr) --log (Join-Path $root 'logs\ngrok-fok.log') --log-format logfmt
 exit $LASTEXITCODE

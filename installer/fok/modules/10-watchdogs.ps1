@@ -23,10 +23,14 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
     # идёт он от perpl_svc: без прав на объект службы управляющий вызов получает
     # отказ 5, и первый же рестарт по кулдауну пропал бы молча в журнале сторожа.
     # Находка аудита 30.12.2026 (пункт А): служба сторожа ставилась без этих прав.
-    # Список служб — ровно те, что сторож перезапускает по своему набору
-    # компонентов; туннель получает права в модуле 11, где его служба создаётся.
+    # Список служб — все, кого задевает перезапуск: Restart-Service -Force
+    # останавливает и зависимые службы, а perpl-engine держит perpl-bridge, через
+    # него perpl-prefect, perpl-worker, ngrok-bridge и perpl-limit. Находка
+    # аудита 30.12.2026 (блокер 3): прав на perpl-worker, ngrok-bridge и
+    # perpl-limit не выдавалось, и перезапуск по кулдауну отказал бы. Туннель
+    # perpl-ngrok-fok получает права в модуле 11, где его служба создаётся.
     $wdGranted = @()
-    foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect')) {
+    foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'ngrok-bridge', 'perpl-limit')) {
         $wdGranted += ($wdSvc + ':' + (Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'))
     }
 

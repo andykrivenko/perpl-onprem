@@ -1,8 +1,8 @@
 # FOK: регламент запуска установки (оператор)
 
-Версия 1.1.9. Дата: 2026-12-30. Владелец: стек Perpl_onprem.
+Версия 1.1.11. Дата: 2026-12-30. Владелец: стек Perpl_onprem.
 
-Источник решений: docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.22. Этот документ новых решений не вводит: в нём только то, что уже решено и лежит в репозитории. Где решения нет — это сказано прямо в разделе 8, домысливать нельзя.
+Источник решений: docs/perpl-etap8-ustanovshchik-fok.md версии 1.3.24. Этот документ новых решений не вводит: в нём только то, что уже решено и лежит в репозитории. Где решения нет — это сказано прямо в разделе 8, домысливать нельзя.
 
 ## 1. Место регламента
 
@@ -18,7 +18,23 @@
 
     powershell -ExecutionPolicy Bypass -File bootstrap-fok.ps1 -Root C:\Perpl_onprem
 
-Что делает загрузчик по коду: читает dist\bundle.lock.json из репозитория andykrivenko/perpl-onprem, скачивает пакет, сверяет размер и sha256, распаковывает в releases\installer\<первые 12 символов sha256> с подменой каталогов .new/.old, проверяет наличие install-fok.ps1, common.psm1 и не менее пяти модулей, запускает install-fok.ps1 с таймаутом два часа, печатает строку bootstrap: install-fok exit=<код> и завершается с тем же кодом.
+Конфигурация узла передаётся загрузчику параметром `-ConfigPath`:
+
+    powershell -ExecutionPolicy Bypass -File bootstrap-fok.ps1 -ConfigPath C:\Perpl_onprem\config\node.json
+
+Файл живёт на узле вне репозитория. Отсутствующий файл загрузчик отвергает кодом 2 до скачивания пакета: отказ по конфигурации не должен стоить полной загрузки. Без параметра установщик берёт `config\example.json` из пакета, где поле `tunnel.tcp_remote_addr` пустое, и шаг 11 отказывает именованной ошибкой точки подготовки (provisioning fault): без зарезервированного адреса служба туннеля получила бы случайный, и удалённое управление площадкой потерялось бы после перезапуска службы.
+
+Конфигурация узла — это не фрагмент из одного-двух полей, а полная копия `config\example.json` из пакета, в которой заполнено поле `tunnel.tcp_remote_addr`; остальные поля остаются как в образце. Схема `config/schema.json` требует восемь разделов верхнего уровня: `install_root`, `accounts`, `services`, `ports_check`, `artifacts`, `prefect`, `package`, `secrets`. Файл из двух полей валидатор отвергает: живой прогон `tools/validate-fok-config.ps1` по такому файлу вернул `RESULT red reason=config invalid: $.accounts (absent), $.artifacts (absent), $.package (absent), $.ports_check (absent), $.prefect (absent), $.secrets (absent), $.services (absent) - values are not guessed`. Заполняемый в копии фрагмент выглядит так, и это именно фрагмент копии, а не отдельный файл; адрес в примере не является живым адресом площадки:
+
+```json
+"tunnel": {
+  "tcp_remote_addr": "1.tcp.eu.ngrok.io:14332"
+}
+```
+
+Полный набор полей — `config/schema.json` и `config/example.json` в пакете. Порядок для владельца — `instructions/OWNER-STEPS.md`, шаг 1.
+
+Что делает загрузчик по коду: читает dist\bundle.lock.json из репозитория andykrivenko/perpl-onprem, скачивает пакет, сверяет размер и sha256, распаковывает в releases\installer\<первые 12 символов sha256> с подменой каталогов .new/.old, проверяет наличие install-fok.ps1, common.psm1 и не менее пяти модулей, запускает install-fok.ps1 (с параметром -ConfigPath, когда конфигурация узла задана) с таймаутом два часа, печатает строку bootstrap: install-fok exit=<код> и завершается с тем же кодом.
 
 ## 3. Секреты: ввода нет
 

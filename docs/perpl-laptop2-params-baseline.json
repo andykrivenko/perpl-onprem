@@ -176,7 +176,7 @@
   "engine_port": 4096,
   "bridge_port": 8099,
   "ngrok_web_addr": "127.0.0.1:4040",
-  "public_mcp_url": "https://dolly-stubbly-plated.ngrok-free.dev/mcp",
+  "public_mcp_url": "state/ops/fok-public-endpoint.txt (значение на узле)",
   "prefect_api_url": "http://127.0.0.1:4200/api",
   "webinput_host": "127.0.0.1",
   "webinput_port": 8702

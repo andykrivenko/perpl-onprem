@@ -5,7 +5,15 @@ function L([string]$m) { Add-Content -Path $log -Value ((Get-Date).ToString('yyy
 $cfg = Join-Path $Root 'state\ngrok-service.yml'
 $exe = Join-Path $Root 'releases\ngrok\ngrok.exe'
 $ua = 'perpl-watchdog/1.0'
-$url = 'https://dolly-stubbly-plated.ngrok-free.dev/mcp'
+function Get-PublicBase {
+  $p = (Join-Path $Root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 $bak = $null
 L 'START safe apply v4 hostfix'
 try {
@@ -45,7 +53,7 @@ try {
   $n += '    heartbeat_tolerance: 30s'
   $n += 'endpoints:'
   $n += '    - name: perpl-mcp'
-  $n += '      url: https://dolly-stubbly-plated.ngrok-free.dev'
+  $n += ('      url: ' + (Get-PublicBase))
   $n += '      traffic_policy_file: ' + $pol
   $n += '      upstream:'
   $n += '          url: http://127.0.0.1:8099'
@@ -66,14 +74,14 @@ try {
   L ('TUNNEL up=' + $up)
   if (-not $up) { throw 'tunnel did not come up' }
   $pc = 'none'; $realm = ''
-  try { $r = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 20 -UserAgent $ua; $pc = [int]$r.StatusCode } catch { if ($_.Exception.Response) { $pc = [int]$_.Exception.Response.StatusCode; $realm = [string]$_.Exception.Response.Headers['WWW-Authenticate'] } else { $pc = '-1' } }
+  try { $r = Invoke-WebRequest ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20 -UserAgent $ua; $pc = [int]$r.StatusCode } catch { if ($_.Exception.Response) { $pc = [int]$_.Exception.Response.StatusCode; $realm = [string]$_.Exception.Response.Headers['WWW-Authenticate'] } else { $pc = '-1' } }
   L ('PLAIN code=' + $pc + ' realm=' + $realm)
   if ($pc -ne 401) { throw 'plain probe not 401' }
   if ($realm -match 'mcp-proxy') { throw 'edge policy not effective' }
   $body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"apply-probe","version":"1"}}}'
   $mc = 'none'; $ok = $false
   try {
-    $r = Invoke-WebRequest $url -Method POST -UseBasicParsing -TimeoutSec 25 -UserAgent $ua -ContentType 'application/json' -Headers @{ Authorization = ('Bearer ' + $tok); Accept = 'application/json, text/event-stream' } -Body $body
+    $r = Invoke-WebRequest ((Get-PublicBase) + '/mcp') -Method POST -UseBasicParsing -TimeoutSec 25 -UserAgent $ua -ContentType 'application/json' -Headers @{ Authorization = ('Bearer ' + $tok); Accept = 'application/json, text/event-stream' } -Body $body
     $mc = [int]$r.StatusCode
     if ($r.Content -match 'jsonrpc') { $ok = $true }
   } catch { if ($_.Exception.Response) { $mc = [int]$_.Exception.Response.StatusCode } else { $mc = '-1' } }

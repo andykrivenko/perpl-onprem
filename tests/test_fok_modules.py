@@ -920,6 +920,38 @@ class TestConfigTreeReachesTheInstallRoot(unittest.TestCase):
         self.assertIn("config\\limit-params.example.json", t)
 
 
+class TestConfigOwnershipConflictDoesNotStopTheStep(unittest.TestCase):
+    """Пункт 8 P4E 30.12.2026: config\\opencode.jsonc переживает снятие установки,
+    12-catalog бросал общий конфликт каталога, и чужой файл останавливал шаг 12
+    раньше, чем вступали правила 09-engine. Отличие названо прямо, шаг не падает."""
+
+    def catalog(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+
+    def test_differing_config_is_named_and_left_untouched(self):
+        t = self.catalog()
+        self.assertIn("$cfgOwnState = 'existing_untouched'", t)
+        self.assertIn(
+            "Write-Host 'config\\opencode.jsonc существует и отличается от шаблона пакета — существующий не тронут; "
+            "движок читает C:\\ProgramData\\opencode\\opencode.jsonc (шаг 09-engine)'",
+            t,
+        )
+        self.assertIn("return @{ copied = $copied.Count;", t)
+        self.assertIn("config_own = $cfgOwnState", t)
+
+    def test_config_is_taken_out_of_conflicts_before_the_general_throw(self):
+        t = self.catalog()
+        cut = "$conflicts = @($conflicts | Where-Object { $_ -notmatch '(^|\\\\)opencode\\.jsonc$' })"
+        throw = 'throw "конфликт каталога: отличаются'
+        self.assertIn(cut, t)
+        self.assertIn(throw, t)
+        # исключение обязано стоять до общего отказа шага, иначе чужой файл
+        # по-прежнему валит 12-catalog
+        self.assertLess(t.index(cut), t.index(throw))
+        # одинаковый с шаблоном файл отличием не считается
+        self.assertIn("if ((Test-Path -LiteralPath $cfgOwnSrc) -and ((Get-PerplFileHash -Path $cfgOwnSrc) -eq (Get-PerplFileHash -Path $cfgOwnDst)))", t)
+
+
 class TestWatchdogRestartRights(unittest.TestCase):
     """Находка аудита 30.12.2026, пункт А: сторож перезапускает службы от perpl_svc,
     а прав на управление службой у этой учётки не было — Restart-Service вернул бы
@@ -941,8 +973,20 @@ class TestWatchdogRestartRights(unittest.TestCase):
         self.assertIn("if (-not $back.Contains($ace)) { throw", t)
 
     def test_every_watched_service_gets_the_right(self):
+        # Restart-Service -Force останавливает и зависимые службы: perpl-engine
+        # держит perpl-bridge, через него perpl-prefect, perpl-worker,
+        # ngrok-bridge и perpl-limit. Права нужны каждой (блокер 3, 30.12.2026).
         t = self.read("installer/fok/modules/10-watchdogs.ps1")
-        self.assertIn("foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect'))", t)
+        head = "foreach ($wdSvc in @("
+        self.assertIn(head, t)
+        body = t.split(head, 1)[1].split(")) {", 1)[0]
+        names = [s.strip().strip("'") for s in body.split(",")]
+        self.assertEqual(
+            names,
+            ["perpl-engine", "perpl-bridge", "perpl-prefect", "perpl-worker", "ngrok-bridge", "perpl-limit"],
+        )
+        for name in names:
+            self.assertIn("'" + name + "'", body)
         self.assertIn("Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'", t)
         self.assertIn("restart_rights = ($wdGranted -join ',')", t)
 
@@ -1671,6 +1715,26 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         else:
             # На POSIX DPAPI физически нет: проверяется наличие, не содержимое.
             secret_file.write_text("AAAA", encoding="ascii")
+        # Пункт 13 аудита 30.12.2026: предусловие проверяет все три ключа до
+        # первого шага, поэтому временное хранилище получает и их. Иначе живой
+        # прогон останавливался бы отказом раньше проверяемого сценария.
+        for extra in ("DEEPSEEK_API_KEY", "NGROK_AUTHTOKEN"):
+            extra_file = secrets_dir / (extra + ".bin")
+            if os.name == "nt":
+                seal_extra = (
+                    "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                    "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                    "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                    "[System.IO.File]::WriteAllText('" + str(extra_file) + "', [Convert]::ToBase64String($p))"
+                )
+                sealed_extra = subprocess.run(
+                    [pwsh, "-NoProfile", "-Command", seal_extra],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                )
+                if sealed_extra.returncode != 0:
+                    self.skipTest("DPAPI-блоб секрета не создан: " + (sealed_extra.stderr or "").strip())
+            else:
+                extra_file.write_text("AAAA", encoding="ascii")
         pkg = self.build_package(tmp, missing, root)
         journal_dir = tmp / "state"
         made = tmp / "made"
@@ -2130,7 +2194,10 @@ class TestBridgeSecretPrecondition(unittest.TestCase):
         self.assertIn("DataProtectionScope]::CurrentUser", t)
         self.assertIn("отсутствует в хранилище узла", t)
         self.assertIn("не читается под текущей учёткой", t)
-        self.assertIn("installer/secrets.py", t)
+        # Пункт 6 аудита 30.12.2026: сообщение не ссылается на файл, которого в
+        # пакете нет, и называет рабочую переменную.
+        self.assertIn("Задайте машинную переменную " + '" + $Name + "' + "", t)
+        self.assertNotIn("installer/secrets.py", t)
 
     def test_platform_without_dpapi_is_written_to_the_journal(self):
         """Невозможность проверки читаемости обязана быть видна в журнале.
@@ -2399,6 +2466,26 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
                 self.skipTest("DPAPI-блоб секрета не создан: " + (sealed.stderr or "").strip())
         else:
             secret.write_text("AAAA", encoding="ascii")
+        # Пункт 13 аудита 30.12.2026: предусловие проверяет все три ключа до
+        # первого шага, поэтому временное хранилище получает и их. Иначе живой
+        # прогон останавливался бы отказом раньше проверяемого сценария.
+        for extra in ("DEEPSEEK_API_KEY", "NGROK_AUTHTOKEN"):
+            extra_file = root / "state" / "secrets" / (extra + ".bin")
+            if os.name == "nt":
+                seal_extra = (
+                    "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                    "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                    "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                    "[System.IO.File]::WriteAllText('" + str(extra_file) + "', [Convert]::ToBase64String($p))"
+                )
+                sealed_extra = subprocess.run(
+                    [pwsh, "-NoProfile", "-Command", seal_extra],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                )
+                if sealed_extra.returncode != 0:
+                    self.skipTest("DPAPI-блоб секрета не создан: " + (sealed_extra.stderr or "").strip())
+            else:
+                extra_file.write_text("AAAA", encoding="ascii")
         pkg = self.build_resume_package(tmp, root)
         journal_dir = tmp / "state"
         made = tmp / "made"
@@ -2459,9 +2546,18 @@ class TestEngineModelKeyAndLiveness(unittest.TestCase):
         self.assertIn("cmd /c C:\\Perpl_onprem\\bin\\start-opencode-inner.cmd", t)
 
     def test_engine_proves_the_model_answer(self):
+        # Живая проба движка 2.6.4 (30.12.2026): /session отвечает 405, сессия
+        # открывается POST /api/session под базовой авторизацией, сообщение
+        # уходит в /prompt, ответ читается из списка сообщений. Прежние пути
+        # закрепляли неверный вызов.
         t = module_text("09-engine.ps1")
-        self.assertIn("$api + '/session'", t)
-        self.assertIn("'/session/' + $sid + '/message'", t)
+        self.assertIn("$api + '/api/session'", t)
+        self.assertIn("Invoke-RestMethod -Uri ($api + '/api/session') -Method Post -Headers $engineHeaders", t)
+        self.assertIn("'/api/session/' + $sid + '/prompt'", t)
+        self.assertIn("'/api/session/' + $sid + '/message'", t)
+        self.assertIn("Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'", t)
+        self.assertIn("'Basic ' + [Convert]::ToBase64String", t)
+        self.assertIn("$sid = [string]$session.data.id", t)
         self.assertIn("$result.model_alive = $true", t)
         self.assertIn("$result.model_state = 'answered'", t)
         self.assertIn("engine model did not answer", t)
@@ -2633,7 +2729,8 @@ class TestBootstrapLauncher(unittest.TestCase):
     Политика исполнения узла может запрещать .ps1, поэтому рядом с загрузчиком
     едет .cmd, который зовёт его с -NoProfile -ExecutionPolicy Bypass. Точка
     входа остаётся bootstrap-fok.ps1: самоперезапуск загрузчика отклонён, и
-    запускатор его не изображает.
+    запускатор его не изображает. В пакет запускатор не входит (пункт 5 P4E
+    30.12.2026): пакет не должен звать файл, доступный только из репозитория.
     """
 
     def setUp(self):
@@ -2649,9 +2746,12 @@ class TestBootstrapLauncher(unittest.TestCase):
             text,
         )
 
-    def test_launcher_is_part_of_the_package(self):
+    def test_launcher_is_not_part_of_the_package(self):
+        # Пункт 5 P4E 30.12.2026: запускатор звал bootstrap-fok.ps1, которого в
+        # пакете нет, — круг «пакет зовёт файл из репозитория». В пакет он больше
+        # не едет, точка входа — загрузчик из репозитория или сети.
         builder = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
-        self.assertIn("installer\\fok\\run-bootstrap.cmd'; dst = 'run-bootstrap.cmd'", builder)
+        self.assertNotIn("dst = 'run-bootstrap.cmd'", builder)
 
     def test_launcher_does_not_start_a_second_bootstrap(self):
         text = self.path.read_text(encoding="utf-8").lower()
@@ -2670,15 +2770,23 @@ class TestEngineTargetConfig(unittest.TestCase):
     def setUp(self):
         self.text = module_text("09-engine.ps1")
 
+    def test_target_is_the_path_the_engine_reads(self):
+        # Живой GET /api/config движка 2.6.4 (30.12.2026) называет
+        # C:\ProgramData\opencode\opencode.jsonc первым читаемым документом.
+        # Файл config\opencode.jsonc установки движок не читает, поэтому запрет
+        # shell там ничего не запрещал (блокер 2 P4E).
+        self.assertIn("$cfgDest = Join-Path $env:ProgramData 'opencode\\opencode.jsonc'", self.text)
+        self.assertNotIn("$cfgDest = Join-Path $root 'config\\opencode.jsonc'", self.text)
+
     def test_template_is_placed_when_absent(self):
-        self.assertIn("config\\opencode.jsonc", self.text)
-        self.assertIn("$cfgDest = Join-Path $root 'config\\opencode.jsonc'", self.text)
+        self.assertIn("$cfgDest = Join-Path $env:ProgramData 'opencode\\opencode.jsonc'", self.text)
+        self.assertIn("$cfgSrc = Join-Path $pkgDir 'config\\opencode.jsonc'", self.text)
         self.assertIn("Copy-Item -LiteralPath $cfgSrc -Destination $cfgDest -Force", self.text)
         self.assertIn("$result.opencode_config = 'written'", self.text)
 
     def test_existing_config_is_not_touched(self):
         self.assertIn("$result.opencode_config = 'present'", self.text)
-        block = self.text.split("$cfgDest = Join-Path $root 'config\\opencode.jsonc'", 1)[1]
+        block = self.text.split("$cfgDest = Join-Path $env:ProgramData 'opencode\\opencode.jsonc'", 1)[1]
         present = block.split("} else {", 1)[0]
         self.assertNotIn("Copy-Item", present)
         self.assertNotIn("Set-Content", present)

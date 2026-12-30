@@ -202,6 +202,19 @@ Invoke-PerplStep -Name 'bridge' -Body {
     $vars['MCP_PROXY_AUTH_TOKEN'] = $tokenValue
     $result.proxy_token_name = $tokenName
     $result.proxy_token_length = $tokenValue.Length
+
+    # 6b) Engine password: opencode-mcp 4.0.0 talks to the external engine under
+    #    basic auth, so the bridge needs the same OPENCODE_SERVER_PASSWORD that
+    #    step 07 created and the engine carries (audit item 17-2, 30.12.2026).
+    #    Without it the bridge starts and every call gets 401 from the engine.
+    #    Report: length only, never the value.
+    $serverPw = Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'
+    if ([string]::IsNullOrWhiteSpace([string]$serverPw)) {
+        throw 'секрет OPENCODE_SERVER_PASSWORD отсутствует в хранилище: без него мост поднимается, но каждый вызов движка получает 401, поэтому шаг останавливается. Пароль создаёт шаг 07'
+    }
+    $vars['OPENCODE_SERVER_PASSWORD'] = [string]$serverPw
+    $result.server_password_state = 'store'
+    $result.server_password_length = ([string]$serverPw).Length
     $result.environment_records = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $name -Variables $vars).total
     $result.proxy_port_env = $portVar
     $result.proxy_port = $port

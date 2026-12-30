@@ -10,7 +10,15 @@ $log = Join-Path $logDir 'watchdog.log'
 $evFile = Join-Path $stateDir 'watchdog-events.log'
 $pubFile = Join-Path $stateDir 'watchdog-public.txt'
 $zeroFile = Join-Path $stateDir 'watchdog-ngrok-zero.txt'
-$publicUrl = 'https://dolly-stubbly-plated.ngrok-free.dev/mcp'
+function Get-PublicBase {
+  $p = (Join-Path $root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 
 if ((Test-Path $log) -and ((Get-Item $log).Length -gt 5MB)) { Move-Item $log ($log + '.1') -Force }
 
@@ -145,7 +153,7 @@ if ($pf -ge 1) { $probeMin = 2 }
 if (((Get-Date) - $lastPub).TotalMinutes -ge $probeMin) {
     $code = 0
     try {
-        $r = Invoke-WebRequest -Uri $publicUrl -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-watchdog/1.0'
+        $r = Invoke-WebRequest -Uri ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-watchdog/1.0'
         $code = [int]$r.StatusCode
     } catch {
         if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } else { $code = -1 }

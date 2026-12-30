@@ -72,7 +72,12 @@ class TestStep07ReadsMachineEnvironment(unittest.TestCase):
     def test_the_value_is_never_printed_or_written_to_the_environment(self):
         t = external_block(module07_text())
         self.assertNotIn("Write-Host", t)
-        self.assertNotIn("SetEnvironmentVariable", t, "шаг не пишет машинное окружение сам")
+        # Слово архитектора 30.12.2026, пункт 11: шаг не пишет машинное
+        # окружение значениями, но снимает переменную, когда значение уже лежит
+        # в хранилище узла. Разрешено только снятие.
+        for line in t.splitlines():
+            if "SetEnvironmentVariable" in line:
+                self.assertIn("$null", line, "разрешено только снятие машинной переменной: " + line)
         self.assertEqual(t.count("$value.Length"), 1, "в отчёт идёт только длина значения")
 
     def test_module_stays_pure_ascii_without_bom(self):
@@ -98,12 +103,12 @@ class TestBridgeSecretPreconditionAcceptsTheVariable(unittest.TestCase):
         self.assertIn("$bridgeSecretState = ('env-' + $bridgeEnvScope)", t)
         self.assertIn("$bridgeSecretSource = 'environment'", t)
 
-    def test_refusal_speaks_about_both_paths(self):
+    def test_refusal_names_the_machine_variable(self):
+        # Пункт 13 аудита 30.12.2026: отказ называет переменную и следующий шаг,
+        # и не ссылается на файл, которого в пакете нет.
         t = installer_text()
-        self.assertIn("нет ни в окружении процесса, ни в машинном окружении", t)
-        self.assertIn("$bridgeTokenName", t.split("нет ни в окружении процесса")[0][-200:])
-        self.assertIn("installer/secrets.py", t)
-        self.assertIn("задайте машинную переменную с этим именем", t)
+        self.assertIn("Задайте машинную переменную " + "' + " + "$bridgeTokenName" + " + '" + " и запустите установку заново в новой сессии; шаг 07 перенесёт значение в хранилище узла", t)
+        self.assertNotIn("installer/secrets.py", t, "сообщение не ссылается на отсутствующий в пакете файл")
 
     def test_the_journal_carries_the_source_but_never_the_value(self):
         t = installer_text()
@@ -159,3 +164,53 @@ class TestInventorySectionDescribesMachineVariables(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStoreWinsAndMachineVariableIsRemoved(unittest.TestCase):
+    """Пункты 11 и 12 аудита 30.12.2026: приоритет хранилища и снятие переменной.
+
+    Пункт 12: повторный запуск со старой машинной переменной перезаписывал более
+    новое значение хранилища, потому что шаг писал значение, не глядя на
+    хранилище. Теперь хранилище проверяется первым, и при непустом значении
+    машинная переменная не читается вовсе — значит, перезаписать нечем.
+
+    Пункт 11: после записи в хранилище и обратного чтения машинная переменная
+    снимается, иначе открытое значение видно всем процессам узла.
+    """
+
+    def test_store_value_is_read_before_any_environment_value(self):
+        t = external_block(module07_text())
+        store = t.index("$existing = Read-PerplSecretValue -Name $secretName")
+        process = t.index("[Environment]::GetEnvironmentVariable($m.variable, 'Process')")
+        self.assertLess(store, process, "хранилище проверяется до переменных окружения")
+        between = t[store:process]
+        self.assertIn("$externalSources += ($secretName + ':store')", between)
+        self.assertIn("continue", between, "при значении в хранилище переменная не читается")
+
+    def test_the_kept_value_is_reported_by_name_and_length_only(self):
+        full = module07_text()
+        self.assertIn("$externalKept += ($secretName + ':' + ([string]$existing).Length)", full)
+        self.assertIn("$result.external_kept = $externalKept", full)
+
+    def test_written_secret_is_read_back_from_the_store(self):
+        t = external_block(module07_text())
+        write = t.index("Write-PerplSecretValue -Name $secretName -Value $value")
+        back = t.index("$back = Read-PerplSecretValue -Name $secretName")
+        self.assertLess(write, back, "после записи значение читается обратно")
+        self.assertIn("did not read back from the node store after write", t)
+
+    def test_machine_variable_is_removed_only_when_the_store_returns_a_value(self):
+        t = external_block(module07_text())
+        removal = t.index("[Environment]::SetEnvironmentVariable($m.variable, $null, 'Machine')")
+        check = t.index("if ([string]::IsNullOrWhiteSpace([string](Read-PerplSecretValue -Name ([string]$propM.Value)))) { continue }")
+        self.assertLess(check, removal, "снятие идёт только после успешного чтения из хранилища")
+        self.assertIn("$removedMachine += $m.variable", t)
+        full = module07_text()
+        self.assertIn("$result.external_removed_machine = $removedMachine", full)
+
+    def test_acceptance_reads_the_bridge_token_from_the_store(self):
+        # Приёмка W82-08 обязана работать после снятия машинной переменной:
+        # значение берётся из хранилища узла, а не из окружения.
+        acceptance = (ROOT / "installer" / "fok" / "modules" / "91-acceptance-82.ps1").read_text(encoding="utf-8-sig")
+        block = acceptance[acceptance.index("W82-08"):]
+        self.assertIn("Read-PerplSecretValue", block, "приёмка берёт токен из хранилища узла")

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "mode": "none",
+  "identities": [],
+  "rules": [],
+  "default": {
+    "allow": false,
+    "reason": "правила не заполнены: решения пишутся, вызовы проходят"
+  }
+}

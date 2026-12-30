@@ -1,4 +1,7 @@
-import os, json, time, calendar, hashlib, shutil, subprocess, urllib.request, urllib.error, contextlib
+import os, json, time, calendar, hashlib, shutil, subprocess, urllib.request, urllib.error, contextlib, threading
+# Имена взяты напрямую: имя http в этом файле занято функцией сетевого вызова,
+# и обращение http.server внутри модуля попадало бы в неё.
+from http.server import BaseHTTPRequestHandler as _BaseHandler, HTTPServer as _HTTPServer
 from prefect import flow
 ROOT = "C:/Perpl_onprem"
 MAN = ROOT + "/state/params/limiter-watchdog-manifest.json"
@@ -91,6 +94,95 @@ def http(method, url, body=None, timeout=4, ua="perpl-watchdog-1"):
 def syntax(p):
     r = subprocess.run(NODE + " --check " + p, shell=True, capture_output=True)
     return r.returncode
+def closed_ok(mode, fault, code, body):
+    """Закрыт ли вход запросом без токена в этом режиме правил.
+
+    Поручение архитектора 30.12.2026, пункт П30. Режим берётся из health
+    ограничителя (поля policy_mode и policy_fault), а не угадывается по коду
+    ответа: одна и та же цифра значит разное в разных режимах.
+
+    1. Режим none (наблюдение): закрытость даёт отказ вообще — 401 от моста или
+       403 от ограничителя. В наблюдении решения пишутся, но не применяются,
+       поэтому отказ приходит от моста.
+    2. Режим enforce и любой отказ правил (policy_fault): строго 403 с кодом
+       -32003, отказ самого ограничителя. Мягкий ответ в этих режимах значит,
+       что закрытость потеряна.
+    3. Незнакомый режим без отказа правил — красный: классифицировать его
+       нельзя, а тихое «наверное, наблюдение» пропустило бы открытый вход.
+
+    Возвращается пара (годен, пояснение). Пояснение идёт в журнал и в текст
+    отказа, чтобы разбор не гадал по одному коду ответа.
+    """
+    deny = (code == 403) and ("-32003" in str(body))
+    tag = str(mode)
+    if fault:
+        tag = tag + "/" + str(fault)
+    if fault or str(mode) == "enforce":
+        return deny, tag + " deny" if deny else tag + " not_closed"
+    if str(mode) == "none":
+        ok = code in (401, 403)
+        return ok, "none " + str(code) + ("" if ok else " not_closed")
+    return False, tag + " mode_unknown " + str(code)
+class StubUpstream:
+    """Заглушка моста на тестовом порту: отвечает 401 на любой запрос.
+
+    Нужна потому, что в режиме наблюдения ограничитель не отказывает сам:
+    отказ приходит от моста. Без заглушки тестовый порт в режиме none видел бы
+    ошибку соединения и объявлял бы закрытость непроверенной, хотя причина —
+    отсутствие моста на стенде, а не открытый вход.
+    """
+    def __init__(self, port):
+        self.port = port
+        self.httpd = None
+        self.thread = None
+    def __enter__(self):
+        def refuse(h, *a):
+            # Отказ заглушки — тот же, что даёт мост без токена: 401.
+            try:
+                h.send_response(401)
+                h.send_header("Content-Type", "application/json")
+                h.end_headers()
+                h.wfile.write(b'{"error":"stub bridge requires token"}')
+            except Exception:
+                pass
+        handler = type("H", (_BaseHandler,), {
+            "do_POST": refuse,
+            "do_GET": refuse,
+            "log_message": lambda *a, **k: None,
+        })
+        try:
+            self.httpd = _HTTPServer(("127.0.0.1", self.port), handler)
+        except OSError:
+            # Порт занят — значит на нём уже кто-то слушает, и на живом узле это
+            # настоящий мост. Заглушка тогда не нужна и не должна мешать пробе.
+            self.httpd = None
+            return self
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+    def __exit__(self, *a):
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+        return False
+def health_mode(body):
+    """Режим правил и отказ правил из тела health.
+
+    Пустая строка означает «поля нет»: это не то же самое, что режим none.
+    Отсутствие поля не превращается в наблюдение — иначе опечатка или старая
+    версия ограничителя выглядели бы разрешённым режимом.
+    """
+    try:
+        d = json.loads(body)
+    except Exception:
+        return "", ""
+    if not isinstance(d, dict):
+        return "", ""
+    mode = d.get("policy_mode")
+    fault = d.get("policy_fault")
+    return ("" if mode is None else str(mode)), ("" if fault is None else str(fault))
 def testport(src):
     try:
         pol = json.loads(open(POL, "r", encoding="utf-8").read())
@@ -106,33 +198,50 @@ def testport(src):
     env["LIMIT_POLICY"] = TPOL
     env["LIMIT_ACCESS_JOURNAL"] = TACC
     env["LIMIT_MARK_JOURNAL"] = TACC
-    pr = subprocess.Popen([NODE, src], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    up = False
-    for i in range(20):
-        time.sleep(0.5)
-        c, b = http("GET", "http://127.0.0.1:8098/__limit/health", None, 2)
-        if c == 200:
-            up = True
-            break
-    if not up:
-        pr.terminate()
-        return False, "not_started"
-    c1, b1 = http("GET", "http://127.0.0.1:8098/__limit/health", None, 3)
-    c2, b2 = http("POST", "http://127.0.0.1:8098/mcp", PING, 4)
-    okh = (c1 == 200)
-    okd = (c2 == 403 and "-32003" in b2)
-    pr.terminate()
+    # Заглушка моста на тестовом порту: в режиме наблюдения ограничитель не
+    # отказывает сам, отказ приходит от моста. Если порт занят настоящим мостом,
+    # заглушка не поднимается и проба идёт с живым мостом.
+    stub = StubUpstream(8100)
+    stub.__enter__()
+    pr = None
     try:
-        pr.wait(timeout=8)
-    except Exception:
-        pass
-    return (okh and okd), "health=" + str(c1) + " deny=" + str(c2)
+        pr = subprocess.Popen([NODE, src], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        up = False
+        for i in range(20):
+            time.sleep(0.5)
+            c, b = http("GET", "http://127.0.0.1:8098/__limit/health", None, 2)
+            if c == 200:
+                up = True
+                break
+        if not up:
+            return False, "not_started"
+        c1, b1 = http("GET", "http://127.0.0.1:8098/__limit/health", None, 3)
+        pmode, pfault = health_mode(b1)
+        c2, b2 = http("POST", "http://127.0.0.1:8098/mcp", PING, 4)
+        okh = (c1 == 200)
+        okd, dnote = closed_ok(pmode, pfault, c2, b2)
+        return (okh and okd), "health=" + str(c1) + " deny=" + str(c2) + " mode=" + (pmode or "-") + " " + dnote
+    finally:
+        if pr is not None:
+            pr.terminate()
+            try:
+                pr.wait(timeout=8)
+            except Exception:
+                pass
+        stub.__exit__()
 def pick_copy(lg):
     for r in reversed(lg.get("records", [])):
         src = ROOT + "/" + str(r.get("source"))
         if os.path.isfile(src) and sha(src) == str(r.get("sha256")):
             return src, r
     return None, None
+def nssm_restart():
+    # Результат перезапуска проверяется: NSSM отдаёт ненулевой код, когда служба
+    # не перезапустилась, и молчаливый пропуск оставил бы ограничитель на старом
+    # файле либо на новом без живой проверки. Находка аудита 30.12.2026.
+    p = subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+    out = (p.stdout or b"") + (p.stderr or b"")
+    return p.returncode, out.decode("utf-8", "replace").strip()
 def do_restore(dry, stamp):
     lg = json.loads(open(LG, "r", encoding="utf-8").read())
     src, rec = pick_copy(lg)
@@ -160,7 +269,10 @@ def do_restore(dry, stamp):
     if syntax(LIVE) != 0:
         shutil.copy2(bak, LIVE)
         return "syntax_fail_reverted", os.path.basename(bak)
-    subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+    rc, nout = nssm_restart()
+    if rc != 0:
+        shutil.copy2(bak, LIVE)
+        return "restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
     d = None
     for i in range(12):
         time.sleep(1)
@@ -173,15 +285,54 @@ def do_restore(dry, stamp):
                 pass
     ua = "perpl-wdrestore-" + stamp
     c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 5, ua)
-    good = (d is not None) and (d.get("ok") is True) and (c2 == 403) and ("-32003" in b2)
+    # Та же режимная проверка, что в цикле и в тестовом порту: после возврата
+    # файла вход обязан быть закрыт так, как требует режим правил, а не так, как
+    # случайно совпал код ответа.
+    dmode = str(d.get("policy_mode") or "") if d is not None else ""
+    dfault = str(d.get("policy_fault") or "") if d is not None else ""
+    closed, dnote = closed_ok(dmode, dfault, c2, b2)
+    good = (d is not None) and (d.get("ok") is True) and closed
     if not good:
         shutil.copy2(bak, LIVE)
-        subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
-        return "restore_failed_reverted", os.path.basename(bak)
+        rc, nout = nssm_restart()
+        if rc != 0:
+            return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout + " " + dnote)[:200]
+        return "restore_failed_reverted", (os.path.basename(bak) + " " + dnote)[:200]
     subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
     return "restore_applied", os.path.basename(src)
+def read_doc(path, what):
+    """Прочитать документ цикла с проверкой наличия и разбора.
+
+    Возвращает пару: документ и пустую строку либо причину отказа вида
+    manifest_missing, manifest_unreadable, last_good_missing,
+    last_good_unreadable. Причина машинная, а не текст трейса: по ней
+    разбирают журнал и доклад, не гадая по стеку.
+
+    Живой повод 30.12.2026: и манифест, и эталон читались без проверки, и
+    пропажа любого из них давала трейс вместо названного отказа. Манифест
+    кладёт установка, поэтому его отсутствие — отказ развёртывания, а не
+    свойство цикла.
+    """
+    if not os.path.isfile(path):
+        return None, what + "_missing"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.loads(f.read())
+    except Exception:
+        return None, what + "_unreadable"
+    if not isinstance(doc, dict):
+        return None, what + "_unreadable"
+    return doc, ""
+
+
 def _run_cycle():
-    man = json.loads(open(MAN, "r", encoding="utf-8").read())
+    man, man_err = read_doc(MAN, "manifest")
+    if man_err:
+        # Красный отказ с явным текстом вместо трейса: без манифеста цикл не
+        # начинается, и владельцу нужен код отказа и путь, а не стек.
+        reason = man_err + ": " + MAN
+        print("RESULT fail " + man_err)
+        raise RuntimeError("limiter watchdog refused: " + reason + ". Манифест создаётся установкой, модуль 09-limit, по шаблону config/limiter-watchdog-manifest.example.json.")
     st = {"consecutive": 0, "cycles": 0, "restores": []}
     if os.path.isfile(STF):
         try:
@@ -193,24 +344,45 @@ def _run_cycle():
     c1, b1 = http("GET", "http://127.0.0.1:8099/__limit/health", None, 4)
     h_ok = False
     mode = ""
+    pmode = ""
+    pfault = ""
     if c1 == 200:
         try:
             d = json.loads(b1)
             h_ok = (d.get("ok") is True) and ("mode" in d) and ("policy_mode" in d)
             mode = str(d.get("mode"))
+            pmode, pfault = health_mode(b1)
         except Exception:
             h_ok = False
     checks.append({"id": "health", "status": c1, "ok": h_ok})
     if not h_ok:
         ok = False
+    # Отказ правил — отказ цикла сам по себе, независимо от кодов ответов:
+    # испорченный файл правил или незнакомый режим не должны прятаться за
+    # цифрами, которые в этом режиме совпали случайно (пункт П30).
+    pf_ok = (pfault == "")
+    checks.append({"id": "policy_fault", "status": pfault, "ok": pf_ok})
+    if not pf_ok:
+        ok = False
+    # Режимная проверка закрытости: в наблюдении закрытость даёт отказ вообще
+    # (401 от моста или 403 от ограничителя), в проверке и при отказе правил —
+    # строго 403 с кодом -32003.
     c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 4)
-    d_ok = (c2 == 403) and ("-32003" in b2)
-    checks.append({"id": "deny_path", "status": c2, "ok": d_ok})
+    d_ok, d_note = closed_ok(pmode, pfault, c2, b2)
+    checks.append({"id": "deny_path", "status": c2, "ok": d_ok, "mode": pmode, "note": d_note})
     if not d_ok:
         ok = False
     lsha = sha(LIVE)
-    lg = json.loads(open(LG, "r", encoding="utf-8").read())
-    match = any(str(r.get("sha256")) == lsha for r in lg.get("records", []))
+    lg, lg_err = read_doc(LG, "last_good")
+    if lg_err:
+        # Первый цикл после установки: эталона ещё нет. Это состояние, а не
+        # отказ: сверка помечается несостоявшейся, запись журнала и состояния
+        # остаются, чтобы отсутствие эталона было видно в наблюдении.
+        match = False
+        match_note = lg_err + ": эталона ещё нет"
+    else:
+        match = any(str(r.get("sha256")) == lsha for r in lg.get("records", []))
+        match_note = "" if match else "live_sha_not_in_last_good"
     st["consecutive"] = 0 if ok else int(st.get("consecutive", 0)) + 1
     st["cycles"] = int(st.get("cycles", 0)) + 1
     ts = now_s()
@@ -239,12 +411,17 @@ def _run_cycle():
     st["last_ts"] = ts
     st["last_status"] = "ok" if ok else "fail"
     st["last_live_sha"] = lsha
-    rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
+    rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "last_good_note": match_note, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
     with open(JRN, "a", encoding="utf-8", newline="") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
     write_state_json(STF, st)
     print("WD cycle=" + str(st["cycles"]) + " status=" + rec["status"] + " consec=" + str(st["consecutive"]) + " match=" + str(match) + " action=" + action + " restore_enabled=" + str(rec["restore_enabled"]) + " dry=" + str(rec["dryrun"]))
     print("RESULT " + ("ok" if ok else "fail"))
+    if not ok:
+        # Красный цикл обязан быть падением прогона в Prefect, а не только
+        # строкой в журнале: иначе сторож молча копит отказы, а расписание
+        # остаётся зелёным. Строка RESULT остаётся для журнала и разбора.
+        raise RuntimeError("limiter watchdog cycle failed: " + " ".join([str(c.get("id")) + "=" + str(c.get("status")) for c in checks]))
 @flow
 def perpl_limiter_watchdog():
     """Один цикл сторожа под блокировкой: наложившиеся запуски не теряют счётчики."""

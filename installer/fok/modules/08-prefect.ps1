@@ -367,6 +367,62 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $result.readiness = $probe
     $result.readiness_status = 401
 
+    # 7b) Scheduler database schema, read from the database file and not from
+    #     the service answer. Prefect creates its own schema at start, which is
+    #     why no separate migration step is added here (principle 12 of KONTUR:
+    #     an existing mechanism counts as execution): prefect\server\api\
+    #     server.py lines 1038-1044 call run_migrations while the setting is on,
+    #     prefect\settings\models\server\database.py lines 253-261 default
+    #     migrate_on_start to true, prefect\server\database\interface.py lines
+    #     75-77 make create_db run the Alembic upgrade. This step proves the
+    #     result. A service that answers 401 proves that the dispatcher is up and
+    #     that auth is on; it proves nothing about the tables. An empty base or a
+    #     half-migrated one answers the same way, and the first deployment then
+    #     writes into a schema that is not there.
+    $dbProbe = Join-Path $root 'tools\prefect-db-schema.py'
+    if (-not (Test-Path -LiteralPath $dbProbe)) {
+        throw "scheduler database probe is absent: $dbProbe. The package carries tools\prefect-db-schema.py; without it the scheduler schema cannot be proven."
+    }
+    $prefectPy = Join-Path $root 'releases\prefect-venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $prefectPy)) {
+        throw "prefect interpreter is absent: $prefectPy. Module 08 builds the venv earlier; its absence at this step is a wrong step order."
+    }
+    $schedDb = Join-Path (Join-Path $root 'state\prefect-home') 'prefect.db'
+    $probeRun = Invoke-PerplProcess -FilePath $prefectPy -Arguments ('"' + $dbProbe + '" "' + $schedDb + '"') -WorkingDirectory $root -TimeoutSec 300
+    $schema = $null
+    try { $schema = $probeRun.stdout | ConvertFrom-Json } catch { $schema = $null }
+    if (-not $schema) {
+        throw ('scheduler database probe returned no readable report for ' + $schedDb + ': ' + $probeRun.stdout)
+    }
+    if (-not [bool]$schema.exists) {
+        throw ('scheduler database file is absent after the dispatcher answered: ' + $schedDb + '. The probe says: ' + [string]$schema.error)
+    }
+    if ($schema.PSObject.Properties['error']) {
+        throw ('scheduler database file is not readable: ' + $schedDb + '. The probe says: ' + [string]$schema.error)
+    }
+    # The required list is the stable core of the schema: the whole clean base
+    # of the pinned Prefect 3.9.8 carries 37 tables (live probe 30.12.2026), and
+    # these fifteen are the ones a deployment, a schedule and a log entry cannot
+    # live without. The revision is the Alembic head of the same probe: a
+    # different value means the base was not migrated by this product version,
+    # so the pin and this constant are reviewed together, deliberately.
+    $expectedTables = @('alembic_version', 'flow', 'flow_run', 'flow_run_state', 'task_run', 'task_run_state', 'deployment', 'deployment_version', 'work_pool', 'work_queue', 'block_document', 'log', 'artifact', 'variable', 'configuration')
+    $seenTables = @($schema.tables | ForEach-Object { [string]$_ })
+    $missingTables = @($expectedTables | Where-Object { $seenTables -notcontains $_ })
+    if ($missingTables.Count -gt 0) {
+        throw ('scheduler database schema is incomplete: missing ' + ($missingTables -join ', ') + ' of ' + $expectedTables.Count + ' required tables. The answer of the service is not proof of the schema.')
+    }
+    $expectedRevision = '80b8c25269b8'
+    $revision = [string]$schema.alembic_version
+    if ($revision -ne $expectedRevision) {
+        throw ("scheduler database is at schema revision '$revision', expected '$expectedRevision' of the pinned prefect 3.9.8 (requirements\prefect.txt). A different revision means the base was not migrated by this product version; review the pin and this constant together.")
+    }
+    $result.scheduler_schema = @{
+        tables = $seenTables.Count
+        required = $expectedTables.Count
+        revision = $revision
+    }
+
     # 8) Work pool of the worker. The pool is the contract between the pool
     #    name in prefect.yaml, the worker command line from the installer
     #    config and the deployments the next step registers; it is created

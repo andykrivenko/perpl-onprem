@@ -93,11 +93,12 @@ $items = @(
     @{ src = 'installer\fok\install-fok.ps1';   dst = 'install-fok.ps1' },
     @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
     @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
-    # Запускатор загрузчика: одна строка, powershell -NoProfile -ExecutionPolicy Bypass
-    # -File bootstrap-fok.ps1. Нужен там, где политика исполнения узла запрещает
-    # .ps1 по двойному щелчку: сам загрузчик остаётся точкой входа и себя не
-    # перезапускает, запускатор только снимает вопрос политики и профиля.
-    @{ src = 'installer\fok\run-bootstrap.cmd'; dst = 'run-bootstrap.cmd' },
+    # Запускатор в пакет не едет: run-bootstrap.cmd зовёт bootstrap-fok.ps1,
+    # которого в пакете нет (он лежит в репозитории), и получался круг — загрузчик
+    # скачивает пакет с GitHub, а пакет зовёт файл, доступный только из
+    # репозитория. Находка P4E 30.12.2026 (пункт 5). Точка входа — загрузчик из
+    # репозитория или сети, он же собирает пакет; запускатор остаётся в
+    # репозитории рядом с ним, для узлов с запретом .ps1 по двойному щелчку.
     @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
     @{ src = 'installer\fok\stack-lock.ps1';      dst = 'stack-lock.ps1' },
     # Замок служб стека — справка о доноре (laptop_2). Едет в пакет, потому что
@@ -118,6 +119,17 @@ $items = @(
     # архитектором 30.12.2026: 09-limit.ps1 требует config\limit-params.example.json,
     # а в описи пакета из config были только schema.json и example.json.
     @{ src = 'config\limit-params.example.json'; dst = 'config\limit-params.example.json' },
+    # Правила доступа ограничителя: модуль 09-limit кладёт файл из этого образца
+    # при первом создании состояния. Отказ по умолчанию (fail-closed) от 30.12.2026
+    # делает пропажу файла отказом всех вызовов, поэтому образец обязан ехать в
+    # пакете: без него чистая установка либо падает на шаге, либо оставляет
+    # ограничитель без файла правил. Режим образца — наблюдение (mode none).
+    @{ src = 'config\limit-policy.example.json'; dst = 'config\limit-policy.example.json' },
+    # Манифест сторожа ограничителя: поток perpl-limiter-watchdog отказывает
+    # цикл без манифеста, поэтому модуль 09-limit кладёт его из этого образца.
+    # В образце восстановление выключено: право на возврат включается владельцем
+    # после живой пробы последней рабочей копии.
+    @{ src = 'config\limiter-watchdog-manifest.example.json'; dst = 'config\limiter-watchdog-manifest.example.json' },
     # Манифест развёртываний едет в корне пакета: шаг регистрации служб зовёт
     # prefect deploy --all из каталога установки, и без манифеста на узле
     # регистрировать нечего. До этой правки prefect.yaml в пакет не попадал,
@@ -190,7 +202,7 @@ foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin
 # отсутствовали, поэтому шаг 09-limit на чистой машине не поднимал службу.
 # Состав связки сверяется тестом по графу require, а не по памяти списка.
 $limiterTools = @('mcp-limit.js', 'bridge-plugin.js', 'bridge-policy.js', 'delivery-fields.js', 'delivery-attempts.js', 'plugin-guard.js', 'plugin-thread.js', 'session-map.js')
-foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py') + $limiterTools) {
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py', 'prefect-db-schema.py') + $limiterTools) {
     if ($trackedFiles -notcontains "tools/$t") { throw "инструмент пакета не под контролем git: tools\$t" }
     $p = Join-Path $RepoRoot "tools\$t"
     if (-not (Test-Path $p)) { throw "нет инструмента пакета: tools\$t" }
@@ -276,6 +288,13 @@ foreach ($af in $asFiles) {
         continue
     }
     if ($af.Name -match '^\.env($|\.)' -and $af.Name -ne '.env.example') {
+        $asSkipped += $rel
+        continue
+    }
+    # Чужие идентификаторы проекта в пакет не едут: .agentsecrets/project.json и
+    # .vercel/repo.json принадлежат чужой рабочей области, а не стеку, и в
+    # исходниках API хранилища оказались случайно. Находка P4E 30.12.2026.
+    if ($rel -match '(^|[\\/])(\.agentsecrets|\.vercel)([\\/]|$)') {
         $asSkipped += $rel
         continue
     }
