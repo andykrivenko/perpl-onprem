@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import base64
 import getpass
+import hashlib
 import os
+import sys
 from pathlib import Path
 
 SECRET_NAMES = ("NGROK_AUTHTOKEN", "MCP_BEARER")
@@ -139,6 +141,67 @@ def make_store(directory: Path, use_dpapi: bool) -> SecretStore:
     return MemorySecretStore()
 
 
+# Куда установщик кладёт секреты узла: state\secrets под корнем установки.
+# Значение по умолчанию совпадает с корнем из config\example.json, чтобы
+# команда ввода работала на узле без лишних аргументов.
+DEFAULT_SECRETS_DIR = r"C:\Perpl_onprem\state\secrets"
+
+
+def dpapi_available() -> bool:
+    """Хранилище узла пишется через DPAPI, поэтому только Windows."""
+    return os.name == "nt"
+
+
+def fingerprint(value: str) -> str:
+    """Отпечаток значения: по нему сверяют запись, не показывая сам секрет."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest().upper()
+
+
+def main(argv: "list[str] | None" = None, store_factory=None) -> int:
+    """Точка входа ручного ввода секрета: значение не печатается и не пишется в журнал.
+
+    Решение владельца от 30.12.2026: у модуля появилась штатная команда ввода,
+    потому что проверка перед установкой советовала внести секрет через этот
+    файл, а входа не было. Запись идёт в хранилище узла тем же форматом, что
+    читают модули установщика: base64 от DPAPI-блоба текущей учётки Windows.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="secrets.py",
+        description="Store an owner secret for the Perpl_onprem node in the node secret store.",
+    )
+    parser.add_argument("name", choices=list(SECRET_NAMES), help="secret name")
+    parser.add_argument(
+        "--dir",
+        default=DEFAULT_SECRETS_DIR,
+        help="secret store directory (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--no-confirm",
+        action="store_true",
+        help="ask for the value once instead of twice",
+    )
+    args = parser.parse_args(argv)
+
+    if not dpapi_available():
+        # DPAPI привязан к учётке Windows; на другой системе писать нечем и
+        # молча подменять хранилище нельзя: установщик прочитает пустоту.
+        print("secrets.py needs Windows DPAPI: the node secret store is written for the current Windows account", file=sys.stderr)
+        return 3
+
+    def default_store(directory: Path) -> SecretStore:
+        return DpapiSecretStore(directory)
+
+    build = store_factory or default_store
+    store = build(Path(args.dir))
+    value = prompt_secret(args.name, confirm=not args.no_confirm)
+    store.store(args.name, value)
+    print(f"stored: {args.name}, length {len(value)}, sha256 {fingerprint(value)}")
+    return 0
+
+
+
 # --------------------------------------------------------------------------- #
 # Windows DPAPI (ctypes) — current-user scope
 # --------------------------------------------------------------------------- #
@@ -205,3 +268,7 @@ def _unprotect(data: bytes) -> bytes:
         return _read(outp)
     finally:
         kernel32.LocalFree(outp.pbData)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
