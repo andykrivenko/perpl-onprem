@@ -205,5 +205,54 @@ class TestConfigTargets(unittest.TestCase):
         self.assertEqual(by_name["perpl-bridge"]["port"], 8100)
 
 
+
+class TestDependencyChain(unittest.TestCase):
+    """Цепочка порядка старта: один источник — конфигурация установщика.
+
+    Находка аудита CODE 1: приёмка ждала цепочку девяти служб, установщик её не
+    строил, а замок донора цепочку не несёт (в нём только Postgres -> RPCSS).
+    Решение архитектора 30.12.2026: depend_on в конфигурации, установщик
+    применяет его, приёмка сверяет живой снимок с ним же.
+    """
+
+    EXPECTED = {
+        "AgentSecretsPostgres": ["RPCSS"],
+        "AgentSecretsApi": ["AgentSecretsPostgres"],
+        "AgentSecretsOpaque": ["AgentSecretsPostgres"],
+        "AgentSecretsKeychain": ["AgentSecretsApi", "AgentSecretsOpaque"],
+        "perpl-engine": ["AgentSecretsKeychain"],
+        "perpl-bridge": ["perpl-engine"],
+        "perpl-limit": [],
+        "perpl-prefect": ["perpl-bridge"],
+        "perpl-worker": ["perpl-bridge"],
+        "perpl-ngrok-bridge": ["perpl-bridge"],
+    }
+
+    def config(self) -> dict:
+        return json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+
+    def schema(self) -> dict:
+        return json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
+
+    def test_every_service_declares_the_chain(self):
+        declared = {s["name"]: s.get("depend_on") for s in self.config()["services"]}
+        self.assertEqual(declared, self.EXPECTED)
+
+    def test_schema_declares_depend_on(self):
+        item = self.schema()["properties"]["services"]["items"]["properties"]["depend_on"]
+        self.assertEqual(item["type"], "array")
+        self.assertEqual(item["items"]["type"], "string")
+
+    def test_acceptance_reads_the_chain_from_config(self):
+        text = module_text()
+        # Ожидание берётся из того же поля, что применяет установщик.
+        self.assertIn("$declared.depend_on", text)
+        self.assertIn("$targetDeps[$n] = $want", text)
+        # Жёсткой цепочки в модуле больше нет.
+        self.assertNotIn("'AgentSecretsKeychain'   = @('AgentSecretsApi', 'AgentSecretsOpaque')", text)
+        # Особый путь туннеля снят, пометка о дизайне осталась.
+        self.assertNotIn("if (-not ($live -contains 'perpl-bridge'))", text)
+        self.assertIn("dependency_tunnel_note", text)
+
 if __name__ == "__main__":
     unittest.main()

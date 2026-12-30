@@ -658,10 +658,11 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
     def test_checklist_json_matches(self):
         d = json.loads((ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json").read_text(encoding="utf-8"))
         services = [x["name"] for x in d["criteria"][0]["services"]]
-        self.assertEqual(len(services), 9)
+        self.assertEqual(len(services), 10)
         self.assertNotIn("perpl-heartbeat", services)
         self.assertIn("perpl-ngrok-bridge", services)
-        self.assertIn("девяти служб", d["criteria"][0]["what"])
+        self.assertIn("perpl-limit", services)
+        self.assertIn("десяти служб", d["criteria"][0]["what"])
         self.assertIn("девяти службам", d["criteria"][1]["what"])
         item = [u for u in d["deferred_updates"] if u["item"] == "perpl-heartbeat"][0]
         self.assertEqual(item["status"], "закрыто решением архитектора")
@@ -2151,6 +2152,31 @@ class TestBridgeSecretPrecondition(unittest.TestCase):
         self.assertIn("MCP_BEARER", out)
         self.assertIn("отсутствует в хранилище узла", out)
 
+
+
+class TestDependencyChainApplied(unittest.TestCase):
+    """Находка аудита CODE 1: установщик строит порядок старта из конфигурации.
+
+    Замок донора цепочку не несёт (в нём только Postgres -> RPCSS), поэтому
+    единственный источник — depend_on в config/example.json: установщик
+    применяет его к живым службам и сверяет обратным чтением.
+    """
+
+    def test_tunnel_module_applies_depend_on_and_reads_it_back(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("$s.depend_on", t)
+        self.assertIn("& sc.exe config $depSvc 'depend=' ($want -join '/')", t)
+        self.assertIn("& sc.exe qc $depSvc", t)
+        self.assertIn("порядок старта не построен", t)
+        self.assertIn("dependency_service_absent:", t)
+        self.assertIn("dependency_target_absent:", t)
+        self.assertIn("dependencies = @{ applied = $depsApplied", t)
+        # Порядок применяется один раз, в конце модуля, до возврата результата.
+        self.assertEqual(t.count("& sc.exe config $depSvc 'depend='"), 1)
+
+    def test_tunnel_module_creates_no_extra_step(self):
+        t = module_text("11-tunnel.ps1")
+        self.assertEqual(t.count("Invoke-PerplStep"), 1)
 
 class TestResumeAfterRollback(unittest.TestCase):
     """Находка аудита Р1: возобновление после отката.

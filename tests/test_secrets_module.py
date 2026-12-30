@@ -273,7 +273,9 @@ def test_psql_never_waits_for_a_password_prompt():
 
 def test_no_temporary_file_carries_the_password():
     # Вариант stdin (pipe) выбран вместо временного файла, поэтому удалять после
-    # прогона нечего: файлового носителя пароля в модуле нет вовсе.
+    # прогона нечего. Временного носителя пароля в модуле нет; единственный файл
+    # с паролем — .env Api, его пишет шаг 5a осознанно, с урезанным ACL и только
+    # когда файла нет (находка аудита CODE 2, слово архитектора 30.12.2026).
     text = _text()
     assert "$env:TEMP" not in text
     assert "Set-Content" in text, "Set-Content остаётся только для хранилища секретов"
@@ -344,3 +346,29 @@ def test_report_carries_fingerprint_not_the_password():
     for line in fields.splitlines():
         assert not line.strip().endswith("= $dbPassword"), f"значение пароля в отчёте: {line.strip()}"
     assert "$dbPassword.Length" in fields
+
+
+def test_application_env_is_written_when_the_package_carries_none():
+    # Находка аудита CODE 2: сборщик пакета .env не несёт (tools/build-fok-package.ps1
+    # исключает его), а поток perpl-db-backup и Api читают именно этот файл.
+    # Модуль обязан создать его сам: несекретные параметры и пароль роли, как на
+    # донорском узле, с урезанным ACL и обратным чтением.
+    text = _text()
+    assert "'POSTGRES_HOST=127.0.0.1'" in text
+    assert "'POSTGRES_PORT=5432'" in text
+    assert "'POSTGRES_DB=' + $dbName" in text
+    assert "'POSTGRES_USER=' + $dbRole" in text
+    assert "'POSTGRES_PASSWORD=' + $dbPassword" in text
+    # Файл пишется только когда его нет: узел с готовым .env сохраняет свои байты.
+    assert "if (-not (Test-Path -LiteralPath $envFile)) {" in text
+    # Доступ сужен: наследование снято, SYSTEM и администраторы полные, учётка
+    # Api только на чтение — тот же вид icacls, что в модуле 11.
+    acl = [ln for ln in text.splitlines() if "icacls $envFile" in ln]
+    assert len(acl) == 1, acl
+    assert "/inheritance:r" in acl[0]
+    assert "*S-1-5-18:(F)" in acl[0] and "*S-1-5-32-544:(F)" in acl[0]
+    assert "($apiAccount + ':(R)')" in acl[0]
+    # Обратное чтение: записанное сверяется с ролью и паролем этого шага.
+    assert "$envUser -cne $dbRole" in text
+    assert "$envPw -cne $dbPassword" in text
+    assert "state = $envState" in text

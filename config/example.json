@@ -12,12 +12,18 @@
     {
       "name": "AgentSecretsPostgres",
       "account": "pplx_svc",
-      "arguments": "runservice -N \"AgentSecretsPostgres\" -D \"C:\\Perpl_onprem\\state\\pgsql-data\" -w"
+      "arguments": "runservice -N \"AgentSecretsPostgres\" -D \"C:\\Perpl_onprem\\state\\pgsql-data\" -w",
+      "depend_on": [
+        "RPCSS"
+      ]
     },
     {
       "name": "AgentSecretsApi",
       "account": "pplx_svc",
-      "arguments": "core.asgi:application --host 127.0.0.1 --port 8000"
+      "arguments": "core.asgi:application --host 127.0.0.1 --port 8000",
+      "depend_on": [
+        "AgentSecretsPostgres"
+      ]
     },
     {
       "name": "AgentSecretsOpaque",
@@ -26,7 +32,10 @@
       "environment": {
         "OPAQUE_SIDECAR_TOKEN": "vault:OPAQUE_SIDECAR_TOKEN",
         "OPAQUE_SERVER_KEY_MATERIAL": "vault:OPAQUE_SERVER_KEY_MATERIAL"
-      }
+      },
+      "depend_on": [
+        "AgentSecretsPostgres"
+      ]
     },
     {
       "name": "AgentSecretsKeychain",
@@ -37,7 +46,11 @@
         "HOME": "C:\\Users\\pplx_svc",
         "APPDATA": "C:\\Users\\pplx_svc\\AppData\\Roaming",
         "LOCALAPPDATA": "C:\\Users\\pplx_svc\\AppData\\Local"
-      }
+      },
+      "depend_on": [
+        "AgentSecretsApi",
+        "AgentSecretsOpaque"
+      ]
     },
     {
       "name": "perpl-engine",
@@ -46,6 +59,9 @@
       "bind": "127.0.0.1",
       "optional_markers": [
         "DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY"
+      ],
+      "depend_on": [
+        "AgentSecretsKeychain"
       ]
     },
     {
@@ -53,13 +69,17 @@
       "account": "perpl_svc",
       "port": 8100,
       "bind": "127.0.0.1",
-      "proxy_port_env": "PERPL_MCP_PROXY_PORT"
+      "proxy_port_env": "PERPL_MCP_PROXY_PORT",
+      "depend_on": [
+        "perpl-engine"
+      ]
     },
     {
       "name": "perpl-limit",
       "account": "perpl_svc",
       "port": 8099,
-      "bind": "127.0.0.1"
+      "bind": "127.0.0.1",
+      "depend_on": []
     },
     {
       "name": "perpl-prefect",
@@ -69,7 +89,10 @@
       "arguments": "/c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd",
       "environment": {
         "PREFECT_SERVER_API_AUTH_STRING": "vault:PREFECT_SERVER_API_AUTH_STRING"
-      }
+      },
+      "depend_on": [
+        "perpl-bridge"
+      ]
     },
     {
       "name": "perpl-worker",
@@ -86,11 +109,17 @@
         "DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY",
         "MCP_PROXY_AUTH_TOKEN=vault:MCP_PROXY_AUTH_TOKEN",
         "OPENCODE_SERVER_PASSWORD=vault:OPENCODE_SERVER_PASSWORD"
+      ],
+      "depend_on": [
+        "perpl-bridge"
       ]
     },
     {
       "name": "perpl-ngrok-bridge",
-      "account": "perpl_svc"
+      "account": "perpl_svc",
+      "depend_on": [
+        "perpl-bridge"
+      ]
     }
   ],
   "ports_check": [
