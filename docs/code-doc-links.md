@@ -354,6 +354,7 @@
 | `tools/bridge-plugin.js` | `docs/perpl-etap7-1-pravila-na-moste.md` | полный путь |
 | `tools/bridge-plugin.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/bridge-plugin.js` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `tools/bridge-plugin.js` | `docs/perpl-razvorachivanie-servera.md` | уникальное имя файла |
 | `tools/bridge-plugin.test.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/bridge-policy.js` | `docs/perpl-etap7-1-pravila-na-moste.md` | полный путь |
 | `tools/bridge-policy.js` | `docs/perpl-etap7-2-sessiya-i-urovni.md` | полный путь |
@@ -381,10 +382,12 @@
 | `tools/caller-source.js` | `docs/perpl-okno-utrennego-paketa-30-12.md` | полный путь |
 | `tools/delivery-attempts.js` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `tools/delivery-attempts.js` | `docs/perpl-karta-rabot.md` | полный путь |
+| `tools/delivery-attempts.js` | `docs/perpl-razvorachivanie-servera.md` | уникальное имя файла |
 | `tools/delivery-attempts.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
 | `tools/delivery-attempts.test.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
 | `tools/delivery-fields.js` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `tools/delivery-fields.js` | `docs/perpl-karta-rabot.md` | полный путь |
+| `tools/delivery-fields.js` | `docs/perpl-razvorachivanie-servera.md` | уникальное имя файла |
 | `tools/delivery-fields.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
 | `tools/delivery-fields.js` | `docs/perpl-zhurnal-polya-i-srok.md` | полный путь |
 | `tools/delivery-fields.test.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
@@ -586,7 +589,7 @@
 | `docs/perpl-razbor-shag20-udalenie-i-perestanovka.md` | 2 |
 | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | 7 |
 | `docs/perpl-razbor-token-v-remote-url.md` | 5 |
-| `docs/perpl-razvorachivanie-servera.md` | 2 |
+| `docs/perpl-razvorachivanie-servera.md` | 5 |
 | `docs/perpl-stend-povedencheskih-proverok-18a.md` | 20 |
 | `docs/perpl-zhurnal-polya-i-srok.md` | 2 |
 

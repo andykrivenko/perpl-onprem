@@ -247,59 +247,73 @@ def do_restore(dry, stamp):
     src, rec = pick_copy(lg)
     if src is None:
         return "no_verified_copy", ""
-    stage = ROOT + "/state/tmp/watchdog-restore-cand.js"
-    shutil.copy2(src, stage)
-    if sha(stage) != str(rec.get("sha256")):
-        return "stage_mismatch", os.path.basename(src)
-    if syntax(stage) != 0:
-        return "copy_syntax_fail", os.path.basename(src)
-    okp, det = testport(stage)
-    if not okp:
-        return "test_port_fail:" + det, os.path.basename(src)
-    if dry:
-        return "dryrun_ok", os.path.basename(src) + " " + det
-    bak = ROOT + "/tools/mcp-limit.js.bak-watchdog-" + stamp
-    shutil.copy2(LIVE, bak)
-    if sha(bak) != sha(LIVE):
-        return "backup_fail", os.path.basename(bak)
-    shutil.copy2(stage, LIVE)
-    if sha(LIVE) != str(rec.get("sha256")):
-        shutil.copy2(bak, LIVE)
-        return "copy_mismatch_reverted", os.path.basename(bak)
-    if syntax(LIVE) != 0:
-        shutil.copy2(bak, LIVE)
-        return "syntax_fail_reverted", os.path.basename(bak)
-    rc, nout = nssm_restart()
-    if rc != 0:
-        shutil.copy2(bak, LIVE)
-        return "restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
-    d = None
-    for i in range(12):
-        time.sleep(1)
-        c, b = http("GET", "http://127.0.0.1:8099/__limit/health", None, 3)
-        if c == 200:
-            try:
-                d = json.loads(b)
-                break
-            except Exception:
-                pass
-    ua = "perpl-wdrestore-" + stamp
-    c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 5, ua)
-    # Та же режимная проверка, что в цикле и в тестовом порту: после возврата
-    # файла вход обязан быть закрыт так, как требует режим правил, а не так, как
-    # случайно совпал код ответа.
-    dmode = str(d.get("policy_mode") or "") if d is not None else ""
-    dfault = str(d.get("policy_fault") or "") if d is not None else ""
-    closed, dnote = closed_ok(dmode, dfault, c2, b2)
-    good = (d is not None) and (d.get("ok") is True) and closed
-    if not good:
-        shutil.copy2(bak, LIVE)
+    # Кандидат готовится рядом с рабочим файлом, а не в state/tmp: ограничитель
+    # подключает соседние модули (./bridge-plugin.js с его зависимостями,
+    # ./delivery-fields.js, ./delivery-attempts.js) по своему каталогу, и копия в
+    # state/tmp падала на первом же require, хотя проверку синтаксиса проходила.
+    # Расширение .js сохраняется: node --check файлов без него не принимает.
+    # Находка P4E 30.12.2026 (жёлтое F, П34).
+    stage = os.path.dirname(LIVE) + "/mcp-limit.watchdog-cand-" + stamp + ".js"
+    try:
+        shutil.copy2(src, stage)
+        if sha(stage) != str(rec.get("sha256")):
+            return "stage_mismatch", os.path.basename(src)
+        if syntax(stage) != 0:
+            return "copy_syntax_fail", os.path.basename(src)
+        okp, det = testport(stage)
+        if not okp:
+            return "test_port_fail:" + det, os.path.basename(src)
+        if dry:
+            return "dryrun_ok", os.path.basename(src) + " " + det
+        bak = ROOT + "/tools/mcp-limit.js.bak-watchdog-" + stamp
+        shutil.copy2(LIVE, bak)
+        if sha(bak) != sha(LIVE):
+            return "backup_fail", os.path.basename(bak)
+        shutil.copy2(stage, LIVE)
+        if sha(LIVE) != str(rec.get("sha256")):
+            shutil.copy2(bak, LIVE)
+            return "copy_mismatch_reverted", os.path.basename(bak)
+        if syntax(LIVE) != 0:
+            shutil.copy2(bak, LIVE)
+            return "syntax_fail_reverted", os.path.basename(bak)
         rc, nout = nssm_restart()
         if rc != 0:
-            return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout + " " + dnote)[:200]
-        return "restore_failed_reverted", (os.path.basename(bak) + " " + dnote)[:200]
-    subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
-    return "restore_applied", os.path.basename(src)
+            shutil.copy2(bak, LIVE)
+            return "restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
+        d = None
+        for i in range(12):
+            time.sleep(1)
+            c, b = http("GET", "http://127.0.0.1:8099/__limit/health", None, 3)
+            if c == 200:
+                try:
+                    d = json.loads(b)
+                    break
+                except Exception:
+                    pass
+        ua = "perpl-wdrestore-" + stamp
+        c2, b2 = http("POST", "http://127.0.0.1:8099/mcp", PING, 5, ua)
+        # Та же режимная проверка, что в цикле и в тестовом порту: после возврата
+        # файла вход обязан быть закрыт так, как требует режим правил, а не так, как
+        # случайно совпал код ответа.
+        dmode = str(d.get("policy_mode") or "") if d is not None else ""
+        dfault = str(d.get("policy_fault") or "") if d is not None else ""
+        closed, dnote = closed_ok(dmode, dfault, c2, b2)
+        good = (d is not None) and (d.get("ok") is True) and closed
+        if not good:
+            shutil.copy2(bak, LIVE)
+            rc, nout = nssm_restart()
+            if rc != 0:
+                return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout + " " + dnote)[:200]
+            return "restore_failed_reverted", (os.path.basename(bak) + " " + dnote)[:200]
+        subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
+        return "restore_applied", os.path.basename(src)
+    finally:
+        # Кандидат убирается на любом исходе: в каталоге модулей он не должен
+        # оставаться ни после пробы, ни после отказа, ни после возврата файла.
+        try:
+            os.remove(stage)
+        except OSError:
+            pass
 def read_doc(path, what):
     """Прочитать документ цикла с проверкой наличия и разбора.
 

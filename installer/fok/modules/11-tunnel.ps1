@@ -61,6 +61,17 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     if ($remoteAddr -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}$') {
         throw "tunnel.tcp_remote_addr не в виде host:port: нужен зарезервированный адрес ngrok, например 1.tcp.eu.ngrok.io:14332"
     }
+    # Диапазон порта проверяется отдельно от формы: шаблон host:port допускает
+    # пять цифр и пропускал 99999, а такой адрес уходит агенту туннеля как
+    # --url tcp://host:port, где канал заведомо не поднимется. Мелочь из вердикта
+    # P4E 30.12.2026, П34.
+    $remotePort = 0
+    if ($remoteAddr -match ':(\d{1,5})$') {
+        $remotePort = [int]$Matches[1]
+    }
+    if ($remotePort -lt 1 -or $remotePort -gt 65535) {
+        throw "tunnel.tcp_remote_addr с портом вне диапазона 1-65535: $remoteAddr. Порт зарезервированного адреса уходит агенту туннеля, и недопустимый порт означает, что канал не поднимется. Проверьте поле tunnel.tcp_remote_addr в конфигурации узла: нужен адрес вида 1.tcp.eu.ngrok.io:14332"
+    }
     $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
     # Право сторожу на перезапуск этой службы: Restart-Service идёт от perpl_svc,
