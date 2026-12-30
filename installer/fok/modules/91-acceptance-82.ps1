@@ -407,7 +407,6 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
                 }
             }
         }
-        }
         if (-not $modelAlive) {
             # Ключ доставлен, а модель молчит — красное; ключа нет — запись выше.
             $f7 += 'model_no_answer'
