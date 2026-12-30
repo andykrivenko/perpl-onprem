@@ -60,9 +60,12 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
             if ($r.Headers -and $r.Headers['Mcp-Session-Id']) { $sid = [string]$r.Headers['Mcp-Session-Id'] }
             $data = @($raw -split "`n" | Where-Object { $_ -match '^\s*data:\s*\{' } | Select-Object -First 1)
             if ($data.Count -gt 0 -and $data[0]) { $raw = ($data[0] -replace '^\s*data:\s*', '') }
-            return @{ ok = $true; json = ($raw | ConvertFrom-Json); session = $sid; raw = $raw }
+            return @{ ok = $true; json = ($raw | ConvertFrom-Json); session = $sid; raw = $raw; code = [int]$r.StatusCode }
         } catch {
-            return @{ ok = $false; json = $null; session = ''; raw = [string]$_.Exception.Message }
+            # Код ответа нужен отчёту: 406 и 400 — разные причины отказа моста.
+            $code = 0
+            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            return @{ ok = $false; json = $null; session = ''; raw = [string]$_.Exception.Message; code = $code }
         }
     }
 
@@ -325,13 +328,18 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
 
     # --- W82-06: prefect на 4200 без учётных данных отвечает 401 ---
 
+    # Проба идёт на защищённую точку API, как шаг готовности 08-prefect.ps1:
+    # /api/health отвечает 200 без учётных данных по устройству и об
+    # авторизации не говорит (урок L38). Health остаётся заметкой о живости:
+    # его код пишется в отчёт, но красным не считается.
     $f6 = @()
-    $r6 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4200/api/health'
+    $n6 = @()
+    $r6 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4200/api/flow_runs?limit=1'
     if ($r6.code -eq 0) { $f6 += 'prefect_no_answer' }
-    elseif ($r6.code -eq 401) { }
-    elseif ($r6.code -eq 200) { $f6 += 'prefect_open_without_auth:200' }
-    else { $f6 += ('prefect_open_without_auth:' + [string]$r6.code) }
-    $checks['W82-06'] = @{ ok = ($f6.Count -eq 0); fails = $f6; code = $r6.code }
+    elseif ($r6.code -ne 401) { $f6 += ('prefect_open_without_auth:' + [string]$r6.code) }
+    $rh = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4200/api/health'
+    $n6 += ('health_liveness:' + [string]$rh.code)
+    $checks['W82-06'] = @{ ok = ($f6.Count -eq 0); fails = $f6; notes = $n6; code = $r6.code; health_code = $rh.code }
     $failsAll += $f6
 
     # --- W82-07: живой ответ модели движка ---
@@ -382,11 +390,15 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
         elseif ($r8a.code -ne 401) { $f8 += ('public_status_without_token:' + [string]$r8a.code) }
         if (-not $token) { $n8 += 'public_status_with_token: токен моста не получен из хранилища, проверка не выполнена'; $f8 += 'public_status_with_token:0' }
         else {
-            $h8 = @{ 'Authorization' = ('Bearer ' + $token) }
-            $r8b = Invoke-Perpl82Web -Uri $uri -Headers $h8
-            if ($r8b.code -eq 0) { $f8 += 'public_status_with_token:0' }
-            elseif ($r8b.code -ne 200 -and $r8b.code -ne 401) { $f8 += ('public_status_with_token:' + [string]$r8b.code) }
-            elseif ($r8b.code -eq 401) { $f8 += 'public_status_with_token:401' }
+            # С токеном — рукопожатие MCP тем же initialize, что в W82-05:
+            # без Accept: application/json, text/event-stream мост отвечает 406,
+            # с неверным телом 400, поэтому 200 с результатом доказывает и путь,
+            # и токен. Простой GET с токеном такой проверки не даёт.
+            $h8 = @{ 'Authorization' = ('Bearer ' + $token); 'Content-Type' = 'application/json'; 'Accept' = 'application/json, text/event-stream' }
+            $init8 = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"perpl-acceptance-82","version":"1.0"}}}'
+            $r8b = Invoke-Perpl82Mcp -Uri $uri -Headers $h8 -Body $init8
+            if (-not $r8b.ok) { $f8 += ('public_status_with_token:' + [string]$r8b.code) }
+            elseif (-not $r8b.json -or -not $r8b.json.result) { $f8 += 'public_status_with_token:no_result' }
         }
     }
     $checks['W82-08'] = @{ ok = ($f8.Count -eq 0); fails = $f8; notes = $n8 }
@@ -470,18 +482,28 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
             $leak = Test-Perpl82Leak -Text $outText -Secrets @($heldSecrets + @($pw))
             if ($leak) { $f11 += 'probe_prints_secret'; $n11 += 'вывод пробы заменён: содержит секрет' ; $outText = '[скрыто: вывод содержал секрет]' }
             if ($run.timeout) { $f11 += 'probe_failed:таймаут' }
-            elseif ($outText -notmatch 'KEYPROBE ') {
-                if ($outText -match '(?i)vault|agentsecrets|llaves|session') { $f11 += 'owner_vault_login_absent' }
-                else { $f11 += ('probe_failed:' + ($outText.Trim() -replace '\s+', ' ').Substring(0, [Math]::Min(200, ($outText.Trim() -replace '\s+', ' ').Length))) }
-            } else {
-                $line = @($outText -split "`n" | Where-Object { $_ -match 'KEYPROBE ' } | Select-Object -First 1)[0]
-                $json = ($line -replace '^.*KEYPROBE\s+', '')
-                try {
-                    $parsed = $json | ConvertFrom-Json
-                    $readCount = @($parsed.rows.PSObject.Properties | Where-Object { $_.Value.vault }).Count
-                    $n11 += ('секретов прочитано из хранилища: ' + $readCount)
-                    if ($readCount -eq 0) { $f11 += 'owner_vault_login_absent' }
-                } catch { $f11 += 'probe_failed:ответ пробы не разобран' }
+            else {
+                # Разбор по кодам ответа, а не по словам: проба печатает строки
+                # AS_ENV <путь> rc=<код> ok=<True|False> и строки KEYPROBE <json>.
+                # Путей два (bin и node), поэтому строк KEYPROBE может быть две:
+                # берутся все, счётчик vault:true суммируется по ним.
+                $okEnv = @($outText -split "`n" | Where-Object { $_ -match '^AS_ENV\s+.*\bok=True' })
+                $probeLines = @($outText -split "`n" | Where-Object { $_ -match 'KEYPROBE ' })
+                $parsedCount = 0
+                $readCount = 0
+                foreach ($pl in $probeLines) {
+                    $jsonText = ($pl -replace '^.*KEYPROBE\s+', '')
+                    try {
+                        $parsed = $jsonText | ConvertFrom-Json
+                        $parsedCount++
+                        $readCount += @($parsed.rows.PSObject.Properties | Where-Object { $_.Value.vault }).Count
+                    } catch { }
+                }
+                $n11 += ('строк KEYPROBE разобрано: ' + $parsedCount + ' из ' + $probeLines.Count)
+                $n11 += ('секретов прочитано из хранилища: ' + $readCount)
+                if ($okEnv.Count -eq 0) { $f11 += 'probe_failed:хранилище не прочитано, нет строки ok=True' }
+                elseif ($parsedCount -eq 0) { $f11 += 'probe_failed:ответ пробы не разобран' }
+                elseif ($readCount -eq 0) { $f11 += 'owner_vault_login_absent' }
             }
             $n11 += 'запуск: скрипт от perpl_svc, не через prefect-деплой'
         }
