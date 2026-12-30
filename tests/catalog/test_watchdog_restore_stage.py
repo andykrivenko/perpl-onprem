@@ -24,6 +24,8 @@ pytestmark = pytest.mark.unit
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STAMP = "20261230T000000Z"
 CANDIDATE_PREFIX = "mcp-limit.watchdog-cand-"
+BACKUP_PREFIX = "mcp-limit.js.bak-watchdog-"
+HEALTH_JSON = {"ok": True, "policy_mode": "none", "policy_fault": ""}
 
 
 @pytest.fixture
@@ -108,3 +110,72 @@ def test_candidate_is_removed_after_a_failed_probe(prepared, monkeypatch):
     verdict, detail = module.do_restore(True, STAMP)
     assert verdict == "copy_syntax_fail", (verdict, detail)
     assert candidates_next_to(live) == [], "кандидат обязан быть убран и при отказе"
+
+
+def backups_next_to(live):
+    folder = os.path.dirname(str(live))
+    return sorted(n for n in os.listdir(folder) if n.startswith(BACKUP_PREFIX))
+
+
+def stub_restore(module, monkeypatch, syntax_results=(0, 0), restart_results=((0, ""), (0, "")), health=None):
+    """Заглушки живого пути возврата: синтаксис, проба порта, перезапуск, HTTP."""
+    results = list(syntax_results)
+
+    def fake_syntax(path):
+        return results.pop(0) if results else 0
+
+    restarts = {"calls": 0}
+
+    def fake_restart():
+        i = restarts["calls"]
+        restarts["calls"] += 1
+        return restart_results[i] if i < len(restart_results) else (0, "")
+
+    body = json.dumps(health if health is not None else HEALTH_JSON).encode("utf-8")
+
+    def fake_http(method, url, data=None, timeout=None, ua=None):
+        if method == "GET":
+            return 200, body
+        return 401, b""
+
+    monkeypatch.setattr(module, "syntax", fake_syntax)
+    monkeypatch.setattr(module, "testport", lambda p: (True, "ok"))
+    monkeypatch.setattr(module, "nssm_restart", fake_restart)
+    monkeypatch.setattr(module, "http", fake_http)
+    monkeypatch.setattr(module, "closed_ok", lambda mode, fault, c, b: (True, ""))
+
+
+def test_backup_is_removed_after_applied_restore(prepared, monkeypatch):
+    """После успешного возврата бэкап убран из tools: уборка своим вызовом, а не cmd del."""
+    module, root, live = prepared
+    stub_restore(module, monkeypatch)
+    verdict, detail = module.do_restore(False, STAMP)
+    assert verdict == "restore_applied", (verdict, detail)
+    assert backups_next_to(live) == [], "после успешного возврата бэкап обязан быть убран"
+
+
+@pytest.mark.parametrize(
+    "verdict,stubs",
+    [
+        ("backup_fail", {"sha_broken": True}),
+        ("syntax_fail_reverted", {"syntax_results": (0, 1)}),
+        ("restart_fail_reverted", {"restart_results": ((1, "boom"), (0, ""))}),
+        ("restore_failed_reverted", {"health": {"ok": False}}),
+        ("restore_failed_restart_failed", {"health": {"ok": False}, "restart_results": ((0, ""), (1, "boom"))}),
+    ],
+)
+def test_backup_is_removed_after_each_refusal(prepared, monkeypatch, verdict, stubs):
+    """Любой отказ после создания бэкапа тоже не оставляет его в tools."""
+    module, root, live = prepared
+    stubs = dict(stubs)
+    if stubs.pop("sha_broken", False):
+        real = module.sha
+        monkeypatch.setattr(
+            module,
+            "sha",
+            lambda p: "0" * 64 if ".bak-watchdog-" in str(p) else real(p),
+        )
+    stub_restore(module, monkeypatch, **stubs)
+    got, detail = module.do_restore(False, STAMP)
+    assert got == verdict, (got, detail)
+    assert backups_next_to(live) == [], "после отказа %s бэкап обязан быть убран" % verdict
