@@ -1,0 +1,24 @@
+name: netaddr-scan
+
+# Gate of П9: a document or a piece of code must not carry the address or the port
+# of a live node, and the whitelist that allows an example has to name a category
+# and a reason and to stay alive. The values were removed from the documents by
+# hand once; a hand removal is not a guarantee, so the rule is checked from the
+# sources on every pull request and on main. A check that only runs on the way in
+# can be bypassed by a direct push.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: netaddr-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the addresses of live nodes against the whitelist
+        run: node tools/netaddr-scan-cli.js
