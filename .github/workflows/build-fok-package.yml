@@ -24,6 +24,7 @@ on:
 
 jobs:
   build:
+    name: build-fok-package
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -241,6 +242,7 @@ jobs:
   # параллельно сборке и добавляет около двух минут.
   # ---------------------------------------------------------------------------
   powershell-tests:
+    name: fok-powershell-tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
