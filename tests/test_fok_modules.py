@@ -1933,6 +1933,20 @@ class TestPackageProvenance(unittest.TestCase):
         for need in ("installer/fok/install-fok.ps1", "installer/fok/uninstall-fok.ps1", "tools/stamp-lines.js"):
             self.assertIn(need, t[gate:], need)
 
+    def test_package_is_uploaded_as_a_run_artifact(self):
+        # Шаг 23: указатель ревью-пакета должен вести на скачиваемый ZIP, а не
+        # только на строку журнала. Выгрузка стоит после доказательства
+        # воспроизводимости и берёт ровно тот пакет, который назван в
+        # bundle.lock.json: иначе в артефакт могли бы попасть две сборки.
+        t = self.WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("actions/upload-artifact@v4", t)
+        self.assertIn("name: fok-installer-package", t)
+        self.assertIn("if-no-files-found: error", t)
+        self.assertIn("$lock.bundle_file", t)
+        stage = t.index("Stage package artifact")
+        self.assertLess(t.index("Prove the package is byte-reproducible"), stage)
+        self.assertLess(stage, t.index("Upload package artifact"))
+
 
 class TestBridgeSecretPrecondition(unittest.TestCase):
     """Находка аудита Н8: секрет моста MCP_BEARER на чистом узле никто не создаёт.

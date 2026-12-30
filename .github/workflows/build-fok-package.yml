@@ -202,6 +202,26 @@ jobs:
           }
           Write-Host "пакет воспроизводится побайтово: $firstHash, $firstSize байт, две сборки"
 
+      - name: Stage package artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
+          $zip = Join-Path 'dist' $lock.bundle_file
+          if (-not (Test-Path $zip)) { throw "нет пакета по описи: $zip" }
+          $stage = Join-Path $env:RUNNER_TEMP 'artifact'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item $zip (Join-Path $stage $lock.bundle_file) -Force
+          Copy-Item (Join-Path 'dist' 'bundle.lock.json') (Join-Path $stage 'bundle.lock.json') -Force
+          Write-Host "артефакт пакета: $($lock.bundle_file), $((Get-Item $zip).Length) байт, $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fok-installer-package
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+
   # ---------------------------------------------------------------------------
   # PowerShell-тесты на Windows.
   #
