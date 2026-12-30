@@ -266,20 +266,38 @@ def do_restore(dry, stamp):
         if dry:
             return "dryrun_ok", os.path.basename(src) + " " + det
         bak = ROOT + "/tools/mcp-limit.js.bak-watchdog-" + stamp
+
+        def drop_bak():
+            """Убрать бэкап и назвать исход уборки: пустая строка — убран.
+
+            Прежняя уборка шла через cmd /c del, а прямые слэши в пути del
+            принимает за ключи: файл оставался в tools, и результат никто не
+            проверял. Здесь удаление своим вызовом, а отказ уборки виден в
+            подробностях, а не теряется. Находка P4E 30.12.2026.
+            """
+            try:
+                os.remove(bak)
+            except FileNotFoundError:
+                return ""
+            except OSError as e:
+                return " backup_cleanup_failed:" + str(e)[:80]
+            return ""
+
+        def revert(code, detail):
+            shutil.copy2(bak, LIVE)
+            return code, detail + drop_bak()
+
         shutil.copy2(LIVE, bak)
         if sha(bak) != sha(LIVE):
-            return "backup_fail", os.path.basename(bak)
+            return "backup_fail", os.path.basename(bak) + drop_bak()
         shutil.copy2(stage, LIVE)
         if sha(LIVE) != str(rec.get("sha256")):
-            shutil.copy2(bak, LIVE)
-            return "copy_mismatch_reverted", os.path.basename(bak)
+            return revert("copy_mismatch_reverted", os.path.basename(bak))
         if syntax(LIVE) != 0:
-            shutil.copy2(bak, LIVE)
-            return "syntax_fail_reverted", os.path.basename(bak)
+            return revert("syntax_fail_reverted", os.path.basename(bak))
         rc, nout = nssm_restart()
         if rc != 0:
-            shutil.copy2(bak, LIVE)
-            return "restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
+            return revert("restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200])
         d = None
         for i in range(12):
             time.sleep(1)
@@ -303,10 +321,9 @@ def do_restore(dry, stamp):
             shutil.copy2(bak, LIVE)
             rc, nout = nssm_restart()
             if rc != 0:
-                return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout + " " + dnote)[:200]
-            return "restore_failed_reverted", (os.path.basename(bak) + " " + dnote)[:200]
-        subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
-        return "restore_applied", os.path.basename(src)
+                return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout + " " + dnote)[:200] + drop_bak()
+            return "restore_failed_reverted", (os.path.basename(bak) + " " + dnote)[:200] + drop_bak()
+        return "restore_applied", os.path.basename(src) + drop_bak()
     finally:
         # Кандидат убирается на любом исходе: в каталоге модулей он не должен
         # оставаться ни после пробы, ни после отказа, ни после возврата файла.
