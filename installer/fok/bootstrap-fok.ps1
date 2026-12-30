@@ -1,10 +1,12 @@
 ﻿# bootstrap-fok.ps1 — малый загрузчик, доставляется на FOK целиком по WinRM
-# (единственная точка входа). Скачивает пакет установщика из закрытого репозитория
+# (единственная точка входа). Скачивает пакет установщика из публичного репозитория
 # andykrivenko/perpl-onprem, сверяет отпечаток с lock-файлом, распаковывает и
 # запускает install-fok.ps1.
 #
 # Секреты передаются переменными окружения WinRM-процесса:
-#   GITHUB_TOKEN_DEV — read-only Contents репозитория (используется один раз);
+#   GITHUB_TOKEN_DEV — необязательный: read-only Contents репозитория, снимает
+#   анонимный лимит запросов GitHub API; без него загрузчик работает анонимно
+#   на публичном репозитории и заголовок Authorization не ставит;
 #   DEEPSEEK_API_KEY, NGROK_AUTHTOKEN — дальше в установщик.
 # Значения не печатаются и не пишутся в файлы.
 #
@@ -21,7 +23,8 @@ $ErrorActionPreference = 'Continue'
 # TLS 1.2 явно: PS 5.1 без него не говорит с api.github.com.
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-if (-not $env:GITHUB_TOKEN_DEV) { throw 'GITHUB_TOKEN_DEV не задан в окружении' }
+# Токен необязателен: репозиторий публичный, анонимный доступ работает. С токеном
+# GitHub API не режет лимит запросов, без токена заголовок не ставится вовсе.
 
 function Get-PerplRaw {
     param(
@@ -35,7 +38,9 @@ function Get-PerplRaw {
     $req.Method = 'GET'
     $req.Timeout = 30000
     $req.ReadWriteTimeout = 60000
-    $req.Headers.Add('Authorization', "token $env:GITHUB_TOKEN_DEV")
+    if ($env:GITHUB_TOKEN_DEV) {
+        $req.Headers.Add('Authorization', "token $env:GITHUB_TOKEN_DEV")
+    }
     $req.Accept = 'application/vnd.github.raw'
     $req.UserAgent = 'perpl-onprem-installer'
     $resp = $req.GetResponse()
