@@ -8,7 +8,13 @@ const { rotateIfNeeded } = require('./bridge-policy');
 
 const DEFAULT_JOURNAL_MAX_BYTES = 5 * 1024 * 1024;
 const NAME_RE = /^[a-z][a-z0-9-]{2,31}$/;
-const ADDRESS_RE = /^https?:\/\/[^\s@/]+(:[0-9]{1,5})?(\/\S*)?$/;
+// The port is checked by range, not by digit count: a five-digit form check
+// let 99999 through, and such an address cannot be connected. The host part
+// excludes the colon, so a colon may only introduce a port inside 1-65535.
+// This pattern text is shared verbatim with config/plugin-schema.json, and a
+// test keeps the two spellings equal.
+const ADDRESS_PATTERN = '^https?://[^\\s@/:]+(:([1-9]|[1-9][0-9]|[1-9][0-9]{2}|[1-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/\\S*)?$';
+const ADDRESS_RE = new RegExp(ADDRESS_PATTERN);
 const SECRET_RE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const TOOL_RE = /^[a-z][a-z0-9_]{1,63}$/;
 const TRANSPORTS = ['http', 'sse', 'stdio'];
@@ -257,6 +263,7 @@ module.exports = {
   DEFAULT_JOURNAL_MAX_BYTES,
   DATA_CLASSES,
   ADDRESS_KEYS,
+  ADDRESS_PATTERN,
   carriesAddress,
   checkRecord,
   buildIndex,

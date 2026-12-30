@@ -40,9 +40,9 @@
           "pattern": "^[a-z][a-z0-9-]{2,31}$"
         },
         "address": {
-          "description": "Server address, fixed by the registry. Plain http or https, no credentials inside the address, no whitespace.",
+          "description": "Server address, fixed by the registry. Plain http or https, no credentials inside the address, no whitespace; the port, when written, is 1-65535.",
           "type": "string",
-          "pattern": "^https?://[^\\s@/]+(:[0-9]{1,5})?(/\\S*)?$"
+          "pattern": "^https?://[^\\s@/:]+(:([1-9]|[1-9][0-9]|[1-9][0-9]{2}|[1-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/\\S*)?$"
         },
         "transport": {
           "description": "MCP transport of the server.",

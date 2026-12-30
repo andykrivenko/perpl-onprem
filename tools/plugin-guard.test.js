@@ -62,6 +62,36 @@ test('address with credentials or a foreign scheme is refused', () => {
   }
 });
 
+test('address port is checked by range, not by digit count', () => {
+  for (const port of [1, 65535]) {
+    const record = outboundRecord();
+    record.address = 'https://mcp.example.invalid:' + port + '/computer';
+    assert.deepStrictEqual(G.checkRecord(record), [], String(port));
+  }
+  for (const port of [0, 65536, 99999]) {
+    const record = outboundRecord();
+    record.address = 'https://mcp.example.invalid:' + port + '/computer';
+    assert.ok(G.checkRecord(record).includes('bad_address'), String(port));
+  }
+  const bare = outboundRecord();
+  bare.address = 'https://mcp.example.invalid/computer';
+  assert.deepStrictEqual(G.checkRecord(bare), []);
+});
+
+test('guard and plugin schema carry one address pattern text', () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(REPO, 'config', 'plugin-schema.json'), 'utf8'));
+  const pattern = schema.definitions.plugin.properties.address.pattern;
+  assert.strictEqual(pattern, G.ADDRESS_PATTERN);
+  const re = new RegExp(pattern);
+  assert.ok(re.test('https://mcp.example.invalid/computer'));
+  for (const port of [1, 65535]) {
+    assert.ok(re.test('https://mcp.example.invalid:' + port + '/computer'), String(port));
+  }
+  for (const port of [0, 65536, 99999]) {
+    assert.ok(!re.test('https://mcp.example.invalid:' + port + '/computer'), String(port));
+  }
+});
+
 test('secret is a vault name only and only with vault auth', () => {
   const vault = outboundRecord();
   vault.auth = 'vault_secret';
