@@ -1,0 +1,27 @@
+name: node-tools-tests
+
+# Ворота тестов Node в каталоге tools. Задача Е: набор написан на встроенном
+# node:test и не требует ни одной внешней зависимости, поэтому проверка ставит
+# только Node 22 и запускает его. Только Windows: набор проверяет пути, вызовы
+# PowerShell и поведение обёрток .cmd, на ubuntu эти проверки не имеют смысла.
+#
+# Кавычки вокруг шаблона обязательны: на Node 22 шаблон разворачивает сам
+# node:test, а путь каталогом (node --test tools/) он не принимает и падает с
+# "Could not find". В Windows-оболочке кавычки ещё и не дают развернуть шаблон
+# раньше времени, поэтому команда записана ровно так: node --test "tools/*.test.js".
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tools:
+    name: node tools tests (Windows, Node 22)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run the tools test suite with the built-in node:test runner
+        run: node --test "tools/*.test.js"
