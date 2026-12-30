@@ -110,23 +110,32 @@ class TestSchemaDeclaresReservedAddress:
             f"{sorted(unknown)}"
         )
 
-    def test_sample_config_carries_the_reserved_fok_address(self):
-        # Класс «тест закреплял старое поведение»: раньше образец конфигурации
-        # намеренно шёл без адреса и получал динамический адрес ngrok. Решением
-        # архитектора от 30.12.2026 у владельца платный тариф и создан
-        # зарезервированный адрес 11.tcp.eu.ngrok.io:22434 (регион EU,
-        # Франкфурт, идентификатор ra_3OBhQKE96HKYg8LHCeoI973ci7E; адрес
-        # публичный, не секрет), поэтому пример FOK обязан нести его: иначе
-        # установка на FOK теряла бы вход после перезапуска агента.
-        import json
-
+    def test_sample_config_carries_no_live_address(self):
+        # Пункт П8b, решение архитектора 30.12.2026: живой адрес площадки уходит
+        # из публичного репозитория. Образец конфигурации остаётся с пустым полем,
+        # а адрес доставляется конфигурацией узла при развёртывании — так же, как
+        # это описывает окно живого прогона.
         example = json.loads(EXAMPLE.read_text(encoding="utf-8-sig"))
-        addr = str((example.get("tunnel") or {}).get("tcp_remote_addr") or "")
-        assert addr, "в образце конфигурации нет tunnel.tcp_remote_addr"
-        assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}", addr), addr
-        host, port = addr.rsplit(":", 1)
-        assert "." in host, addr
-        assert 0 < int(port) < 65536, addr
+        tunnel = example.get("tunnel") or {}
+        assert "tcp_remote_addr" in tunnel, "поле адреса из образца пропало"
+        assert str(tunnel.get("tcp_remote_addr") or "") == "", (
+            "в публичном образце не должно быть живого адреса"
+        )
+        note = str(tunnel.get("_comment") or "")
+        assert "конфигурацией узла" in note, (
+            "рядом с пустым полем обязан стоять комментарий о доставке адреса"
+        )
+
+    def test_address_delivery_path_is_described(self):
+        # Путь доставки значения: публичный шаблон пуст, происхождение адреса
+        # названо в описании поля схемы, а читает поле шаг 11. Проверка держит
+        # связь «пустой шаблон — доставка конфигурацией узла», чтобы адрес не
+        # вернулся в шаблон молча.
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8-sig"))
+        desc = str(schema["properties"]["tunnel"]["properties"]["tcp_remote_addr"]["description"])
+        assert "site configuration" in desc, desc
+        module = TUNNEL_MODULE.read_text(encoding="utf-8-sig")
+        assert "$cfg.tunnel.tcp_remote_addr" in module, "шаг 11 обязан читать поле адреса"
 
 
 class TestTunnelStepPublishesAddress:

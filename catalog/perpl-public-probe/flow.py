@@ -23,9 +23,9 @@ from pathlib import Path
 
 from prefect import flow, get_run_logger
 
-URL = "https://dolly-stubbly-plated.ngrok-free.dev/mcp"
 UA = "perpl-laptop-probe/1.0"
 ROOT = Path(r"C:\Perpl_onprem")
+ENDPOINT = ROOT / "state" / "ops" / "fok-public-endpoint.txt"
 STATE = ROOT / "state" / "probe" / "perpl-public-probe.json"
 HISTORY = ROOT / "state" / "probe" / "perpl-public-probe-history.jsonl"
 REPORT = ROOT / "state" / "reports" / "perpl-public-probe.md"
@@ -33,7 +33,23 @@ ALIVE = (200, 401, 403, 405)
 THRESHOLD = 3
 
 
-def probe(url: str = URL, ua: str = UA) -> dict:
+def public_url() -> str:
+    """Адрес публичной точки берётся с узла: живого значения в репозитории нет."""
+    if not ENDPOINT.is_file():
+        raise RuntimeError(f"PUBLIC ENDPOINT MISSING: {ENDPOINT}")
+    value = ""
+    for line in ENDPOINT.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("address="):
+            value = line[len("address="):].strip()
+            break
+    if not value:
+        raise RuntimeError(f"PUBLIC ENDPOINT EMPTY: no address= value in {ENDPOINT}")
+    return value.rstrip("/") + "/mcp"
+
+
+def probe(url: str | None = None, ua: str = UA) -> dict:
+    if url is None:
+        url = public_url()
     req = urllib.request.Request(url, method="GET", headers={"User-Agent": ua, "ngrok-skip-browser-warning": "1"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -66,7 +82,8 @@ def save_state(state: dict) -> None:
 def perpl_public_probe_flow() -> dict:
     logger = get_run_logger()
     now = datetime.now(timezone.utc).isoformat()
-    result = probe()
+    url = public_url()
+    result = probe(url)
     ok = verdict(result)
     state = load_state()
     fails = 0 if ok else int(state.get("fails", 0)) + 1
@@ -86,7 +103,7 @@ def perpl_public_probe_flow() -> dict:
         "Проверка идёт с самого ноутбука через край ngrok, то есть по внешнему пути.",
         "",
         f"- Время проверки: {now}",
-        f"- Адрес: {URL}",
+        f"- Адрес: {url}",
         f"- Код ответа: {result['code']}",
         f"- Заголовок авторизации: {realm or 'нет'}",
         f"- Итог: {'канал жив' if ok else 'канал не отвечает'}",

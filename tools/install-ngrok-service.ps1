@@ -6,8 +6,15 @@ $ngrok = Join-Path $root 'releases\ngrok\ngrok.exe'
 $cfg = Join-Path $root 'state\ngrok-service.yml'
 $svcLog = Join-Path $root 'logs\ngrok-service.log'
 $stateDir = Join-Path $root 'state'
-$pub = 'https://dolly-stubbly-plated.ngrok-free.dev/mcp'
-$domain = 'dolly-stubbly-plated.ngrok-free.dev'
+function Get-PublicBase {
+  $p = (Join-Path $root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 $taskName = 'perpl-ngrok'
 $taskXml = Join-Path $stateDir 'perpl-ngrok.task.xml'
 $svcName = 'ngrok'
@@ -16,7 +23,7 @@ function Say($m) { Write-Output $m }
 
 function TestPublic {
     try {
-        $r = Invoke-WebRequest -Uri $pub -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
+        $r = Invoke-WebRequest -Uri ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
         return [int]$r.StatusCode
     } catch {
         if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
@@ -118,7 +125,7 @@ function WriteCfg($extra) {
         '  perpl:',
         '    proto: http',
         '    addr: http://127.0.0.1:8099',
-        ('    domain: ' + $domain)
+        ('    domain: ' + ((Get-PublicBase) -replace '^https?://', ''))
     )
     foreach ($e in $extra) { $lines += $e }
     Set-Content -Path $cfg -Value $lines -Encoding ASCII

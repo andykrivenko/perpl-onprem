@@ -1,8 +1,17 @@
 ﻿$log = 'C:\Perpl_onprem\logs\drill-boot.log'
 function W([string]$m) { Add-Content -Path $log -Value ((Get-Date).ToString('yyyy-MM-ddTHH:mm:ss') + ' ' + $m) -Encoding UTF8; Write-Host $m }
+function Get-PublicBase {
+  $p = 'C:\Perpl_onprem\state\ops\fok-public-endpoint.txt'
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 function ProbePublic {
   try {
-    $r = Invoke-WebRequest -Uri 'https://dolly-stubbly-plated.ngrok-free.dev/mcp' -UserAgent 'perpl-drill/1.0' -TimeoutSec 15 -UseBasicParsing -ErrorAction Stop
+    $r = Invoke-WebRequest -Uri ((Get-PublicBase) + '/mcp') -UserAgent 'perpl-drill/1.0' -TimeoutSec 15 -UseBasicParsing -ErrorAction Stop
     return ('code=' + [int]$r.StatusCode)
   } catch {
     $resp = $_.Exception.Response

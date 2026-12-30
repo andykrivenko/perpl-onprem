@@ -9,7 +9,15 @@ $root = 'C:\Perpl_onprem'
 $logs = Join-Path $root 'logs'
 $stateDir = Join-Path $root 'state'
 $stateFile = Join-Path $stateDir 'services-switch.json'
-$publicUrl = 'https://dolly-stubbly-plated.ngrok-free.dev/mcp'
+function Get-PublicBase {
+  $p = (Join-Path $root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 $watchdogTask = 'perpl-watchdog'
 $svcHome = 'C:\Users\pplx_svc'
 $nssmStable = Join-Path $root 'tools\nssm.exe'
@@ -53,7 +61,7 @@ function Test-Bridge {
 
 function Test-Public {
     try {
-        $r = Invoke-WebRequest -Uri $publicUrl -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
+        $r = Invoke-WebRequest -Uri ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
         return [int]$r.StatusCode
     } catch {
         if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
