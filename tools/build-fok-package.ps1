@@ -105,6 +105,11 @@ $items = @(
     # установщика, и приёмка 8.2 видели бы «замок отсутствует» на каждом узле.
     # Источник значений — конфигурация установщика, замок только сверяется.
     @{ src = 'installer\fok\stack-services-lock.json'; dst = 'stack-services-lock.json' },
+    # Целевая конфигурация движка в пакете: шаг 09-engine кладёт её в config узла
+    # как opencode.jsonc, если файла ещё нет. Без файла в пакете шаг обязан
+    # остановиться, поэтому конфигурация едет вместе с установщиком. Источник —
+    # шаблон репозитория bootstrap\opencode.config.template.jsonc с запретом shell.
+    @{ src = 'bootstrap\opencode.config.template.jsonc'; dst = 'config\opencode.jsonc' },
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
     @{ src = 'config\example.json'; dst = 'config\example.json' },
     # Параметры ограничителя: модуль 09-limit при первом создании состояния

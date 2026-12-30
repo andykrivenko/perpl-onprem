@@ -1,4 +1,4 @@
-# 09-engine.ps1 -- OpenCode engine perpl-engine.
+﻿# 09-engine.ps1 -- OpenCode engine perpl-engine.
 #
 # Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4, items 3 and 10.
 #
@@ -57,6 +57,33 @@ Invoke-PerplStep -Name 'engine' -Body {
         throw "engine wrapper is absent: $wrapper. The live command line of the service is cmd.exe /c that wrapper, so the step stops with the file instead of creating a service that cannot start."
     }
     $result.wrapper = $wrapper
+
+    # 1а. Target config of the engine in the node. The package carries
+    #     config\opencode.jsonc (built from the repository template
+    #     bootstrap\opencode.config.template.jsonc); it is laid into the node config
+    #     when the file is absent; an existing file is never touched, because it may
+    #     carry the owner's settings. The policy is read back after writing: a ban
+    #     that is not read from the file on disk is not a ban. The decision to use
+    #     the repository template with the shell ban is the architect's, 30.12.2026;
+    #     the laptop_2 config is a separate live change and is not touched here.
+    $cfgDest = Join-Path $root 'config\opencode.jsonc'
+    if (Test-Path -LiteralPath $cfgDest) {
+        $result.opencode_config = 'present'
+    } else {
+        $pkgDir = $env:PERPL_INSTALLER_DIR
+        $cfgSrc = Join-Path $pkgDir 'config\opencode.jsonc'
+        if (-not $pkgDir -or -not (Test-Path -LiteralPath $cfgSrc)) {
+            throw "opencode config template is absent in the package: $cfgSrc. Without it the engine starts with no shell ban, so the step stops with the file instead of writing a half policy."
+        }
+        $cfgDir = Join-Path $root 'config'
+        if (-not (Test-Path -LiteralPath $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+        Copy-Item -LiteralPath $cfgSrc -Destination $cfgDest -Force
+        $cfgBack = Get-Content -LiteralPath $cfgDest -Raw
+        if (-not (($cfgBack -match '"action":\s*"shell"') -and ($cfgBack -match 'prefect-run\.cmd'))) {
+            throw "opencode config read-back failed: the shell ban is absent in $cfgDest"
+        }
+        $result.opencode_config = 'written'
+    }
 
     # 2) AgentSecrets CLI, which the catalog flows and diagnostics run: the npm
     #    package is installed at place into releases\agentsecrets-cli from the
