@@ -2,6 +2,7 @@
 const http = require('http');
 const fs = require('fs');
 const policy = require('./bridge-policy.js');
+const bridgePlugin = require('./bridge-plugin.js');
 const callerSource = require('./caller-source.js').callerSource;
 const deliveryFields = require('./delivery-fields.js').deliveryFields;
 const deliveryAttempts = require('./delivery-attempts.js');
@@ -26,6 +27,12 @@ CFG.policyMode = (process.env.LIMIT_POLICY_MODE || 'off').toLowerCase();
 CFG.policy = process.env.LIMIT_POLICY || 'C:\\Perpl_onprem\\state\\params\\bridge-policy.json';
 CFG.policyJournal = process.env.LIMIT_POLICY_JOURNAL || 'C:\\Perpl_onprem\\state\\policy-denials.jsonl';
 CFG.policyJournalMax = (function () { const v = parseInt(process.env.LIMIT_POLICY_JOURNAL_MAX || '5242880', 10); return (isFinite(v) && v > 0) ? v : 5242880; })();
+// Check of the plugin record and of the conversation binding on the same call
+// path, off by default: without the flag the bridge behaves exactly as before.
+CFG.pluginMode = (process.env.PLUGIN_POLICY_MODE || 'off').toLowerCase();
+CFG.pluginRegistry = process.env.PLUGIN_REGISTRY || 'C:\\Perpl_onprem\\state\\plugins\\registry.json';
+CFG.pluginJournal = process.env.PLUGIN_JOURNAL || 'C:\\Perpl_onprem\\state\\plugin-denials.jsonl';
+CFG.pluginJournalMax = (function () { const v = parseInt(process.env.PLUGIN_JOURNAL_MAX || '5242880', 10); return (isFinite(v) && v > 0) ? v : 5242880; })();
 
 const DEFAULTS = { requests_per_minute: 60, burst: 30, call_bytes: 2097152, concurrent: 8, mode: 'count' };
 const WINDOW_MS = 60000;
@@ -215,7 +222,9 @@ const server = http.createServer(function (req, res) {
   res.on('close', done);
   req.on('error', function () { done(); try { preq.destroy(); } catch (e3) {} });
 
-  if (CFG.policyMode !== 'enforce' || req.method !== 'POST') { req.pipe(preq); return; }
+  const policyOn = CFG.policyMode === 'enforce';
+  const pluginOn = bridgePlugin.isEnforce(CFG.pluginMode);
+  if ((!policyOn && !pluginOn) || req.method !== 'POST') { req.pipe(preq); return; }
 
   const chunks = [];
   let denied = false;
@@ -224,21 +233,44 @@ const server = http.createServer(function (req, res) {
     if (blocked || denied) { return; }
     let body = null;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { body = null; }
-    const pr = policyRequest(body, req.headers);
-    const decision = policy.decideStrict(pr, policy.loadPolicy(CFG.policy));
-    if (decision.allow) {
-      try { preq.end(Buffer.concat(chunks)); } catch (eW) { done(); }
-      return;
+    if (policyOn) {
+      const pr = policyRequest(body, req.headers);
+      const decision = policy.decideStrict(pr, policy.loadPolicy(CFG.policy));
+      if (!decision.allow) {
+        denied = true;
+        policy.journalRefusal(CFG.policyJournal, decision, pr, { maxBytes: CFG.policyJournalMax });
+        journal({ ts: new Date().toISOString(), who: decision.who, role: 'caller', action: 'policy', object: pr.object, decision: decision.code, result: 'rejected', session: id.label, tool: pr.tool, step: pr.step, reason: decision.reason, ...dm });
+        try { preq.destroy(); } catch (eD) {}
+        if (!res.writableEnded) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'policy_denied', code: decision.code, reason: decision.reason }));
+        }
+        done();
+        return;
+      }
     }
-    denied = true;
-    policy.journalRefusal(CFG.policyJournal, decision, pr, { maxBytes: CFG.policyJournalMax });
-    journal({ ts: new Date().toISOString(), who: decision.who, role: 'caller', action: 'policy', object: pr.object, decision: decision.code, result: 'rejected', session: id.label, tool: pr.tool, step: pr.step, reason: decision.reason, ...dm });
-    try { preq.destroy(); } catch (eD) {}
-    if (!res.writableEnded) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'policy_denied', code: decision.code, reason: decision.reason }));
+    if (pluginOn) {
+      const pl = bridgePlugin.requestCoordinates(body, req.headers);
+      const pd = bridgePlugin.decide(pl, {
+        pluginRegistry: bridgePlugin.loadRegistry(CFG.pluginRegistry),
+        sessionRegistry: bridgePlugin.loadSessions(CFG.reg),
+        owner: bridgePlugin.ownerOf(req.headers),
+        now: new Date()
+      });
+      if (!pd.allow) {
+        denied = true;
+        bridgePlugin.journalRefusal(CFG.pluginJournal, pd, pl, { maxBytes: CFG.pluginJournalMax });
+        journal({ ts: new Date().toISOString(), who: pd.who, role: 'caller', action: 'plugin', object: pl.object, decision: pd.code, result: 'rejected', session: id.label, tool: pl.tool, step: '', reason: pd.reason, ...dm });
+        try { preq.destroy(); } catch (eP) {}
+        if (!res.writableEnded) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'plugin_denied', code: pd.code, reason: pd.reason }));
+        }
+        done();
+        return;
+      }
     }
-    done();
+    try { preq.end(Buffer.concat(chunks)); } catch (eW) { done(); }
   });
 });
 
