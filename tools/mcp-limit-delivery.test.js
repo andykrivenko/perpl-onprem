@@ -78,6 +78,7 @@ function start(port, upPort, dir) {
     LIMIT_STATE: path.join(dir, 'limit-state.json'),
     LIMIT_REG: path.join(dir, 'sessions'),
     LIMIT_DELIVERY_ATTEMPTS_DIR: path.join(dir, 'delivery-attempts'),
+    LIMIT_ACCESS_JOURNAL: path.join(dir, 'access-decisions.jsonl'),
     LIMIT_POLICY_MODE: 'off'
   });
   const child = spawn(process.execPath, [SCRIPT], { env: env, stdio: 'ignore' });
