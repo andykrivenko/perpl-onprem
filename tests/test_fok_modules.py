@@ -1653,3 +1653,59 @@ $out | ForEach-Object { $_.ToString() }
         self.assertIn("EXIT=2", out, out)
         self.assertIn("учётки остались: perpl_eng, perpl_svc, pplx_svc", out)
         self.assertIn("accounts_left=3", out)
+
+
+class TestBootstrapExitCode(unittest.TestCase):
+    """Находка аудита Р2: загрузчик терял код выхода установщика.
+
+    До правки bootstrap-fok.ps1 сообщал exit 0 при провале установки: объект
+    процесса не удерживал дескриптор, .ExitCode после WaitForExit отдавал
+    пустое значение, а exit $null в PowerShell — это код 0. Проверяются обе
+    стороны: исходник загрузчика делает ровно то, что нужно, и сама связка
+    Start-Process + WaitForExit на этой платформе отдаёт код ребёнка, а не пусто.
+    """
+
+    BOOTSTRAP = ROOT / "installer" / "fok" / "bootstrap-fok.ps1"
+
+    HARNESS = """$exe = (Get-Process -Id $PID).Path
+$p = Start-Process -FilePath $exe -ArgumentList @('-NoProfile','-File','__CHILD__') -PassThru -NoNewWindow
+$null = $p.Handle
+if (-not $p.WaitForExit(120000)) { throw 'ребёнок не завершился' }
+if ($null -eq $p.ExitCode) { Write-Host 'EXIT=EMPTY'; exit 3 }
+Write-Host ('EXIT=' + $p.ExitCode)
+exit 0
+"""
+
+    def test_handle_is_taken_before_wait_and_empty_code_is_a_failure(self):
+        t = self.BOOTSTRAP.read_text(encoding="utf-8-sig")
+        start = t.index("$p = Start-Process")
+        handle = t.index("$null = $p.Handle")
+        wait = t.index("$p.WaitForExit(7200000)")
+        self.assertLess(start, handle, "дескриптор не удерживается сразу после запуска")
+        self.assertLess(handle, wait, "дескриптор берётся после ожидания: ExitCode будет пуст")
+        self.assertIn("$exitCode = 1", t, "у загрузчика нет отказного кода по умолчанию")
+        self.assertLess(
+            t.index("$null -eq $p.ExitCode"),
+            t.index("$exitCode = $p.ExitCode"),
+            "пустой код выхода попадает в exit без проверки",
+        )
+
+    def test_child_exit_code_survives_the_wait(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка кода выхода не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-exitcode-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        child = tmp / "child.ps1"
+        child.write_text("exit 7\n", encoding="ascii")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS.replace("__CHILD__", str(child)), encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(harness)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("EXIT=7", out, out)

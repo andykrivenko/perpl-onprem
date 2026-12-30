@@ -104,11 +104,19 @@ try {
     $p = Start-Process -FilePath 'powershell.exe' `
         -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', $install, '-Root', $Root) `
         -PassThru -NoNewWindow
+    # Р2: объект процесса обязан удерживать дескриптор, иначе .ExitCode после
+    # WaitForExit отдаёт пустое значение и провал установки выглядит как успех.
+    $null = $p.Handle
     if (-not $p.WaitForExit(7200000)) {   # 2 часа на всю установку
         $null = & taskkill /PID $p.Id /T /F 2>$null
         throw 'установщик не завершился за 2 часа'
     }
-    $exitCode = $p.ExitCode
+    if ($null -eq $p.ExitCode) {
+        # Код выхода не прочитан: успехом это считать нельзя, $exitCode остаётся 1.
+        Write-Host 'bootstrap: код выхода установщика не прочитан, установка считается неуспешной'
+    } else {
+        $exitCode = $p.ExitCode
+    }
     Write-Host ('bootstrap: install-fok exit=' + $exitCode)
 } finally {
     if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

@@ -190,7 +190,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r tests/requirements.txt
-      - name: Eight PowerShell tests on Windows
+      - name: Nine PowerShell tests on Windows
         run: |
           $ids = @(
             'tests/test_fok_modules.py::TestNodeProfileWriter::test_builder_output_passes_the_registered_schema'
@@ -201,11 +201,12 @@ jobs:
             'tests/test_fok_modules.py::TestUninstallCleanlinessLive::test_leftovers_are_reported_and_change_the_exit_code'
             'tests/test_fok_modules.py::TestUninstallCleanlinessLive::test_leftover_service_is_reported'
             'tests/test_fok_modules.py::TestUninstallCleanlinessLive::test_leftover_account_is_reported'
+            'tests/test_fok_modules.py::TestBootstrapExitCode::test_child_exit_code_survives_the_wait'
           )
           $out = python -m pytest @ids -q 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -ne 0) { throw "прогон тестов завершился с кодом $code" }
-          if ($out -notmatch '8 passed') { throw "ожидалось ровно 8 passed, вывод: $out" }
+          if ($out -notmatch '9 passed') { throw "ожидалось ровно 9 passed, вывод: $out" }
           if ($out -match 'skipped') { throw "в прогоне есть пропуски, вывод: $out" }
-          Write-Host 'восемь PowerShell-тестов прошли на Windows, пропусков нет'
+          Write-Host 'девять PowerShell-тестов прошли на Windows, пропусков нет'

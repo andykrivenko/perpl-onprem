@@ -1,5 +1,14 @@
 # Changelog документов стека Perpl_onprem
 
+[installer/fok/bootstrap-fok.ps1 - 2026-12-30]
+Находка аудита шага 22 Р2 закрыта: загрузчик больше не теряет код выхода установщика. Причина: Start-Process -PassThru без обращения к свойству Handle, после WaitForExit свойство ExitCode отдавало пустое значение, присваивание затирало начальный отказный код, а exit $null в PowerShell — это код 0, поэтому провал установки выглядел успехом. Правка: сразу после запуска добавлено $null = $p.Handle, а пустой ExitCode трактуется как отказ — печатается сообщение о непрочитанном коде, и $exitCode остаётся 1. Красный прогон новых проверок на коде до правки: 1 failed, 1 passed, 156 deselected, отказ на поиске строки $null = $p.Handle. Зелёный после правки: 2 passed, 156 deselected.
+
+[tests/test_fok_modules.py - 2026-12-30]
+Тесты к находке Р2, новый класс TestBootstrapExitCode. test_handle_is_taken_before_wait_and_empty_code_is_a_failure закрепляет порядок в загрузчике: запуск, затем $null = $p.Handle, затем WaitForExit, плюс наличие отказного $exitCode = 1 и проверки $null -eq $p.ExitCode до присваивания. test_child_exit_code_survives_the_wait — живой прогон: временный ребёнок завершается с кодом 7, обвязка повторяет связку загрузчика и печатает прочитанный код; проверяется платформенное поведение, а не файл загрузчика, поэтому на коде до правки она зелёная, и красный прогон дал 1 failed, 1 passed. Зелёный после правки: 2 passed; tests/test_fok_modules.py целиком 158 passed в общем наборе десяти файлов.
+
+[.github/workflows/build-fok-package.yml - 2026-12-30]
+Задание powershell-tests расширено до девяти тестов: в список node id добавлен TestBootstrapExitCode::test_child_exit_code_survives_the_wait, сторож поднят с 8 passed до 9 passed, название шага и итоговое сообщение приведены к девяти. Причина: живая проверка кода выхода должна идти на Windows рядом с остальными живыми прогонами, иначе новый тест остаётся вне ворот и сторож считает прежнее число. Красный прогон до правки теста: 1 failed, 1 passed, 156 deselected; зелёный после правки: 2 passed. Общий набор десяти файлов после правки: 318 passed, 32 subtests passed; pytest -m unit: 200 passed, 10 deselected.
+
 [tools/build-fok-package.ps1 - 2026-12-30]
 Находка аудита шага 22 Н7 закрыта: в список рантайм-инструментов пакета добавлены stamp-lines.js и prefect-schedules.py. Причина: обёртки bin\start-opencode-inner.cmd и bin\start-prefect-schedules.cmd зовут эти файлы из tools, а сборщик их не перечислял, поэтому пересобранный пакет не содержал инструментов и службы движка и расписаний не стартовали бы на чистом узле. Комментарий у списка объясняет причину и фиксирует, что имена сверяются тестом с обёртками. Красный прогон на сборщике до правки: 1 failed, 155 deselected, сообщение «сборщик не несёт инструмент prefect-schedules.py». Зелёный после правки: 1 passed, 156 deselected; tests/test_fok_modules.py целиком 156 passed.
 
