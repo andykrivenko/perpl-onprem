@@ -51,6 +51,27 @@ Invoke-PerplStep -Name 'catalog' -Body {
             Copy-PerplTree -Src (Join-Path $pkgDir $part) -Dst (Join-Path $script:Root $part) -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
         }
     }
+    # Манифест развёртываний лежит в корне пакета одним файлом, а шаг
+    # регистрации читает его из корня установки. Правило то же, что у деревьев:
+    # одинаковый файл пропускается, отличающийся — конфликт, а не молчаливая
+    # замена. Без манифеста на узле регистрировать нечего, поэтому его
+    # отсутствие в пакете — отказ шага, а не тихий пропуск.
+    $manifestName = 'prefect.yaml'
+    $manifestSrc = Join-Path $pkgDir $manifestName
+    if (-not (Test-Path $manifestSrc)) { throw "манифест развёртываний в пакете не найден: $manifestSrc" }
+    $manifestDst = Join-Path $script:Root $manifestName
+    $manifestState = 'copied'
+    if (Test-Path $manifestDst) {
+        if ((Get-PerplFileHash -Path $manifestSrc) -eq (Get-PerplFileHash -Path $manifestDst)) {
+            $manifestState = 'same'
+        } else {
+            $conflicts += $manifestName
+            $manifestState = 'conflict'
+        }
+    } else {
+        Copy-Item $manifestSrc $manifestDst -Force
+        $copied += $manifestDst
+    }
     # Откат скопированного — регистрируется ДО возможного конфликта: красный
     # шаг погонит откат, и смешанного состояния не останется. Откат убирает
     # и созданные каталоги (сначала файлы, потом пустые каталоги). Списки
@@ -67,5 +88,5 @@ Invoke-PerplStep -Name 'catalog' -Body {
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"
     }
-    return @{ copied = $copied.Count; catalog_entries = @(Get-ChildItem (Join-Path $script:Root 'catalog') -Directory -ErrorAction SilentlyContinue).Count }
+    return @{ copied = $copied.Count; catalog_entries = @(Get-ChildItem (Join-Path $script:Root 'catalog') -Directory -ErrorAction SilentlyContinue).Count; manifest = $manifestState }
 }

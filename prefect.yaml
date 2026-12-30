@@ -13,12 +13,18 @@ deployments:
     work_pool:
       name: perpl-process
     tags: [prod, security]
+    schedules:
+      - cron: "30 0 * * *"
+        timezone: "UTC"
 
   - name: perpl-heartbeat
     entrypoint: catalog/perpl-heartbeat/flow.py:perpl_heartbeat
     work_pool:
       name: perpl-process
     tags: [prod, monitoring]
+    schedules:
+      - cron: "*/10 * * * *"
+        timezone: "UTC"
 
   - name: perpl-installer
     entrypoint: catalog/perpl-installer/flow.py:perpl_installer_flow
@@ -49,12 +55,75 @@ deployments:
     work_pool:
       name: perpl-process
     tags: [prod, monitoring]
+    schedules:
+      - cron: "*/15 * * * *"
+        timezone: "UTC"
 
   - name: perpl-session
     entrypoint: catalog/perpl-session/flow.py:create_session_flow
     work_pool:
       name: perpl-process
     tags: [prod, session]
+
+  - name: perpl-catalogguard
+    entrypoint: catalog/perpl-catalogguard/flow.py:perpl_catalogguard
+    work_pool:
+      name: perpl-process
+    tags: [prod, integrity]
+    schedules:
+      - cron: "0 5 * * *"
+        timezone: "UTC"
+
+  - name: perpl-guardcheck
+    entrypoint: catalog/perpl-guardcheck/flow.py:main
+    work_pool:
+      name: perpl-process
+    tags: [prod, monitoring]
+
+  - name: perpl-limiter-watchdog
+    entrypoint: catalog/perpl-limiter-watchdog/flow.py:perpl_limiter_watchdog
+    work_pool:
+      name: perpl-process
+    tags: [prod, security]
+    schedules:
+      - cron: "*/5 * * * *"
+        timezone: "UTC"
+
+  - name: perpl-session-close
+    entrypoint: catalog/perpl-session/flow.py:close_expired_flow
+    work_pool:
+      name: perpl-process
+    tags: [prod, session]
+    schedules:
+      - cron: "*/10 * * * *"
+        timezone: "UTC"
+
+  - name: perpl-session-audit
+    entrypoint: catalog/perpl-session/flow.py:audit_sessions_flow
+    work_pool:
+      name: perpl-process
+    tags: [prod, session]
+    schedules:
+      - cron: "0 * * * *"
+        timezone: "UTC"
+
+  - name: perpl-db-backup
+    entrypoint: catalog/perpl-db-backup/flow.py:perpl_db_backup
+    work_pool:
+      name: perpl-process
+    tags: [prod, backup]
+    schedules:
+      - cron: "30 2 * * *"
+        timezone: "UTC"
+
+  - name: perpl-history-cleanup
+    entrypoint: catalog/perpl-history-cleanup/flow.py:perpl_history_cleanup
+    work_pool:
+      name: perpl-process
+    tags: [prod, maintenance]
+    schedules:
+      - cron: "15 4 * * *"
+        timezone: "UTC"
 
 # Non-@flow catalog scripts kept in build/allowlist.txt (referenced by docs or
 # acceptance checklists; migrate to @flow or tools/ separately):

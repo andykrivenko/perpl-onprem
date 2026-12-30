@@ -41,10 +41,12 @@ catalog/cred-scan/
 catalog/perpl-asbackup-wire/
 catalog/perpl-asdoctor/
 catalog/perpl-catalogguard/
+catalog/perpl-db-backup/
 catalog/perpl-engsvc/
 catalog/perpl-filehash/
 catalog/perpl-guardcheck/
 catalog/perpl-heartbeat/
+catalog/perpl-history-cleanup/
 catalog/perpl-installer/
 catalog/perpl-key-probe/
 catalog/perpl-limiter-watchdog/

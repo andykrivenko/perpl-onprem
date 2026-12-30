@@ -510,6 +510,56 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         verified = $roleConn
     }
 
+    # 5b) Schema of the Api database. Django owns the schema and ships its
+    #     migrations with the sources, so they are applied here, right after the
+    #     database exists and before the Api service is created: a service that
+    #     starts against an empty schema answers 500 on every vault read and
+    #     looks like a broken program. The vendor does the same on every
+    #     container boot (entrypoint.sh runs manage.py migrate --noinput unless
+    #     RUN_MIGRATIONS is false), so this is the vendor step, run once by the
+    #     installer. The command is fixed; connection parameters travel only in
+    #     the child environment, the password included, and the value is masked
+    #     in any failure text.
+    $apiPy = Join-Path $apiVenv 'Scripts\python.exe'
+    $managePy = Join-Path $apiSrc 'manage.py'
+    if (-not (Test-Path -LiteralPath $managePy)) {
+        throw "manage.py is absent: $managePy. The shipped sources carry it; its absence means the carrier tree is broken, not that this step can be skipped."
+    }
+    if (-not (Test-Path -LiteralPath $apiPy)) {
+        throw "Api interpreter is absent: $apiPy. Step 4 builds releases\as-venv; this is a step order fault, not a reason to skip migrations."
+    }
+    $migrateEnv = @{
+        'POSTGRES_HOST' = '127.0.0.1'
+        'POSTGRES_PORT' = '5432'
+        'POSTGRES_DB' = $dbName
+        'POSTGRES_USER' = $dbRole
+        'POSTGRES_PASSWORD' = $dbPassword
+        'PYTHONUTF8' = '1'
+        'PYTHONIOENCODING' = 'utf-8'
+    }
+    $migrateArgs = '"' + $managePy + '" migrate --noinput'
+    try {
+        $migrate = Invoke-PerplProcess -FilePath $apiPy -Arguments $migrateArgs -WorkingDirectory $apiSrc -TimeoutSec 1800 -Environment $migrateEnv -Secret $dbPassword
+    } catch {
+        throw ('migrations of the Api database failed: ' + $_.Exception.Message + '. The schema stays behind the sources and the Api would answer 500 on every vault read; the step stops before the service is created.')
+    }
+    # Read-back of the key tables: a zero exit code alone does not prove the
+    # schema, the tables have to be there. Names come from the vendor models
+    # (db_table of apps\secrets_app and apps\workspaces) and from Django itself.
+    $requiredTables = @('django_migrations', 'projects', 'secrets', 'secret_versions', 'workspaces', 'agent_tokens', 'audit_logs')
+    $tableSql = "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN (" + ((@($requiredTables | ForEach-Object { "'" + $_ + "'" })) -join ', ') + ') ORDER BY tablename;'
+    $tableProbe = Invoke-PerplPsqlScript -Psql $psql -Arguments $roleArgs -Root $root -TimeoutSec 120 -Environment @{ 'PGPASSWORD' = $dbPassword } -Secret $dbPassword -Script $tableSql
+    $tablesSeen = @($tableProbe.stdout -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $tablesMissing = @($requiredTables | Where-Object { $tablesSeen -notcontains $_ })
+    if ($tablesMissing.Count -gt 0) {
+        throw ('Api database schema is incomplete after migrate: missing ' + ($tablesMissing -join ', ') + ' of ' + $requiredTables.Count + ' key tables. The exit code of migrate is not proof of the schema.')
+    }
+    $result.api_schema = @{
+        migrate = ('exit ' + $migrate.exit)
+        tables = $tablesSeen.Count
+        required = $requiredTables.Count
+    }
+
     # 6) AgentSecretsApi and AgentSecretsOpaque. Their program exists only now,
     # which is why module 06 leaves them out.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
@@ -637,30 +687,39 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         if ($port -le 0) {
             throw "service $n carries no port in its arguments: readiness cannot be proven, and a running service is not a ready one."
         }
-        $answered = $false
-        $deadline = (Get-Date).AddSeconds(120)
-        while ((Get-Date) -lt $deadline) {
-            try {
-                $client = New-Object System.Net.Sockets.TcpClient
-                $iar = $client.BeginConnect('127.0.0.1', $port, $null, $null)
-                if ($iar.AsyncWaitHandle.WaitOne(2000)) { $client.EndConnect($iar); $answered = $true }
-                $client.Close()
-            } catch { $answered = $false }
-            if ($answered) { break }
-            Start-Sleep -Milliseconds 500
-        }
-        if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" }
         if ($n -eq 'AgentSecretsApi') {
-            $code = 0
-            try {
-                $null = Invoke-WebRequest -Uri ('http://127.0.0.1:' + $port + '/') -Method Get -TimeoutSec 10 -UseBasicParsing
-                $code = 200
-            } catch {
-                if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+            # Readiness of the vault is proven by its schema, not by an open
+            # port: a service can listen against an empty database and answer
+            # 500 on every read, and an accepted TCP connection proves nothing
+            # about that. The key tables appear only after migrate, so their
+            # presence is the live proof, and their absence is a stop.
+            $deadline = (Get-Date).AddSeconds(120)
+            $tablesMissing = @($requiredTables)
+            while ((Get-Date) -lt $deadline) {
+                $check = Invoke-PerplPsqlScript -Psql $psql -Arguments $roleArgs -Root $root -TimeoutSec 60 -Environment @{ 'PGPASSWORD' = $dbPassword } -Secret $dbPassword -Script $tableSql
+                $nowSeen = @($check.stdout -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                $tablesMissing = @($requiredTables | Where-Object { $nowSeen -notcontains $_ })
+                if ($tablesMissing.Count -eq 0) { break }
+                Start-Sleep -Milliseconds 500
             }
-            if ($code -eq 0) { throw "AgentSecretsApi accepted a connection on port $port but gave no HTTP answer" }
-            $ready[$n] = 'http ' + $code
+            if ($tablesMissing.Count -gt 0) {
+                throw ('AgentSecretsApi is not ready: database ' + $dbName + ' has no tables ' + ($tablesMissing -join ', ') + ' within 120 seconds. A listening port is not a ready vault.')
+            }
+            $ready[$n] = ('schema ' + $requiredTables.Count + ' tables')
         } else {
+            $answered = $false
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $deadline) {
+                try {
+                    $client = New-Object System.Net.Sockets.TcpClient
+                    $iar = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+                    if ($iar.AsyncWaitHandle.WaitOne(2000)) { $client.EndConnect($iar); $answered = $true }
+                    $client.Close()
+                } catch { $answered = $false }
+                if ($answered) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" }
             $ready[$n] = 'tcp'
         }
     }

@@ -1,6 +1,6 @@
 {
   "checklist": "Окно 8.2 — приёмка стека Perpl_onprem на FOK",
-  "revision": 5,
+  "revision": 7,
   "generated": "2026-12-30",
   "role": "вход будущего модуля приёмки окна 8.2 (installer/fok/modules)",
   "source": {
@@ -13,7 +13,7 @@
     "registry_version": "2.25.15",
     "index_version": "2.12.14"
   },
-  "criteria_count": 11,
+  "criteria_count": 13,
   "criteria": [
     {
       "id": "W82-01",
@@ -213,13 +213,13 @@
       "target": "127.0.0.1:8099 — порт ограничителя и публичного входа туннеля (services.perpl-limit.port), пересылка на мост 127.0.0.1:8100 (services.perpl-bridge.port)",
       "expect": "ограничитель perpl-limit есть и работает, отвечает на 8099 кодом 200 на /__limit/health, порт 8099 слушается процессом из дерева perpl-limit; мост отвечает на 8100 любым HTTP-ответом, порт 8100 слушается процессом из дерева perpl-bridge",
       "fail_codes": [
-   "limiter_absent",
-   "limiter_not_running",
-   "limiter_no_answer",
-   "port_not_owned_by_limiter",
-   "bridge_no_answer",
-   "port_not_owned_by_bridge"
-  ],
+        "limiter_absent",
+        "limiter_not_running",
+        "limiter_no_answer",
+        "port_not_owned_by_limiter",
+        "bridge_no_answer",
+        "port_not_owned_by_bridge"
+      ],
       "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-10",
       "note": "Критерий перевёрнут решением архитектора 30.12.2026: раньше требовалось отсутствие ограничителя на FOK, теперь он обязателен, потому что туннель публикует 8099 и каждый внешний запрос обязан пройти через него. Порты подтверждаются окружением служб: модуль 09-limit задаёт LIMIT_LISTEN=8099 и LIMIT_UPSTREAM_PORT=8100, модуль 09-bridge задаёт PERPL_MCP_PROXY_PORT=8100 из конфигурации"
     },
@@ -239,6 +239,45 @@
       ],
       "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-11",
       "note": "Требует входа владельца в хранилище: операторский шаг выполняется в окне приёмки, где владелец присутствует; без его входа проба не считается пройденной. Разбор идёт по кодам ответа ok= и счётчику vault:true, без поиска слов в выводе"
+    },
+    {
+      "id": "W82-12",
+      "kind": "task_run",
+      "status": "ready",
+      "source_quote": "Письмо архитектора 30.12.2026, задача М, пункт (д): «новый критерий приёмки W82 — список деплойментов на постоянном сервере совпадает с prefect.yaml, worker опрашивает пул, у плановых есть расписания, коды отказа по каждому расхождению»",
+      "what": "Сверка списка развёртываний на постоянном сервере Prefect с манифестом узла prefect.yaml, расписаний плановых задач и работника пула, одним разборщиком tools/prefect-deployments.py",
+      "expect": "каждое имя манифеста есть на сервере и в том же пуле, на сервере нет развёртываний вне манифеста, у плановых развёртываний есть cron из манифеста, у ручных расписаний нет, пул perpl-process типа process не на паузе и имеет работника в состоянии ONLINE; имена и адреса печатаются, значения секретов не печатаются",
+      "fail_codes": [
+        "manifest_absent",
+        "deployments_tool_absent",
+        "deployments_unreadable:<причина>",
+        "deployment_absent:<имя>",
+        "deployment_extra:<имя>",
+        "deployment_pool_mismatch:<имя>",
+        "schedule_absent:<имя>",
+        "schedule_extra:<имя>",
+        "worker_pool_absent:<пул>",
+        "worker_pool_type:<тип>",
+        "worker_pool_paused",
+        "worker_offline:<пул>"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-12",
+      "note": "Обе стороны сравнения читает один инструмент: манифест — разбором YAML, сервер — клиентом Prefect, поэтому формат таблиц командной строки в сравнение не попадает. Запуск идёт питоном окружения prefect, учётные данные сервера передаются только окружением процесса"
+    },
+    {
+      "id": "W82-13",
+      "kind": "task_run",
+      "status": "ready",
+      "source_quote": "Письмо архитектора 30.12.2026, задача Н, пункт (в): «новый критерий W82 — таблицы на месте»",
+      "what": "Проверка схемы базы AgentSecrets прямой выборкой из pg_tables и счётчиком записей django_migrations",
+      "expect": "в базе есть все ключевые таблицы хранилища (django_migrations, projects, secrets, secret_versions, workspaces, agent_tokens, audit_logs) и в django_migrations есть записи; имена таблиц печатаются, значения секретов не печатаются",
+      "fail_codes": [
+        "schema_unreadable:<причина>",
+        "table_absent:<имя>",
+        "migrations_absent"
+      ],
+      "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-13",
+      "note": "Имена таблиц взяты из моделей вендора: db_table в apps/secrets_app/models.py (projects, secrets, secret_versions), apps/workspaces/models.py (workspaces, agent_tokens, audit_logs) и django_migrations самого Django. Пароль роли базы берётся из хранилища и передаётся только окружением процесса psql"
     }
   ],
   "gaps": [],
@@ -320,5 +359,21 @@
     ],
     "supersedes": "closed_in_1_0_4, D3: perpl_svc — учётка моста и worker, но не реальный потребитель ключа модели; решение архитектора 30.12.2026",
     "source_pin": "пин источника остаётся историческим (1.0.4): хеш коммита-носителя неизвестен до коммита, перепин — отдельным шагом"
+  },
+  "revision_6": {
+    "date": "2026-12-30",
+    "document_version": "1.0.4",
+    "changed": [
+      "добавлен W82-12: прослойка процессов на постоянном сервере — список развёртываний против prefect.yaml, расписания плановых, живой работник пула"
+    ],
+    "source_pin": "пин источника остаётся историческим (1.0.4): основание W82-12 — письмо архитектора 30.12.2026, задача М, пункт (г); перепин источника отдельным шагом"
+  },
+  "revision_7": {
+    "date": "2026-12-30",
+    "document_version": "1.0.4",
+    "changed": [
+      "добавлен W82-13: схема базы AgentSecrets — ключевые таблицы и записи миграций Django"
+    ],
+    "source_pin": "пин источника остаётся историческим (1.0.4): основание W82-13 — письмо архитектора 30.12.2026, задача Н, пункт (в); перепин источника отдельным шагом"
   }
 }

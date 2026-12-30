@@ -35,12 +35,16 @@ class TestModuleShape(unittest.TestCase):
         self.assertEqual(names[-1], "91-acceptance-82.ps1")
         self.assertLess(names.index("90-acceptance.ps1"), names.index("91-acceptance-82.ps1"))
 
-    def test_all_eleven_criteria_have_a_check_entry(self):
+    def test_all_thirteen_criteria_have_a_check_entry(self):
+        # Правка класса (i) по слову архитектора: задача М, пункт (г) добавляет
+        # критерий W82-12 (прослойка процессов), задача Н, пункт (в) — W82-13
+        # (схема базы хранилища), поэтому счёт и обход выросли с одиннадцати до
+        # тринадцати. Оба пункта перечислены в описании PR.
         text = module_text()
-        for i in range(1, 12):
+        for i in range(1, 14):
             key = "W82-%02d" % i
             self.assertEqual(text.count("$checks['%s']" % key), 1, key)
-        self.assertEqual(len(checklist()["criteria"]), 11)
+        self.assertEqual(len(checklist()["criteria"]), 13)
 
     def test_every_checklist_fail_code_is_used(self):
         text = module_text()
