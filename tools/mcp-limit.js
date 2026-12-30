@@ -246,14 +246,19 @@ function policyNow() {
   return polCache;
 }
 function policyFault() {
-  // Fail-closed marker: null when the policy file is present and parses,
-  // otherwise a short reason. An absent or unreadable policy is not a reason
-  // to pass calls through: the caller sees a refusal, not a silent skip.
+  // Fail-closed marker: null when the policy file is present, parses and names a
+  // known mode, otherwise a short reason. An absent or unreadable policy is not
+  // a reason to pass calls through: the caller sees a refusal, not a silent skip.
+  // A mode other than 'none' or 'enforce' — a typo like 'enforced' or no field at
+  // all — is a fault too (пункт П30): reading it as 'none' would turn a broken
+  // rule file into observation and let every call through while the health page
+  // looked calm. An unknown mode refuses calls until the file is fixed.
   try {
     if (!fs.existsSync(CFG.policyPath)) { return 'policy-missing'; }
   } catch (e) { return 'policy-unreadable'; }
   const p = readJson(CFG.policyPath);
   if (!p || typeof p !== 'object' || !p.version) { return 'policy-unreadable'; }
+  if (p.mode !== 'none' && p.mode !== 'enforce') { return 'policy-mode-invalid'; }
   return null;
 }
 function tokenFp(t) { try { return crypto.createHash('sha256').update(String(t)).digest('hex').slice(0, 16); } catch (e) { return 'err'; } }
