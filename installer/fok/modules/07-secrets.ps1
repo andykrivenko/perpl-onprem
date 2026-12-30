@@ -224,17 +224,20 @@ Invoke-PerplStep -Name 'secrets' -Body {
     #     and NGROK_AUTHTOKEN in the WinRM process environment of this run, and
     #     the configuration carries only their names: the installer neither
     #     generates nor asks for these values. A present value goes to the
-    #     store, and NGROK_AUTHTOKEN also to the machine environment that the
-    #     tunnel service reads. An absent value is reported by name and is not a
+    #     store and nowhere else: no copy is written to the machine-wide
+    #     registry environment any more (decision of 30.12.2026). The tunnel
+    #     services get NGROK_AUTHTOKEN from their own service environment,
+    #     which module 11 sets from the store, so the token is visible only to
+    #     whoever can read the service parameters and not to every process on
+    #     the host. An absent value is reported by name and is not a
     #     stop: these are the owner's values, their absence must not block the
     #     rest of the install, and it stays visible in the report and at
     #     acceptance. The report carries names and lengths only.
     $externalStored = @()
     $externalAbsent = @()
-    $externalMachine = @()
     $externalMap = @(
-        @{ property = 'deepseek_api_key'; variable = 'DEEPSEEK_API_KEY'; machine = $false },
-        @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN'; machine = $true }
+        @{ property = 'deepseek_api_key'; variable = 'DEEPSEEK_API_KEY' },
+        @{ property = 'ngrok_authtoken'; variable = 'NGROK_AUTHTOKEN' }
     )
     foreach ($m in $externalMap) {
         $prop = $null
@@ -250,14 +253,9 @@ Invoke-PerplStep -Name 'secrets' -Body {
         }
         Write-PerplSecretValue -Name $secretName -Value $value | Out-Null
         $externalStored += ($secretName + ':' + $value.Length)
-        if ($m.machine) {
-            [Environment]::SetEnvironmentVariable($m.variable, $value, 'Machine')
-            $externalMachine += $secretName
-        }
     }
     $result.external_secrets = $externalStored
     $result.external_absent = $externalAbsent
-    $result.external_machine = $externalMachine
 
     # 3c) OPAQUE sidecar secrets. The vendor sidecar refuses to run without
     #     both values and never generates key material when it starts: a record

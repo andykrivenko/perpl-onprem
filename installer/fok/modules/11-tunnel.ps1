@@ -1,9 +1,11 @@
 # 11-tunnel.ps1 — две службы туннелей: perpl-ngrok-fok (управление, tcp 5985)
 # и perpl-ngrok-bridge (публичный вход моста, https на 127.0.0.1:8099).
-# NGROK_AUTHTOKEN кладётся в МАШИННОЕ окружение (по дизайну) и читается
-# обёртками tools\start-ngrok-fok.ps1 и tools\start-ngrok-bridge-fok.ps1 в
-# рантайме (службы не видят машинные переменные, выставленные после загрузки,
-# без перезагрузки).
+# NGROK_AUTHTOKEN берётся из хранилища (шаг 07 положил его туда) и уходит в
+# ОКРУЖЕНИЕ СЛУЖБЫ через nssm; обёртки tools\start-ngrok-fok.ps1 и
+# tools\start-ngrok-bridge-fok.ps1 читают его как переменную процесса, а ngrok
+# наследует её от службы. В машинное окружение значение не пишется (решение
+# 30.12.2026): там его видит любой процесс узла, а параметры службы — только
+# администраторы и SYSTEM.
 # Бесплатный тариф (решение владельца): адрес туннеля меняется после
 # перезапуска — адреса переснимаются и пишутся в state\ops:
 # fok-ngrok-endpoint.txt (управление) и fok-public-endpoint.txt (мост).
@@ -15,15 +17,14 @@
 # Значение токена не печатается и в журнал не попадает: только имя и длина.
 
 Invoke-PerplStep -Name 'tunnel' -Body {
-    if ([string]::IsNullOrWhiteSpace($env:NGROK_AUTHTOKEN)) {
-        throw 'NGROK_AUTHTOKEN не передан в окружении установки'
+    # Токен ngrok владелец передаёт в окружении установки, шаг 07 кладёт его в
+    # хранилище. Источник здесь — хранилище, окружение установки остаётся
+    # запасным путём (перенос узла, ручной прогон). Значение не печатается.
+    $ngrokToken = Read-PerplSecretValue -Name 'NGROK_AUTHTOKEN'
+    if ([string]::IsNullOrWhiteSpace($ngrokToken)) { $ngrokToken = $env:NGROK_AUTHTOKEN }
+    if ([string]::IsNullOrWhiteSpace($ngrokToken)) {
+        throw 'NGROK_AUTHTOKEN не найден ни в хранилище, ни в окружении установки'
     }
-
-    # Машинное окружение: токен живёт в реестре машины, не в файлах.
-    [Environment]::SetEnvironmentVariable('NGROK_AUTHTOKEN', $env:NGROK_AUTHTOKEN, 'Machine')
-    Register-PerplRollback -Undo { [Environment]::SetEnvironmentVariable('NGROK_AUTHTOKEN', $null, 'Machine') }
-    $back = [Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Machine')
-    if ([string]::IsNullOrWhiteSpace($back)) { throw 'NGROK_AUTHTOKEN не записался в машинное окружение (read-back пуст)' }
 
     $nssm = Get-PerplNssm -NssmPath (Join-Path $script:Root 'releases\nssm\nssm.exe')
     $wrap = Join-Path $script:Root 'tools\start-ngrok-fok.ps1'
@@ -38,6 +39,9 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -ObjectName '.\perpl_svc' `
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
 
+    # Токен уходит в окружение самой службы: обёртка читает его как переменную
+    # процесса, ngrok наследует её же. В отчёт и журнал идёт только длина.
+    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok' -Variables @{ NGROK_AUTHTOKEN = $ngrokToken }
     $null = Start-PerplService -Name 'perpl-ngrok-fok' -TimeoutSec 60
 
     # Ждём локальный API ngrok и снимаем адрес туннеля.
@@ -111,7 +115,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -AppExit 'Restart' `
         -ObjectName '.\perpl_svc' `
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
-    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$bridgePort }
+    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$bridgePort; NGROK_AUTHTOKEN = $ngrokToken }
     $null = Start-PerplService -Name 'perpl-ngrok-bridge' -TimeoutSec 60
 
     # 4) Адрес публичного входа. Основной путь — logfmt-лог самой службы: у

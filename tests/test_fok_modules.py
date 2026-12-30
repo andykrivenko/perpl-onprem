@@ -683,10 +683,19 @@ class TestBridgeTunnelAndPublicEndpoint(unittest.TestCase):
         raw = (ROOT / "tools" / "ngrok-bridge-policy.yml.template").read_bytes()
         self.assertEqual(raw, raw.decode("ascii").encode("ascii"))
 
-    def test_bridge_wrapper_is_ascii_and_takes_token_from_machine_env(self):
+    def test_bridge_wrapper_is_ascii_and_takes_token_from_process_env(self):
+        # Слово архитектора 30.12.2026: токен приходит окружением службы, а
+        # машинное чтение остаётся запасным путём для узлов, поставленных до
+        # этой правки (laptop_2).
         raw = (ROOT / "tools" / "start-ngrok-bridge-fok.ps1").read_bytes()
         t = raw.decode("ascii")
+        self.assertIn("[Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Process')", t)
         self.assertIn("[Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Machine')", t)
+        self.assertLess(
+            t.index("'NGROK_AUTHTOKEN', 'Process'"),
+            t.index("'NGROK_AUTHTOKEN', 'Machine'"),
+            "окружение процесса читается первым, машинное только как запасное",
+        )
         self.assertIn("--traffic-policy-file", t)
         self.assertIn("NGROK_BRIDGE_POLICY_ABSENT", t)
         self.assertIn("PERPL_MCP_PROXY_PORT", t)

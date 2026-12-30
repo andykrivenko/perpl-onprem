@@ -22,4 +22,4 @@ jobs:
       - name: Module unit suite
         run: python -m pytest -m unit -q
       - name: Installer and FOK module tests
-        run: python -m pytest tests/test_installer.py tests/test_fok_modules.py tests/test_access.py tests/test_health_check.py tests/test_secrets_module.py tests/test_narrow_rights.py tests/test_collector_secret_safety.py tests/test_generated_secrets.py tests/test_release_documents.py tests/test_config_validate.py tests/test_inspect_verify.py tests/test_prefect_hashes.py tests/test_agentsecrets_hashes.py tests/test_process_helper_secrets.py -q
+        run: python -m pytest tests/test_installer.py tests/test_fok_modules.py tests/test_access.py tests/test_health_check.py tests/test_secrets_module.py tests/test_narrow_rights.py tests/test_collector_secret_safety.py tests/test_generated_secrets.py tests/test_release_documents.py tests/test_config_validate.py tests/test_inspect_verify.py tests/test_prefect_hashes.py tests/test_agentsecrets_hashes.py tests/test_process_helper_secrets.py tests/test_tunnel_token_scope.py -q

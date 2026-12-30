@@ -136,11 +136,13 @@ def test_owner_delivered_secrets_are_stored_and_reported_by_name():
     # Отсутствие значения не стоп: имя уходит в отчёт, установка продолжается.
     assert "$externalAbsent += $secretName" in text
     assert "$result.external_absent = $externalAbsent" in text
-    # Только туннельный токен попадает в машинное окружение службы туннеля.
-    assert "[Environment]::SetEnvironmentVariable($m.variable, $value, 'Machine')" in text
-    assert text.count("machine = $true") == 1
-    assert text.count("machine = $false") == 1
-    assert "$result.external_machine = $externalMachine" in text
+    # Слово архитектора 30.12.2026: машинной записи секретов больше нет. В
+    # реестре машины значение видит любой процесс узла, поэтому токен туннеля
+    # живёт только в хранилище, а службы получают его своим окружением (шаг 11).
+    assert "'Machine'" not in text, "машинная запись секрета запрещена"
+    assert "machine = $true" not in text
+    assert "machine = $false" not in text
+    assert "$result.external_machine" not in text
 
 
 def test_opaque_token_is_generated_when_the_store_has_none():

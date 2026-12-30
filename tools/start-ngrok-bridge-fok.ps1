@@ -1,8 +1,11 @@
 # start-ngrok-bridge-fok.ps1 - service wrapper for the public MCP bridge tunnel.
 # The tunnel publishes the local bridge (127.0.0.1:8099) as an HTTPS endpoint.
-# NGROK_AUTHTOKEN is read from the MACHINE environment at start: services
-# inherit the SCM environment from boot, so a machine variable written after
-# boot is invisible to them without a restart. The token is never printed and
+# NGROK_AUTHTOKEN comes from the service environment that module 11 sets with
+# nssm (AppEnvironmentExtra): the token is no longer written to the machine-wide
+# registry environment (decision of 30.12.2026). The machine environment stays as
+# a fallback read for sites installed before that change (laptop_2), where the
+# token still lives there. ngrok inherits the variable from this process, so the
+# value never has to be passed on a command line. The token is never printed and
 # never written to a file.
 # The local port comes from PERPL_MCP_PROXY_PORT (default 8099) so the wrapper
 # stays portable between sites, the same way bin\start-mcp-bridge.cmd does.
@@ -17,7 +20,10 @@ $root = 'C:\Perpl_onprem'
 $ngrok = Join-Path $root 'ngrok\ngrok.exe'
 $policy = Join-Path $root 'config\ngrok-policy.yml'
 
-$token = [Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Machine')
+$token = [Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Process')
+if ([string]::IsNullOrWhiteSpace($token)) {
+    $token = [Environment]::GetEnvironmentVariable('NGROK_AUTHTOKEN', 'Machine')
+}
 if ([string]::IsNullOrWhiteSpace($token)) {
     Write-Output 'NGROK_AUTHTOKEN_NOT_SET'
     exit 3
