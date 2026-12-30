@@ -48,7 +48,7 @@ Invoke-PerplStep -Name 'limit' -Body {
     foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge' -and $s.port) { $upPort = [int]$s.port } }
     if ($upPort -lt 1) { throw 'installer config has no port for perpl-bridge: the limiter forwards to it' }
     if ($upPort -eq $port) {
-        throw ("limiter port $port equals bridge port $upPort: the limiter stands in front of the bridge, so the two ports differ")
+        throw ("limiter port $port equals bridge port ${upPort}: the limiter stands in front of the bridge, so the two ports differ")
     }
     $result.listen = ('{0}:{1}' -f $bind, $port)
     $result.upstream = ('{0}:{1}' -f $bind, $upPort)
