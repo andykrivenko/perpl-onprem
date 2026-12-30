@@ -1,4 +1,4 @@
-# 09-bridge.ps1 -- Perpl MCP bridge perpl-bridge.
+﻿# 09-bridge.ps1 -- Perpl MCP bridge perpl-bridge.
 #
 # Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4 item 10.
 #

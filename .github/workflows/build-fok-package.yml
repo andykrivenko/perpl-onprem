@@ -119,6 +119,44 @@ jobs:
           }
           Write-Host "пакет проверен: $($lock.bundle_file), $size байт, $hash, записей в архиве $($names.Count)"
 
+      # Разбор всего PowerShell пакета настоящим 5.1 (П38, вердикт P4E 30.12.2026).
+      #
+      # Живой дефект: модуль 09-limit.ps1 падал на разборе в 5.1 из-за
+      # "bridge port $upPort:" — двоеточие сразу после переменной в двойных
+      # кавычках 5.1 читает как диск и отказывает разбором
+      # InvalidVariableReferenceWithDrive; а модуль 09-bridge.ps1 без BOM при
+      # не-ASCII байтах читался как ANSI и давал четыре ошибки разбора. Оба
+      # файла проходили pwsh 7 и все прежние ворота, потому что разбора 5.1 не
+      # было нигде. Поэтому разбирается каждый ps1 и psm1 из собранного пакета,
+      # а не из репозитория: ворота проверяют то, что уедет на узел. Оболочка
+      # powershell, а не pwsh: нужна именно 5.1, и версия проверяется отдельно,
+      # чтобы шаг не уехал молча на 7.
+      - name: Parse every packaged script with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "шаг обязан идти под Windows PowerShell 5.1, а не $($PSVersionTable.PSVersion)" }
+          $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
+          $zip = Join-Path 'dist' $lock.bundle_file
+          if (-not (Test-Path $zip)) { throw "нет пакета по описи: $zip" }
+          $root = Join-Path $env:RUNNER_TEMP 'ps51-parse'
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          Expand-Archive -Path $zip -DestinationPath $root -Force
+          $scripts = @(Get-ChildItem $root -Recurse -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.psm1' })
+          if ($scripts.Count -eq 0) { throw 'в пакете нет ни одного ps1/psm1: разбирать нечего, ворота были бы пустыми' }
+          $fails = @()
+          foreach ($s in $scripts) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$null, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              foreach ($e in $errors) {
+                $fails += ("$($s.FullName.Substring($root.Length + 1)):$($e.Extent.StartLineNumber) $($e.Message)")
+              }
+            }
+          }
+          if ($fails.Count -gt 0) { throw ("разбор 5.1 отверг скрипты пакета: " + ($fails -join ' | ')) }
+          Write-Host "разбор 5.1 прошёл: скриптов в пакете $($scripts.Count), ошибок нет"
+
       - name: Prove the package matches HEAD file by file
         shell: pwsh
         run: |
