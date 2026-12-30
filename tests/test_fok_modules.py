@@ -637,7 +637,7 @@ class TestHeartbeatIsADeployment(unittest.TestCase):
     def test_design_names_the_deployment_and_window_services(self):
         t = self.design()
         self.assertIn("деплоймент планировщика perpl-heartbeat", t)
-        self.assertIn("служб в окне 8.2 девять", t)
+        self.assertIn("служб в окне 8.2 десять", t)
         self.assertNotIn("perpl-heartbeat на FOK — служба NSSM", t)
         # Шапка документа должна совпадать с реестром: в 1.3.10 она осталась 1.3.9.
         registry = json.loads((ROOT / "docs" / "perpl-docs-registry.json").read_text(encoding="utf-8"))
