@@ -31,9 +31,42 @@ $script:Root = $Root
 $script:JournalDir = $JournalDir
 
 function Fail-BeforeStart {
-    param([Parameter(Mandatory=$true)][string]$Reason)
+    param([Parameter(Mandatory=$true)][string]$Reason, [int]$Code = 2)
+    # Код возврата: 2 — отказ до первого шага (состояние узла не тронуто),
+    # 1 — отказ после откатанного шага. По умолчанию 2: почти все вызовы стоят
+    # в предусловиях.
+    $script:PerplFailCode = $Code
     Write-PerplJournal -Event fail -Step 'preconditions' -Data @{ error = $Reason }
     throw $Reason
+}
+
+# Явные коды возврата (пробел раздела 8 регламента, пункт 3): 0 — установка
+# завершена зелёно, 1 — шаг упал и сделанное откатано, 2 — отказ до первого шага,
+# состояние узла не тронуто. Загрузчик печатает код строкой bootstrap:
+# install-fok exit=<код>, и по коду идёт разбор: 2 — смотреть предусловия,
+# 1 — смотреть журнал упавшего шага и откат. Раньше код был только побочным
+# следствием throw: 1 на любой отказ, и отличить «не начинали» от «сломались
+# на середине» по нему было нельзя.
+#
+# Код ставится только на размеченных отказах: Fail-BeforeStart помечает 2, отказ
+# шага помечает 1. Неразмеченная ошибка установку не останавливает, как и до этой
+# правки: $ErrorActionPreference здесь Continue, и ловить такие ошибки трапом
+# значило бы менять поведение установки, а не только код возврата. Живой прогон
+# это и показал: первая версия с трапом останавливала установку там, где раньше
+# она шла дальше, и тесты предусловий получили пустой журнал.
+$script:PerplFailCode = 0
+trap {
+    $reason = $_.Exception.Message
+    if ($script:PerplFailCode -eq 2) {
+        Write-Host ('Установка не начата, состояние узла не тронуто: ' + $reason)
+        exit 2
+    }
+    if ($script:PerplFailCode -eq 1) {
+        Write-Host ('Установка остановлена, сделанное откатано: ' + $reason)
+        exit 1
+    }
+    Write-Host ('Ошибка шага, установка продолжается: ' + $reason)
+    continue
 }
 
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
@@ -213,7 +246,7 @@ foreach ($mod in $modules) {
         # Гонка между предполётным проходом и запуском: откатываем уже сделанное,
         # иначе отказ сам создаёт полусобранное состояние.
         if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
-        Fail-BeforeStart "модуль не найден: $mod"
+        Fail-BeforeStart "модуль не найден: $mod" -Code 1
     }
     try {
         . $path
@@ -222,6 +255,7 @@ foreach ($mod in $modules) {
         # Если нет — пишем сами и откатываем то, что зарегистрировано.
         Write-PerplJournal -Event fail -Step $mod -Data @{ error = $_.Exception.Message }
         if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
+        $script:PerplFailCode = 1
         throw "модуль $mod упал: $($_.Exception.Message)"
     }
 }
@@ -240,3 +274,5 @@ if ($script:PerplEngineModelWithoutKey) {
 
 Write-PerplJournal -Event ok -Step 'install-fok.complete' -Data @{ modules = $modules.Count }
 Write-Host 'Установка завершена зелёно. Журнал:' $JournalDir
+# Код 0 заявляется явно, а не получается по умолчанию: загрузчик читает именно его.
+exit 0
