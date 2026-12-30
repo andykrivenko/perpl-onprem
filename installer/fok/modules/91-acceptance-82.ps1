@@ -320,8 +320,33 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
                         $f5 += ('tool_call_unavailable: вызов opencode_status не прошёл, код ' + [string]$rcall.code)
                     } elseif ($rcall.json -and $rcall.json.error) {
                         $f5 += ('tool_call_failed: ' + [string]$rcall.json.error.message)
+                    } elseif ($rcall.json.result -and ($rcall.json.result.isError -eq $true)) {
+                        $f5 += 'tool_call_error_state: мост вернул isError, ответ движка не получен'
                     } else {
-                        $n5 += 'tool_call_answered: opencode_status'
+                        # Текст ответа собирается из всех text-полей content: мост
+                        # при мёртвом движке отвечает обычным текстом
+                        # «Server: UNREACHABLE» с result.isError=false, и прежняя
+                        # проверка считала это зелёным (пятый блокер P4E,
+                        # 30.12.2026). Зелёный теперь только явный признак живого
+                        # движка в ответе: «Server: healthy».
+                        $answerParts = @()
+                        if ($rcall.json -and $rcall.json.result -and $rcall.json.result.content) {
+                            foreach ($c in @($rcall.json.result.content)) {
+                                if ($null -ne $c -and $null -ne $c.PSObject.Properties['text'] -and $null -ne $c.text) {
+                                    $answerParts += [string]$c.text
+                                }
+                            }
+                        }
+                        $answerText = ($answerParts -join "`n")
+                        if ([string]::IsNullOrWhiteSpace($answerText)) {
+                            $f5 += 'tool_call_unexpected_answer: пустой ответ вызова opencode_status'
+                        } elseif ($answerText -notmatch 'Server:\s*healthy') {
+                            $head = $answerText.Trim()
+                            if ($head.Length -gt 120) { $head = $head.Substring(0, 120) }
+                            $f5 += ('tool_call_unexpected_answer: ' + $head)
+                        } else {
+                            $n5 += 'tool_call_answered: opencode_status, Server: healthy'
+                        }
                     }
                 }
             }

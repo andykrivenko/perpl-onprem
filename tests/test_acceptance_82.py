@@ -253,6 +253,81 @@ class TestDependencyChain(unittest.TestCase):
         # Особый путь туннеля снят, пометка о дизайне осталась.
         self.assertNotIn("if (-not ($live -contains 'perpl-bridge'))", text)
         self.assertIn("dependency_tunnel_note", text)
+class TestToolCallIsProvenLive(unittest.TestCase):
+    """W82-05: живой вызов обязан доказать живой движок, а не просто ответ.
+
+    Мост при мёртвом движке отвечает обычным текстом «Server: UNREACHABLE»
+    с result.isError=false (пятый блокер P4E, 30.12.2026). Поэтому зелёный —
+    только при трёх условиях вместе: нет json.error, isError не true, в тексте
+    ответа есть «Server: healthy». Два ответа моста ниже — фикстуры обоих
+    исходов; проверки идут утверждениями, а не логами.
+    """
+
+    HEALTHY = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+            "content": [{"type": "text", "text": "Server: healthy\nVersion: 1.18.4"}],
+            "isError": False,
+        },
+    }
+    UNREACHABLE = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {"content": [{"type": "text", "text": "Server: UNREACHABLE"}], "isError": False},
+    }
+    EMPTY = {"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": ""}], "isError": False}}
+    ERROR_STATE = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {"content": [{"type": "text", "text": "Server: healthy"}], "isError": True},
+    }
+
+    @staticmethod
+    def verdict(answer: dict) -> str:
+        """Модель правила из модуля 91-acceptance-82.ps1, блок tools/call."""
+        if answer.get("error"):
+            return "tool_call_failed"
+        result = answer.get("result") or {}
+        if result.get("isError") is True:
+            return "tool_call_error_state"
+        text = "\n".join(
+            str(part.get("text")) for part in (result.get("content") or []) if part.get("text") is not None
+        )
+        if not text.strip():
+            return "tool_call_unexpected_answer"
+        if re.search(r"Server:\s*healthy", text) is None:
+            return "tool_call_unexpected_answer"
+        return "green"
+
+    def test_healthy_bridge_answer_is_green(self):
+        self.assertEqual(self.verdict(self.HEALTHY), "green", "живой движок обязан давать зелёный")
+
+    def test_unreachable_bridge_answer_is_red(self):
+        self.assertEqual(
+            self.verdict(self.UNREACHABLE),
+            "tool_call_unexpected_answer",
+            "текст Server: UNREACHABLE обязан быть красным, это и был ложный зелёный",
+        )
+
+    def test_empty_answer_is_red(self):
+        self.assertEqual(self.verdict(self.EMPTY), "tool_call_unexpected_answer")
+
+    def test_error_state_answer_is_red(self):
+        self.assertEqual(self.verdict(self.ERROR_STATE), "tool_call_error_state")
+
+    def test_module_requires_all_three_conditions(self):
+        text = module_text()
+        # Условия живут в самом модуле, а не только в этой модели.
+        self.assertIn("Server:\\s*healthy", text.replace("'", ""), "модуль не проверяет признак живого движка")
+        self.assertIn("$rcall.json.error", text)
+        self.assertIn("$rcall.json.result.isError -eq $true", text)
+        self.assertIn("tool_call_error_state", text)
+        self.assertIn("tool_call_unexpected_answer", text)
+        # Прежний зелёный без доказательства снят: иначе откат правки пройдёт молча.
+        self.assertNotIn("$n5 += 'tool_call_answered: opencode_status'\n", text)
+        self.assertIn("tool_call_answered: opencode_status, Server: healthy", text)
+
 
 if __name__ == "__main__":
     unittest.main()
