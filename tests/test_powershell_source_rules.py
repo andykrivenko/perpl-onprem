@@ -168,6 +168,23 @@ def test_single_quoted_text_is_not_checked():
     assert variable_colon_hits(text) == [], "одинарные кавычки 5.1 не разбирает как переменные"
 
 
+def test_ci_step_text_is_pure_ascii():
+    """Текст шага 5.1 только ASCII: иначе шаг падает на самом себе.
+
+    Раннер пишет скрипт шага в файл как UTF-8 без BOM, а 5.1 читает его как
+    ANSI. Первый прогон шага 30.12.2026 покраснел именно так: на русских
+    строках «Unexpected token» и «The string is missing the terminator».
+    Русский текст в файлах репозитория допустим (там BOM), в тексте шага — нет.
+    """
+    text = WORKFLOW.read_text(encoding="utf-8")
+    name = "      - name: Parse every packaged script with Windows PowerShell 5.1"
+    start = text.index(name)
+    nxt = text.find("\n      - name:", start + len(name))
+    block = text[start:] if nxt < 0 else text[start:nxt]
+    bad = sorted({ch for ch in block if ord(ch) > 127})
+    assert not bad, f"в тексте шага 5.1 не-ASCII символы {bad}: 5.1 прочитает их как ANSI"
+
+
 def test_ci_parses_packaged_scripts_with_51():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "Parse every packaged script with Windows PowerShell 5.1" in text, (

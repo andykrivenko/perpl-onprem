@@ -131,19 +131,26 @@ jobs:
       # а не из репозитория: ворота проверяют то, что уедет на узел. Оболочка
       # powershell, а не pwsh: нужна именно 5.1, и версия проверяется отдельно,
       # чтобы шаг не уехал молча на 7.
+      #
+      # Текст самого шага — только ASCII, и это не стиль. Раннер пишет скрипт
+      # шага в файл как UTF-8 без BOM, а 5.1 читает его как ANSI: первый прогон
+      # этого шага 30.12.2026 покраснел именно так, на русских строках, с
+      # "Unexpected token" и "The string is missing the terminator". Русские
+      # сообщения допустимы в файлах репозитория (там BOM), но не в тексте шага;
+      # чистота ASCII проверяется тестом, чтобы это не повторилось.
       - name: Parse every packaged script with Windows PowerShell 5.1
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "шаг обязан идти под Windows PowerShell 5.1, а не $($PSVersionTable.PSVersion)" }
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "this step must run under Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)" }
           $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
           $zip = Join-Path 'dist' $lock.bundle_file
-          if (-not (Test-Path $zip)) { throw "нет пакета по описи: $zip" }
+          if (-not (Test-Path $zip)) { throw "no package for the lock: $zip" }
           $root = Join-Path $env:RUNNER_TEMP 'ps51-parse'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           Expand-Archive -Path $zip -DestinationPath $root -Force
           $scripts = @(Get-ChildItem $root -Recurse -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.psm1' })
-          if ($scripts.Count -eq 0) { throw 'в пакете нет ни одного ps1/psm1: разбирать нечего, ворота были бы пустыми' }
+          if ($scripts.Count -eq 0) { throw 'the package has no ps1/psm1: nothing to parse, the gate would be empty' }
           $fails = @()
           foreach ($s in $scripts) {
             $errors = $null
@@ -154,8 +161,8 @@ jobs:
               }
             }
           }
-          if ($fails.Count -gt 0) { throw ("разбор 5.1 отверг скрипты пакета: " + ($fails -join ' | ')) }
-          Write-Host "разбор 5.1 прошёл: скриптов в пакете $($scripts.Count), ошибок нет"
+          if ($fails.Count -gt 0) { throw ("5.1 parser rejected package scripts: " + ($fails -join ' | ')) }
+          Write-Host "5.1 parse passed: scripts in package $($scripts.Count), no errors"
 
       - name: Prove the package matches HEAD file by file
         shell: pwsh
