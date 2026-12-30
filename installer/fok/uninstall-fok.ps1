@@ -5,6 +5,11 @@
 # установщик (решение архитектора 30.12.2026), кроме двух замороженных владельцем
 # позиций: каталог config с config\ngrok-policy.yml и ngrok\ngrok.exe не
 # снимаются, их остаток документируется в прогоне.
+# ДАННЫЕ: перед удалением state\secrets и state\pgsql-data делается копия в
+# state\backup\uninstall-<метка> с проверкой полноты и правами только системы и
+# администраторов. Источник удаляется лишь после успешной копии: если копия не
+# получилась, каталог остаётся на диске и попадает в проверку чистоты. Копия
+# переживает снятие и в остатки не засчитывается — это намеренный результат.
 # ПРОВЕРКА: сообщение «чисто» печатается только после проверки обещанных позиций
 # (службы, каталоги снятого списка, учётки, профили), поэтому при остатках оно не звучит.
 # ВАЖНО про pplx_svc: в его профиле лежит хранилище (.agentsecrets). Удаление
@@ -77,6 +82,63 @@ foreach ($s in $services) {
     }
 }
 
+# 1b. Копия данных перед удалением (находка аудита, раздел 12.1 пункт 2):
+#     хранилище секретов и база Postgres восстанавливаются только из копии,
+#     поэтому копия делается ДО удаления, а каталог-источник удаляется лишь
+#     после успешной копии с проверкой полноты. Копия ложится в
+#     state\backup\uninstall-<метка> и переживает снятие: этот каталог
+#     исключается из удаления state\backup, остальное его содержимое снимается.
+$backupRoot = $null
+$backupRel = $null
+$backupFiles = 0
+$backupBytes = 0
+$backupSkip = @()
+if (-not $KeepState) {
+    $sources = @('state\secrets', 'state\pgsql-data')
+    $present = @($sources | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
+    if ($present.Count -gt 0) {
+        $stamp = Get-Date -Format 'yyyyMMddTHHmmss'
+        $backupRel = 'state\backup\uninstall-' + $stamp
+        $suffix = 1
+        while (Test-Path -LiteralPath (Join-Path $Root $backupRel)) {
+            $suffix++
+            $backupRel = 'state\backup\uninstall-' + $stamp + '-' + $suffix
+        }
+        $backupRoot = Join-Path $Root $backupRel
+        try {
+            $null = New-Item -ItemType Directory -Path $backupRoot -Force -ErrorAction Stop
+            foreach ($rel in $present) {
+                $leaf = Split-Path -Leaf $rel
+                $src = Join-Path $Root $rel
+                $dst = Join-Path $backupRoot $leaf
+                Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force -ErrorAction Stop
+                # Полнота копии: меньше файлов, чем в источнике, — не копия.
+                $srcCount = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+                $dstCount = @(Get-ChildItem -LiteralPath $dst -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+                if ($dstCount -lt $srcCount) {
+                    throw ("копия $rel неполная: файлов в источнике $srcCount, в копии $dstCount")
+                }
+            }
+            # Копия секретов не должна читаться посторонними: права донора плюс
+            # только система и администраторы, наследование снято.
+            & icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "icacls копии данных вернул $LASTEXITCODE" }
+            $backupFiles = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+            $backupBytes = [int64]((Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
+        } catch {
+            # Без копии данные не уничтожаются: источники остаются на диске и
+            # попадают в проверку чистоты как остатки.
+            Write-Warning "копия данных перед удалением не сделана: $($_.Exception.Message) — каталоги хранилища и базы не удаляю"
+            $backupRoot = $null
+            $backupRel = $null
+            $backupFiles = 0
+            $backupBytes = 0
+            $backupSkip = $present
+            $exitCode = 2
+        }
+    }
+}
+
 # 2. Каталоги окна 8.1 — фиксированный список. ngrok на площадке стоял до
 #    установки (модуль 05 проверял, а не ставил) — НЕ трогаем.
 if (-not $KeepState) {
@@ -95,6 +157,18 @@ if (-not $KeepState) {
     foreach ($rel in $dirs) {
         $p = Join-Path $Root $rel
         if (-not (Test-Path $p)) { continue }
+        if ($backupSkip -contains $rel) {
+            # Источник остаётся: копия не получилась. Попадает в проверку чистоты.
+            $dirsRemoved += $rel
+            continue
+        }
+        if ($rel -eq 'state\backup' -and $backupRoot -and (Test-Path -LiteralPath $backupRoot)) {
+            # Копию снятия не трогаем, остальное содержимое state\backup снимается.
+            Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -ne $backupRoot } |
+                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+            continue
+        }
         try {
             # ErrorAction Stop: неудача удаления должна попасть в предупреждение,
             # а не остаться молчаливой при общем Continue.
@@ -199,6 +273,13 @@ Write-Host ('services_left=' + $left.Count)
 Write-Host ('dirs_left=' + $dirsLeft.Count)
 Write-Host ('accounts_left=' + ($accountsLeft.Count + $accountsKeptLeft.Count))
 Write-Host ('profiles_left=' + $profilesLeft.Count)
+Write-Host ('backup=' + $(if ($backupRoot) { $backupRoot } else { '' }))
+Write-Host ('backup_files=' + $backupFiles)
+Write-Host ('backup_bytes=' + $backupBytes)
+if ($backupRoot) {
+    # Копия данных — намеренный остаток: она и есть страховка снятия.
+    Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (state\secrets и state\pgsql-data)')
+}
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
 exit $exitCode
