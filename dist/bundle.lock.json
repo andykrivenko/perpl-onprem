@@ -1,10 +1,10 @@
 ﻿{
-    "bundle_file":  "fok-installer-20261230165129.zip",
-    "ts":  "2026-12-30T13:52:14.1255945Z",
-    "source_commit":  "115a77b05d083fedd114a748007f9b940a3e998b",
+    "bundle_file":  "fok-installer-20261230194734.zip",
+    "ts":  "2026-12-30T16:48:17.6815691Z",
+    "source_commit":  "9930670d0d0be2a6c416a01c67813f3db38c2fc4",
     "worktree_clean":  true,
-    "size_bytes":  20558731,
-    "sha256":  "4AD9D52247B11371DE729356CC22F6514F0B0AF606065C2B269BEFAC8F8A93A7",
+    "size_bytes":  20568755,
+    "sha256":  "E865E24A9BDE0C0A0E992DAD86029E5135664F1972403433CA764FC12D689798",
     "manifest_locked":  true,
     "agentsecrets_svc_status":  "included",
     "agentsecrets_svc_source":  "C:\\Users\\pplx_svc\\.agentsecrets\\bin",
@@ -40,6 +40,9 @@
     "as_server_src_upstream_project":  "agentsecrets-server",
     "as_server_src_upstream_commit":  "",
     "as_server_src_upstream_note":  "git-метаданных в снимке нет: upstream-коммит не зафиксирован, снимок снят с живого узла",
+    "as_server_src_enumerated":  714,
+    "as_server_src_shipped":  571,
+    "as_server_src_excluded":  143,
     "as_server_src_files":  [
                                 {
                                     "name":  "agentsecrets-server-main\\.dockerignore",
@@ -135,21 +138,6 @@
                                     "name":  "agentsecrets-server-main\\vercel.json",
                                     "sha256":  "3568CB7C098F4E0A8D9695D799DEEE7D997BCC3A602DD57C8791772E953A3F03",
                                     "size":  877
-                                },
-                                {
-                                    "name":  "agentsecrets-server-main\\.agentsecrets\\project.json",
-                                    "sha256":  "8DD4996E06341D3449FA50C49B06859D0830F783AA1FA5D36BEFA2E5EA9C8E51",
-                                    "size":  339
-                                },
-                                {
-                                    "name":  "agentsecrets-server-main\\.vercel\\README.txt",
-                                    "sha256":  "F5D1ED0F5032AE128931F46459B5FAA1AF6319FC2DFB3E7A5FE54A84BF93DBD6",
-                                    "size":  520
-                                },
-                                {
-                                    "name":  "agentsecrets-server-main\\.vercel\\repo.json",
-                                    "sha256":  "F680E35B26F2EAB0646E4C9F3EC751FA6F5C9394F93D677FAA804DFA214C588F",
-                                    "size":  210
                                 },
                                 {
                                     "name":  "agentsecrets-server-main\\apps\\__init__.py",
@@ -2914,6 +2902,9 @@
                             ],
     "as_server_src_skipped":  [
                                   "agentsecrets-server-main\\.env",
+                                  "agentsecrets-server-main\\.agentsecrets\\project.json",
+                                  "agentsecrets-server-main\\.vercel\\README.txt",
+                                  "agentsecrets-server-main\\.vercel\\repo.json",
                                   "agentsecrets-server-main\\apps\\accounts\\migrations\\__pycache__\\0001_initial.cpython-313.pyc",
                                   "agentsecrets-server-main\\apps\\accounts\\migrations\\__pycache__\\0002_alter_user_encrypted_master_key_alter_user_key_salt.cpython-313.pyc",
                                   "agentsecrets-server-main\\apps\\accounts\\migrations\\__pycache__\\0003_user_encrypted_private_key_user_public_key.cpython-313.pyc",
