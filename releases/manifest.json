@@ -53,9 +53,9 @@
     "agentsecrets-cli": {
       "version": "3.4.0",
       "version_status": "locked",
-      "note": "на FOK ставится на месте из npm в releases\\agentsecrets-cli потребляющим модулем 09-engine, как venv ставится по requirements: пакет @the-17/agentsecrets@3.4.0, tarball и integrity закреплены ниже и сверяются по записи integrity в package-lock.json установки. Прежняя пара size_bytes и sha256 снята живой пробой 26.12.2026 с базового бинаря laptop_2 и остаётся описью того файла, а не условием установки",
-      "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
-      "size_bytes": 17632256,
+      "note": "на FOK ставится на месте из npm в releases\\agentsecrets-cli потребляющим модулем 09-engine, как venv ставится по requirements: пакет @the-17/agentsecrets@3.4.0, tarball и integrity закреплены ниже и сверяются по записи integrity в package-lock.json установки. Прежняя пара size_bytes и sha256 снята живой пробой 26.12.2026 с базового бинаря laptop_2 и остаётся описью того файла, а не условием установки. Поля size_bytes и sha256 пусты: базовый бинарь laptop_2 остаётся долгом узла, а не паспорта",
+      "sha256": null,
+      "size_bytes": null,
       "source_url": null,
       "note_source": "прямого дистрибутива вендор не публикует; npm-пакет публикуется и берётся снимком из реестра npm",
       "npm_package": "@the-17/agentsecrets",
@@ -105,10 +105,14 @@
     "prefect": {
       "version": "3.9.8",
       "version_status": "locked",
-      "note": "pip-пакет, ставится в releases\\prefect-venv с PyPI; версия = prod-стеку laptop_2",
+      "note": "pip-пакет, ставится в releases\\prefect-venv с PyPI; версия = prod-стеку laptop_2. Прежняя пара 108348 и 5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1 описывала установленный prefect.exe по живому замеру laptop_2 29.12.2026 и снята из полей условия: launcher не источник и не проверяемое дерево. Отпечаток источника установки — колесо PyPI prefect 3.9.8, 7050044 байт, sha256 C262001230A21A19879BAB3E89B7AFDF087B355C3D822A93E6F5D2FB723F7F68; версия сверяется чтением каталога версии в venv",
       "source_url": "pypi",
-      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1",
-      "size_bytes": 108348
+      "sha256": null,
+      "size_bytes": null,
+      "pypi_package": "prefect",
+      "pypi_wheel_url": "https://files.pythonhosted.org/packages/be/5b/d8853a0528b4f200d2119f952bf77718038d5a32ceecae4e3611411e5400/prefect-3.9.8-py3-none-any.whl",
+      "pypi_wheel_size_bytes": 7050044,
+      "pypi_wheel_sha256": "C262001230A21A19879BAB3E89B7AFDF087B355C3D822A93E6F5D2FB723F7F68"
     },
     "ngrok": {
       "version": "3.39.11-msix-stable",

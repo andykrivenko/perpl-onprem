@@ -62,6 +62,46 @@ class TestReleasePassport(unittest.TestCase):
         else:
             self.assertEqual(self.passport["release_status"], "RELEASED")
 
+    def test_install_sources_mirror_the_manifest(self):
+        # The install source layer repeats what the installer verifies before a
+        # program is placed: vendor archive, PyPI wheel or npm tarball. A value
+        # invented here would be a second source of truth, so every field must
+        # come from the matching manifest entry.
+        sources = self.passport["install_sources"]
+        names = [s["name"] for s in sources]
+        self.assertEqual(len(names), len(set(names)), "duplicate install source")
+        for source in sources:
+            entry = self.entries[source["name"]]
+            with self.subTest(source=source["name"], kind=source["kind"]):
+                if source["kind"] == "archive":
+                    self.assertEqual(source["source_url"], entry["archive_url"])
+                    self.assertEqual(source["size_bytes"], entry["archive_size_bytes"])
+                    self.assertEqual(source["sha256"], entry["archive_sha256"])
+                    self.assertIsNone(source["integrity"])
+                elif source["kind"] == "wheel":
+                    self.assertEqual(source["source_url"], entry["pypi_wheel_url"])
+                    self.assertEqual(source["size_bytes"], entry["pypi_wheel_size_bytes"])
+                    self.assertEqual(source["sha256"], entry["pypi_wheel_sha256"])
+                    self.assertIsNone(source["integrity"])
+                else:
+                    self.assertEqual(source["kind"], "npm")
+                    self.assertEqual(source["source_url"], entry["npm_tarball"])
+                    self.assertEqual(source["integrity"], entry["npm_integrity"])
+                    self.assertIsNone(source["size_bytes"])
+                    self.assertIsNone(source["sha256"])
+
+    def test_install_source_layer_stays_out_of_artifact_fields(self):
+        # prefect and agentsecrets-cli install conditions are a wheel and an npm
+        # integrity. Their artifact fields must be empty instead of carrying a
+        # fingerprint of something else.
+        by_name = {s["name"]: s for s in self.passport["install_sources"]}
+        for artifact in self.passport["artifacts"]:
+            if artifact["name"] in ("prefect", "agentsecrets-cli"):
+                with self.subTest(artifact=artifact["name"]):
+                    self.assertIsNone(artifact["size_bytes"])
+                    self.assertIsNone(artifact["sha256"])
+                    self.assertIn(artifact["name"], by_name)
+
     def test_passport_carries_no_node_values(self):
         # Node values (roles, SIDs, paths, ports) belong to the node profile.
         text = PASSPORT.read_text(encoding="utf-8")

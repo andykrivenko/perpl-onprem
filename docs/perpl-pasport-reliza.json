@@ -1,5 +1,5 @@
 {
-  "passport_version": 2,
+  "passport_version": 3,
   "release_id": null,
   "release_status": "DRAFT",
   "created": "2026-12-29",
@@ -51,9 +51,9 @@
       "version": "3.4.0",
       "version_status": "locked",
       "source_url": "https://registry.npmjs.org/@the-17/agentsecrets/-/agentsecrets-3.4.0.tgz",
-      "size_bytes": 17632256,
-      "sha256": "B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C",
-      "note": "Прямого дистрибутива вендор не публикует. size_bytes и sha256 — опись базового бинаря laptop_2 от 26.12.2026, а не условие установки: на FOK пакет ставится на месте из npm @the-17/agentsecrets@3.4.0 с проверкой integrity tarball по записи реестра npm."
+      "size_bytes": null,
+      "sha256": null,
+      "note": "Прямого дистрибутива вендор не публикует: на FOK пакет ставится на месте из npm @the-17/agentsecrets@3.4.0 с проверкой integrity tarball по записи реестра npm. Прежняя пара 17632256 и B7C30CD275F4B68177F143AE09D519F113205C99B04635551FA4688381F7FD1C описывала базовый бинарь laptop_2 от 26.12.2026 и снята из полей условия: базовый бинарь остаётся долгом узла, а не паспорта. Условие установки — integrity, он в слое install_sources."
     },
     {
       "name": "opencode-mcp",
@@ -87,9 +87,9 @@
       "version": "3.9.8",
       "version_status": "locked",
       "source_url": "pypi",
-      "size_bytes": 108348,
-      "sha256": "5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1",
-      "note": "pip-пакет ставится в releases\\prefect-venv с PyPI, версия равна prod-стеку laptop_2. В манифесте адрес источника записан строкой pypi, а size_bytes и sha256 перенесены в паспорт из манифеста без пересчёта."
+      "size_bytes": null,
+      "sha256": null,
+      "note": "pip-пакет ставится в releases\\prefect-venv с PyPI по пину требований; версия равна prod-стеку laptop_2 и сверяется чтением каталога версии в venv. Прежняя пара 108348 и 5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1 описывала установленный prefect.exe по живому замеру laptop_2 29.12.2026, а не пакет, и снята из полей условия: launcher не источник и не проверяемое дерево. Отпечаток источника установки — колесо PyPI 3.9.8, он в слое install_sources."
     },
     {
       "name": "ngrok",
@@ -110,10 +110,85 @@
       "note": "Официальный архив бинарников EnterpriseDB для Windows x64: 311277532 байта, sha256 115EB69FA92430F162BDDA2ECED073B60FED538715FB3A19CE0BB8C2D8738D01, отпечаток снят с этого адреса дважды независимо 29.12.2026. Размер и отпечаток установленного дерева в манифесте пусты, поэтому здесь null."
     }
   ],
+  "install_sources": [
+    {
+      "name": "python",
+      "kind": "archive",
+      "source_url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe",
+      "size_bytes": 29941280,
+      "sha256": "5DA012101BA2E17113A9A1CD901E9CE1441086F2B7ECB5DE06EC94163899A190",
+      "integrity": null,
+      "note": "Официальный установщик python.org для 3.13.17. Размер и отпечаток сверяет модуль 02 перед запуском установщика, installer/fok/modules/02-python.ps1 строка 25."
+    },
+    {
+      "name": "node",
+      "kind": "archive",
+      "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+      "size_bytes": 35732120,
+      "sha256": "4263B6F719B291CEEC663D4416100E745429F3981E76EB97D362409E635E3366",
+      "integrity": null,
+      "note": "Архив node-v22.24.0-win-x64.zip, отпечаток сверен с официальным SHASUMS256.txt. Сверка при установке: installer/fok/modules/03-node.ps1 строка 25."
+    },
+    {
+      "name": "opencode",
+      "kind": "archive",
+      "source_url": "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-windows-x64.zip",
+      "size_bytes": 130741810,
+      "sha256": "7C4144022253C815081F220C9A41EC1DD0177F731B3C82A433D581AEA9D7B760",
+      "integrity": null,
+      "note": "Архив opencode-windows-x64.zip, внутри ровно один opencode.exe. Сверка при установке: installer/fok/modules/09-engine.ps1 строка 127."
+    },
+    {
+      "name": "ngrok",
+      "kind": "archive",
+      "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
+      "size_bytes": 12326476,
+      "sha256": "B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7",
+      "integrity": null,
+      "note": "Архив ngrok-v3-stable-windows-amd64.zip из GitHub Releases binaries-v1. Сверка при установке: installer/fok/modules/05-ngrok.ps1 строка 17."
+    },
+    {
+      "name": "pgsql",
+      "kind": "archive",
+      "source_url": "https://get.enterprisedb.com/postgresql/postgresql-17.2-1-windows-x64-binaries.zip",
+      "size_bytes": 311277532,
+      "sha256": "115EB69FA92430F162BDDA2ECED073B60FED538715FB3A19CE0BB8C2D8738D01",
+      "integrity": null,
+      "note": "Официальный архив бинарников EnterpriseDB для Windows x64, один верхний каталог pgsql. Сверка при установке: installer/fok/modules/06-agentsecrets.ps1 строка 266."
+    },
+    {
+      "name": "prefect",
+      "kind": "wheel",
+      "source_url": "https://files.pythonhosted.org/packages/be/5b/d8853a0528b4f200d2119f952bf77718038d5a32ceecae4e3611411e5400/prefect-3.9.8-py3-none-any.whl",
+      "size_bytes": 7050044,
+      "sha256": "C262001230A21A19879BAB3E89B7AFDF087B355C3D822A93E6F5D2FB723F7F68",
+      "integrity": null,
+      "note": "Колесо PyPI prefect 3.9.8, единственный файл поставки для Windows-нейтральной установки. Версия сверяется чтением каталога версии в venv, installer/fok/modules/08-prefect.ps1 строка 169; сам venv собирается из пина требований."
+    },
+    {
+      "name": "agentsecrets-cli",
+      "kind": "npm",
+      "source_url": "https://registry.npmjs.org/@the-17/agentsecrets/-/agentsecrets-3.4.0.tgz",
+      "size_bytes": null,
+      "sha256": null,
+      "integrity": "sha512-cZqHKyBbMAIwSoYTR7HzwirGWkRLC0VLAz082hPKaLr5CczgH7S8Apl8aJ7zDMaKbjU5pJf6Zo8r77UMnme0Qg==",
+      "note": "npm tarball @the-17/agentsecrets@3.4.0. Integrity сверяет установщик: installer/fok/modules/09-engine.ps1 строка 102."
+    },
+    {
+      "name": "opencode-mcp",
+      "kind": "npm",
+      "source_url": "https://registry.npmjs.org/opencode-mcp/-/opencode-mcp-4.0.0.tgz",
+      "size_bytes": null,
+      "sha256": null,
+      "integrity": "sha512-s/zuOaxBfk7GvtZsf/AmyW1wpiDZcHdoOeChG9poUqPO16sE1snGoRWShRlz1SIxAI47lMDtuIamIzZdq7StRQ==",
+      "note": "npm tarball opencode-mcp@4.0.0. Integrity сверяет установщик: installer/fok/modules/09-bridge.ps1 строка 131."
+    }
+  ],
   "policy": {
     "verify": "Значения переносятся из releases/manifest.json без пересчёта: version, version_status, size_bytes и sha256 берутся из одноимённых полей записи манифеста. Если поле манифеста пусто, в паспорте стоит null, а отпечаток архива, tarball или колеса указан в note. source_url берётся из поля source_url манифеста, а при его пустоте — из адреса приобретения: archive_url, npm_tarball или pypi_wheel_url.",
     "unknown_rule": "null в version означает, что версия не подтверждена живой пробой; null в size_bytes или sha256 означает, что значение не снято либо источник его не публикует. Подставлять расчётное или чужое значение запрещено.",
-    "no_node_values": "Значения узла — роли, SID учётных записей, пути, порты, кратность процессов — в паспорт не попадают, они живут в профиле узла. Значений секретов в паспорте нет: только имена и отпечатки артефактов."
+    "no_node_values": "Значения узла — роли, SID учётных записей, пути, порты, кратность процессов — в паспорт не попадают, они живут в профиле узла. Значений секретов в паспорте нет: только имена и отпечатки артефактов.",
+    "install_sources": "Слой install_sources описывает отпечаток источника установки: архив, колесо или npm tarball с size_bytes, sha256 либо integrity. Он отделён от artifacts: artifacts описывает установленный файл, install_sources — то, из чего он ставится. Значение из install_sources нельзя переносить в size_bytes или sha256 артефакта и наоборот."
   },
-  "notes": "Паспорт собран из releases/manifest.json с отпечатком B63AC4298005B5C4A7E9EB9B7D59012C678BAB26091D0BFA3E0573FA0D094B02 по замку releases/manifest.lock.json, locked 2026-12-29T19:15:09Z. release_id остаётся null: тег релиза не выпущен, а отпечаток коммита нельзя записать в тот же коммит. Версия документа 1.0.0 несла преимущественно pending-verify значения и не опиралась на замок манифеста; версия 2.0.0 заполнена по манифесту и замку."
+  "notes": "Паспорт собран из releases/manifest.json по замку releases/manifest.lock.json. Версия 2.0.0 заполнена по манифесту и замку. Версия 3.0.0 вводит слой install_sources решением архитектора 30.12.2026: отпечатки архивов, колёс и npm integrity отделены от отпечатков установленных файлов; у prefect и agentsecrets-cli поля условия очищены, потому что прежние значения описывали не условие установки. release_id остаётся null: тег релиза не выпущен, а отпечаток коммита нельзя записать в тот же коммит."
 }

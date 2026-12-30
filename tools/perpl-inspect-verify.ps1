@@ -37,7 +37,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:VerifierVersion = '1.0.0'
+$script:VerifierVersion = '1.0.1'
 
 function Join-WinPath([string]$Base, [string]$Rel) {
     # Windows-style join that does not depend on the host separator: the live
@@ -129,10 +129,10 @@ function Get-InspectArtifactPlan($Passport, [string]$InstallRoot) {
                 $mode = 'file'
             }
             'agentsecrets-cli' {
-                $reason = 'passport sha256 describes the base package binary, not the installed condition'
+                $reason = 'passport has no size or sha256 for this artifact; the base binary fingerprint belongs to the node, not the passport'
             }
             'prefect' {
-                $reason = 'passport fingerprint refers to the distribution archive; the installed tree has no single file to hash'
+                $reason = 'passport has no size or sha256 for this artifact; the install source fingerprint lives in install_sources'
             }
             default {
                 $reason = 'passport has no size or sha256 for this artifact'
