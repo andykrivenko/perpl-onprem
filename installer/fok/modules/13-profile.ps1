@@ -51,6 +51,7 @@ Invoke-PerplStep -Name 'profile' -Body {
     # checks, the profile records facts.
     $components = [ordered]@{
         'perpl-engine'         = 'opencode-engine'
+        'perpl-limit'          = 'mcp-limit'
         'perpl-bridge'         = 'mcp-bridge'
         'perpl-prefect'        = 'prefect'
         'perpl-worker'         = 'prefect-worker'
@@ -86,6 +87,7 @@ Invoke-PerplStep -Name 'profile' -Body {
     # that the install created, with the purpose of that component.
     $componentPurpose = @{
         'opencode-engine' = 'HTTP API of the opencode engine on loopback'
+        'mcp-limit'       = 'rate limiter in front of the MCP bridge, the public entry of the tunnel'
         'mcp-bridge'      = 'MCP bridge of the stack with its mcp-proxy child'
         'prefect'         = 'Prefect server for deployment work'
         'prefect-worker'  = 'Prefect worker of the deployment queue'
@@ -109,8 +111,8 @@ Invoke-PerplStep -Name 'profile' -Body {
     # reason to drop the record.
     $ports = @(
         @{ port = 4096; protocol = 'tcp'; component = 'opencode-engine'; exposure = 'local'; note = 'engine API on 127.0.0.1' },
-        @{ port = 8099; protocol = 'tcp'; component = 'mcp-bridge'; exposure = 'local'; note = 'bridge listener on loopback' },
-        @{ port = 8100; protocol = 'tcp'; component = 'mcp-bridge'; exposure = 'local'; note = 'mcp-proxy child default port' },
+        @{ port = 8099; protocol = 'tcp'; component = 'mcp-limit'; exposure = 'local'; note = 'limiter listener on loopback, published by the public tunnel' },
+        @{ port = 8100; protocol = 'tcp'; component = 'mcp-bridge'; exposure = 'local'; note = 'bridge listener on loopback, upstream of the limiter' },
         @{ port = 4200; protocol = 'tcp'; component = 'prefect'; exposure = 'local'; note = 'Prefect server on loopback' },
         @{ port = 5432; protocol = 'tcp'; component = 'agentsecrets'; exposure = 'local'; note = 'AgentSecrets Postgres on loopback' },
         @{ port = 4040; protocol = 'tcp'; component = 'ngrok-control'; exposure = 'local'; note = 'ngrok local API, free plan may shift to 4041-4044' },

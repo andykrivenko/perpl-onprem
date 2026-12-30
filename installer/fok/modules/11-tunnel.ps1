@@ -1,5 +1,6 @@
 ﻿# 11-tunnel.ps1 — две службы туннелей: perpl-ngrok-fok (управление, tcp 5985)
-# и perpl-ngrok-bridge (публичный вход моста, https на 127.0.0.1:8099).
+# и perpl-ngrok-bridge (публичный вход стека, https на 127.0.0.1:8099 — порт
+# ограничителя perpl-limit, который стоит впереди моста).
 # NGROK_AUTHTOKEN берётся из хранилища (шаг 07 положил его туда) и уходит в
 # ОКРУЖЕНИЕ СЛУЖБЫ через nssm; обёртки tools\start-ngrok-fok.ps1 и
 # tools\start-ngrok-bridge-fok.ps1 читают его как переменную процесса, а ngrok
@@ -76,12 +77,14 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     if (-not $endpoint) { throw 'локальный API ngrok (4040) не отдал туннель за 60 c' }
     Set-Content -Path (Join-Path $script:Root 'state\ops\fok-ngrok-endpoint.txt') -Value $endpoint -Encoding ASCII
 
-    # --- Второй туннель: публичный вход моста (дизайн, раздел 4 п.10 и п.12) ---
-    $bridgeSvc = $null
-    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge') { $bridgeSvc = $s } }
-    if (-not $bridgeSvc) { throw 'installer config has no service perpl-bridge (bridge port is needed for the public tunnel)' }
-    $bridgePort = [int]$bridgeSvc.port
-    if ($bridgePort -lt 1) { throw 'installer config has no port for perpl-bridge' }
+    # --- Второй туннель: публичный вход стека (дизайн, раздел 4 п.10 и п.12) ---
+    # Публикуется порт ОГРАНИЧИТЕЛЯ, а не моста: каждый внешний запрос обязан
+    # пройти ограничитель первым (раздел 4 п.10a), мост слушает свой порт за ним.
+    $entrySvc = $null
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-limit') { $entrySvc = $s } }
+    if (-not $entrySvc) { throw 'installer config has no service perpl-limit (limiter port is the public entry of the tunnel)' }
+    $entryPort = [int]$entrySvc.port
+    if ($entryPort -lt 1) { throw 'installer config has no port for perpl-limit' }
 
     # 1) Политика: шаблон без секрета, значение токена из хранилища.
     $tokenName = [string]$cfg.secrets.bridge_token
@@ -131,7 +134,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -AppExit 'Restart' `
         -ObjectName '.\perpl_svc' `
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
-    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$bridgePort; NGROK_AUTHTOKEN = $ngrokToken }
+    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$entryPort; NGROK_AUTHTOKEN = $ngrokToken }
     $null = Start-PerplService -Name 'perpl-ngrok-bridge' -TimeoutSec 60
 
     # 4) Адрес публичного входа. Основной путь — logfmt-лог самой службы: у
@@ -162,7 +165,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
                 $r = Invoke-WebRequest -Uri ('http://127.0.0.1:' + $apiPort + '/api/tunnels') -UseBasicParsing -TimeoutSec 3
                 foreach ($t in @((($r.Content | ConvertFrom-Json).tunnels))) {
                     $addr = [string]$t.config.addr
-                    if ($addr -match (':' + $bridgePort + '$')) { $publicUrl = [string]$t.public_url; $publicSource = 'api'; break }
+                    if ($addr -match (':' + $entryPort + '$')) { $publicUrl = [string]$t.public_url; $publicSource = 'api'; break }
                 }
             } catch { }
             if ($publicUrl) { break }
@@ -173,7 +176,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     $publicEndpointPath = Join-Path $script:Root 'state\ops\fok-public-endpoint.txt'
     $publicLines = @(
         ('address=' + $publicUrl),
-        ('port=' + $bridgePort)
+        ('port=' + $entryPort)
     )
     Set-Content -Path $publicEndpointPath -Value $publicLines -Encoding ASCII
     Register-PerplRollback -Undo { param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } -UndoArgs @($publicEndpointPath)
@@ -183,6 +186,6 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         endpoint = $endpoint
         bridge_service_created = $createdBridge.created
         bridge_policy = @{ path = $policyPath; sha256_16 = $policySha; token_name = $tokenName; token_length = $tokenValue.Length }
-        public_endpoint = @{ address = $publicUrl; port = $bridgePort; source = $publicSource }
+        public_endpoint = @{ address = $publicUrl; port = $entryPort; source = $publicSource }
     }
 }

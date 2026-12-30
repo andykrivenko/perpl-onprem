@@ -728,14 +728,14 @@ class TestBridgeTunnelAndPublicEndpoint(unittest.TestCase):
         t = module_text("11-tunnel.ps1")
         self.assertIn("-ServiceName 'perpl-ngrok-bridge'", t)
         self.assertIn(r"tools\start-ngrok-bridge-fok.ps1", t)
-        self.assertIn("PERPL_MCP_PROXY_PORT = [string]$bridgePort", t)
-        self.assertIn("$bridgePort = [int]$bridgeSvc.port", t)
+        self.assertIn("PERPL_MCP_PROXY_PORT = [string]$entryPort", t)
+        self.assertIn("$entryPort = [int]$entrySvc.port", t)
 
     def test_tunnel_module_writes_the_public_endpoint_artifact(self):
         t = module_text("11-tunnel.ps1")
         self.assertIn(r"state\ops\fok-public-endpoint.txt", t)
         self.assertIn("'address=' + $publicUrl", t)
-        self.assertIn("'port=' + $bridgePort", t)
+        self.assertIn("'port=' + $entryPort", t)
         self.assertIn("Register-PerplRollback", t)
 
     def test_uninstall_removes_the_bridge_tunnel_service(self):
@@ -965,6 +965,7 @@ class TestInstallWiring(unittest.TestCase):
         "08-prefect.ps1",
         "09-engine.ps1",
         "09-bridge.ps1",
+        "09-limit.ps1",
         "10-watchdogs.ps1",
         "11-tunnel.ps1",
         "13-profile.ps1",
@@ -2381,3 +2382,114 @@ class TestEngineModelKeyAndLiveness(unittest.TestCase):
         self.assertEqual(svc["optional_markers"], ["DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY"])
         # Ключ необязателен: в обязательном окружении службы его быть не должно.
         self.assertNotIn("DEEPSEEK_API_KEY", json.dumps(svc.get("environment", {})))
+
+
+class TestLimiterStep(unittest.TestCase):
+    """Задача И: ограничитель perpl-limit в составе пакета FOK.
+
+    Решение архитектора 30.12.2026: лимитер входит в пакет, стоит впереди моста
+    и держит порт публичного входа 8099, мост переезжает на 8100 — порядок
+    донора laptop_2. Проверки статические: текст модуля, конфигурация, проводка.
+    """
+
+    def test_module_is_one_step_named_limit(self):
+        t = module_text("09-limit.ps1")
+        self.assertEqual(t.count("Invoke-PerplStep -Name 'limit'"), 1)
+
+    def test_module_requires_the_limiter_file_and_node(self):
+        t = module_text("09-limit.ps1")
+        self.assertIn("tools\\mcp-limit.js", t)
+        self.assertIn("$m.manifest.entries.node", t)
+        self.assertIn("Assert-PerplManifestEntry -Entry $nodeEntry -Name 'node'", t)
+
+    def test_module_refuses_equal_ports_and_needs_a_running_bridge(self):
+        t = module_text("09-limit.ps1")
+        self.assertIn("if ($upPort -eq $port)", t)
+        self.assertIn("Get-Service -Name 'perpl-bridge'", t)
+
+    def test_every_journal_and_state_path_lives_under_state(self):
+        t = module_text("09-limit.ps1")
+        for name in (
+            "LIMIT_STATE",
+            "LIMIT_JOURNAL",
+            "LIMIT_MARK_JOURNAL",
+            "LIMIT_ACCESS_JOURNAL",
+            "LIMIT_REG",
+            "LIMIT_DELIVERY_ATTEMPTS_DIR",
+            "LIMIT_PARAMS",
+        ):
+            self.assertIn(name + " = ", t, name)
+        # Цель — пути под state\ FOK, а не каталог запуска службы и не донор.
+        self.assertIn("Join-Path $stateDir", t)
+
+    def test_donor_path_stays_in_comments_and_module_is_pure_ascii(self):
+        # Дорожка донора упоминается только как справка о снятой живой форме,
+        # ни одна рабочая строка не должна на неё опираться.
+        t = module_text("09-limit.ps1")
+        hits = [ln for ln in t.splitlines() if "C:\\Perpl_onprem" in ln]
+        self.assertTrue(hits, "справка о доноре пропала из модуля")
+        for ln in hits:
+            self.assertTrue(ln.lstrip().startswith("#"), ln)
+        raw = (MODULES / "09-limit.ps1").read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "BOM в модуле")
+        raw.decode("ascii")
+
+    def test_limiter_stands_between_bridge_and_tunnel(self):
+        t = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig")
+        block = t.split("$modules = @(", 1)[1].split("\n)", 1)[0]
+        self.assertLess(block.index("09-bridge.ps1"), block.index("09-limit.ps1"))
+        self.assertLess(block.index("09-limit.ps1"), block.index("11-tunnel.ps1"))
+
+    def test_uninstall_removes_the_limiter_before_the_bridge(self):
+        t = (ROOT / "installer" / "fok" / "uninstall-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("'perpl-limit'", t)
+        self.assertLess(t.index("'perpl-limit'"), t.index("'perpl-bridge'"))
+
+    def test_config_declares_the_limiter_and_moves_the_bridge(self):
+        d = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        by_name = {s["name"]: s for s in d["services"]}
+        self.assertEqual(by_name["perpl-limit"]["account"], "perpl_svc")
+        self.assertEqual(by_name["perpl-limit"]["port"], 8099)
+        self.assertEqual(by_name["perpl-limit"]["bind"], "127.0.0.1")
+        self.assertEqual(by_name["perpl-bridge"]["port"], 8100)
+
+    def test_params_example_carries_the_keys_the_limiter_reads(self):
+        d = json.loads((ROOT / "config" / "limit-params.example.json").read_text(encoding="utf-8"))
+        g = d["limitguard"]
+        for key in ("requests_per_minute", "burst", "call_bytes", "concurrent", "mode"):
+            self.assertIn(key, g, key)
+        self.assertIn(g["mode"], ("count", "enforce"))
+        for key in ("requests_per_minute", "burst", "call_bytes", "concurrent"):
+            self.assertGreater(g[key], 0, key)
+        self.assertIn("bridge_ttl_minutes", d["sessions"])
+
+    def test_acceptance_requires_the_limiter_and_no_longer_forbids_it(self):
+        text = module_text("91-acceptance-82.ps1")
+        self.assertIn("limiter_absent", text)
+        self.assertIn("limiter_not_running", text)
+        self.assertIn("port_not_owned_by_limiter", text)
+        self.assertNotIn("limiter_present_on_fok", text)
+        checklist = json.loads(
+            (ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json").read_text(encoding="utf-8")
+        )
+        crit = [c for c in checklist["criteria"] if c["id"] == "W82-10"][0]
+        self.assertIn("limiter_absent", crit["fail_codes"])
+        self.assertNotIn("limiter_present_on_fok", crit["fail_codes"])
+
+    def test_tunnel_publishes_the_limiter_port_not_the_bridge_port(self):
+        # Найдено при реализации И: туннель брал порт моста из конфигурации, а
+        # после переезда моста на 8100 это опубликовало бы мост напрямую, мимо
+        # ограничителя. Публикуется порт ограничителя — публичный вход стека.
+        t = module_text("11-tunnel.ps1")
+        self.assertIn("if ([string]$s.name -eq 'perpl-limit') { $entrySvc = $s }", t)
+        self.assertNotIn("$bridgePort", t)
+        self.assertNotIn("$bridgeSvc", t)
+
+    def test_profile_records_the_limiter_as_a_component_and_its_port(self):
+        # Профиль узла перечисляет компоненты по списку служб: без записи
+        # perpl-limit ограничитель молча выпал бы из описи узла.
+        t = module_text("13-profile.ps1")
+        self.assertIn("'perpl-limit'          = 'mcp-limit'", t)
+        self.assertIn("'mcp-limit'       = ", t)
+        self.assertIn("component = 'mcp-limit'", t)
+        self.assertIn("component = 'mcp-bridge'; exposure = 'local'; note = 'bridge listener on loopback", t)
