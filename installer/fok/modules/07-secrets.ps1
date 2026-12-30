@@ -15,8 +15,10 @@
 #
 # This module also installs the AgentSecrets Api side that module 06 leaves out:
 # module 06 installs Postgres and Keychain only. Here the Api virtual
-# environment releases\as-venv is built from the pinned requirements of the
-# sources shipped in the package (a venv is not portable between paths), and the
+# environment releases\as-venv is built with --require-hashes from the hashed
+# lock requirements\agentsecrets.txt, while the vendor requirements.txt of the
+# shipped sources is only checked by fingerprint (a venv is not portable between
+# paths), and the
 # AgentSecretsApi and AgentSecretsOpaque services are created with their
 # environment: a vault:NAME marker of an existing service is resolved here from
 # the store, since the vault is up by this step. The Api database role and
@@ -313,8 +315,15 @@ Invoke-PerplStep -Name 'secrets' -Body {
     $result.opaque_secrets = $opaque
 
     # 4) Api sources and virtual environment. The sources travel in the package
-    # as an inventoried catalog; the venv is built here from their pinned
-    # requirements with the base interpreter of module 02.
+    # as an inventoried catalog; the venv is built here with the base
+    # interpreter of module 02 from requirements\agentsecrets.txt, the hashed
+    # lock built from the freeze of the live venv on laptop_2
+    # (tools/gen-agentsecrets-hashes.py). The vendor requirements.txt is not an
+    # install source: it lists direct dependencies only, with one open range
+    # (argon2-cffi>=23.1.0) and one extras line (uvicorn[standard]==0.34.0), so
+    # pip --require-hashes cannot install it. It is checked instead: its
+    # fingerprint must equal the pin below, and a substituted or edited source
+    # tree stops this step before pip runs.
     $apiSrc = Join-Path $root 'releases\as-server-src\agentsecrets-server-main'
     if (-not (Test-Path -LiteralPath $apiSrc)) {
         throw "AgentSecretsApi application directory is absent: $apiSrc. This module creates the Api service, so the sources must be in the package."
@@ -323,6 +332,32 @@ Invoke-PerplStep -Name 'secrets' -Body {
     if (-not (Test-Path -LiteralPath $requirements)) {
         throw "API sources have no requirements.txt: $requirements"
     }
+    $vendorSize = 1348
+    $vendorSha = 'D7E1E9DADE1EE1E5526EAA7FC7F5016E1FA9646285D056325503412BF394957B'
+    $vendorGotSize = (Get-Item -LiteralPath $requirements).Length
+    $vendorGotSha = Get-PerplFileHash -Path $requirements
+    if ($vendorGotSize -ne $vendorSize -or $vendorGotSha -ne $vendorSha) {
+        throw ("vendor requirements.txt does not match the pinned fingerprint: size $vendorGotSize vs $vendorSize, sha256 $vendorGotSha vs $vendorSha. The shipped sources were substituted or edited, and this step stops before pip runs.")
+    }
+    $result.api_vendor = @{ size = $vendorGotSize; sha256 = $vendorGotSha }
+
+    #    The lock is checked before pip runs, the same way module 08 checks the
+    #    prefect tree: a pin line without a hash continuation, or a file without
+    #    any hash at all, is a file that lost its hashes, not a tree to install.
+    $lock = Join-Path $root 'requirements\agentsecrets.txt'
+    if (-not (Test-Path -LiteralPath $lock)) {
+        throw "hashed requirements lock is absent: $lock. The package carries requirements from the repository; a package without it is a build fault, and the vendor requirements.txt cannot replace it because it has no hashes."
+    }
+    $lockLines = @(Get-Content -LiteralPath $lock)
+    $unhashed = @($lockLines | Where-Object { $_ -match '^[A-Za-z0-9]' -and -not ([string]$_).TrimEnd().EndsWith('\') })
+    if ($unhashed.Count -gt 0) {
+        throw "requirements $lock has $($unhashed.Count) pin lines without hashes, first: $($unhashed[0]). pip --require-hashes would refuse this tree; regenerate the file with tools/gen-agentsecrets-hashes.py and review the diff."
+    }
+    $hashLines = @($lockLines | Where-Object { $_ -match '^\s+--hash=sha256:[0-9a-f]{64}\s*\\?$' })
+    if ($hashLines.Count -lt 1) {
+        throw "requirements $lock carries no --hash=sha256 lines. pip --require-hashes would refuse this tree; regenerate the file with tools/gen-agentsecrets-hashes.py and review the diff."
+    }
+    $result.api_hashes = $hashLines.Count
     $apiVenv = Join-Path $root 'releases\as-venv'
     $apiUvicorn = Join-Path $apiVenv 'Scripts\uvicorn.exe'
     if (Test-Path -LiteralPath $apiUvicorn) {
@@ -336,7 +371,7 @@ Invoke-PerplStep -Name 'secrets' -Body {
         $venvPy = Join-Path $apiVenv 'Scripts\python.exe'
         if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($apiVenv)
-        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $requirements + '"'
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $lock + '" --require-hashes'
         $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
         if (-not (Test-Path -LiteralPath $apiUvicorn)) { throw "uvicorn.exe did not appear after pip install: $apiUvicorn" }
         $result.api_venv = 'created'
