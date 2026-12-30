@@ -1974,20 +1974,16 @@ class TestUninstallProfileHonesty(unittest.TestCase):
     суффиксное имя C:\\Users\\pplx_svc.<СУФФИКС>.
     """
 
-    def test_skipped_account_reaches_the_cleanliness_check(self):
+    def test_skipped_account_is_intentional_and_not_a_problem(self):
+        """Решение 30.12.2026: остаток pplx_svc без -ForceAccounts намеренный.
+
+        Раньше пропуск шёл в problems и код 2 был неизбежен; теперь остаток
+        объявляется отдельной строкой вывода, а в проверку чистоты не попадает.
+        """
         t = uninstall_text()
-        self.assertIn("$accountsKept += $n", t)
-        self.assertLess(
-            t.index('Write-Warning "профиль $profile с данными хранилища'),
-            t.index("$accountsKept += $n"),
-            "учётка пропускается раньше, чем попадает в список остатков",
-        )
-        self.assertIn("учётки оставлены без -ForceAccounts: ", t)
-        self.assertLess(
-            t.index("$accountsKeptLeft += $n"),
-            t.index("Write-Host ('Откат завершён'"),
-            "оставленная учётка проверяется после печати итога",
-        )
+        self.assertIn("$accountsIntentional += $n", t)
+        self.assertIn("оставлено намеренно (pplx_svc, для удаления -ForceAccounts)", t)
+        self.assertNotIn("учётки оставлены без -ForceAccounts: ", t)
 
     def test_profile_is_removed_only_with_force_accounts_and_via_the_profile_entry(self):
         t = uninstall_text()
@@ -2661,3 +2657,36 @@ class TestBootstrapLauncher(unittest.TestCase):
         text = self.path.read_text(encoding="utf-8").lower()
         self.assertNotIn("start ", text)
         self.assertNotIn("-command", text)
+
+
+class TestEngineTargetConfig(unittest.TestCase):
+    """Шаг 09-engine кладёт целевой opencode.jsonc из шаблона пакета.
+
+    Решение архитектора 30.12.2026: политика узла — шаблон репозитория с
+    запретом shell, кроме prefect-run.cmd. Существующий файл не трогается,
+    после записи политика читается обратно: непрочитанный запрет не запрет.
+    """
+
+    def setUp(self):
+        self.text = module_text("09-engine.ps1")
+
+    def test_template_is_placed_when_absent(self):
+        self.assertIn("config\\opencode.jsonc", self.text)
+        self.assertIn("$cfgDest = Join-Path $root 'config\\opencode.jsonc'", self.text)
+        self.assertIn("Copy-Item -LiteralPath $cfgSrc -Destination $cfgDest -Force", self.text)
+        self.assertIn("$result.opencode_config = 'written'", self.text)
+
+    def test_existing_config_is_not_touched(self):
+        self.assertIn("$result.opencode_config = 'present'", self.text)
+        block = self.text.split("$cfgDest = Join-Path $root 'config\\opencode.jsonc'", 1)[1]
+        present = block.split("} else {", 1)[0]
+        self.assertNotIn("Copy-Item", present)
+        self.assertNotIn("Set-Content", present)
+
+    def test_read_back_checks_the_shell_ban(self):
+        self.assertIn("opencode config read-back failed", self.text)
+        self.assertIn("prefect-run", self.text)
+
+    def test_template_ships_in_the_package(self):
+        builder = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("bootstrap\\opencode.config.template.jsonc'; dst = 'config\\opencode.jsonc'", builder)

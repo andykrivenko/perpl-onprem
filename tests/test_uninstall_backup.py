@@ -79,3 +79,57 @@ def test_keep_state_skips_the_copy():
     t = text()
     block = t[t.index("# 1b."):t.index("# 2. Каталоги")]
     assert block.count("if (-not $KeepState) {") == 1
+
+
+def test_pplx_svc_stays_intentionally_without_force_accounts():
+    """Решение 30.12.2026: без -ForceAccounts остаток pplx_svc намеренный.
+
+    Раньше пропуск шёл в problems, поэтому прогон без ключа давал код 2 по
+    построению, а документ окна требует код 0. Теперь остаток объявляется
+    отдельной строкой вывода и код 0 достижим; с ключом поведение прежнее.
+    """
+    t = text()
+    assert "$accountsIntentional += $n" in t
+    assert "оставлено намеренно (pplx_svc, для удаления -ForceAccounts)" in t
+    assert "учётки оставлены без -ForceAccounts" not in t
+    assert "if (($n -eq 'pplx_svc') -and (-not $ForceAccounts))" in t
+    assert "if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }" in t
+
+
+def test_ngrok_authtoken_machine_variable_survives_removal():
+    """Машинная переменная владельца переживает снятие.
+
+    Стирание ломало повторную установку: модулю 11 неоткуда взять токен, а
+    DEEPSEEK_API_KEY и MCP_BEARER снятие не трогало — асимметрия.
+    """
+    t = text()
+    assert "SetEnvironmentVariable('NGROK_AUTHTOKEN', $null" not in t
+    assert "Машинная переменная NGROK_AUTHTOKEN не стирается" in t
+
+
+def test_perpl_tasks_are_removed_and_checked():
+    """Задача PerplInitdb переживала снятие и оставалась с паролем удалённой учётки."""
+    t = text()
+    assert "Get-ScheduledTask -TaskName 'Perpl*'" in t
+    assert "Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false" in t
+    assert "$tasksLeft" in t
+    assert "('задачи остались: '" in t
+
+
+def test_defender_exclusion_leftover_is_visible():
+    """Remove-MpPreference глушится, поэтому остаток исключения проверяется чтением."""
+    t = text()
+    assert "Get-MpPreference -ErrorAction Stop" in t
+    assert "исключение Defender осталось: " in t
+
+
+def test_frozen_value_carriers_are_reported():
+    """Политика канала и бинарь ngrok переживают снятие — это должно звучать в выводе."""
+    t = text()
+    assert "замороженные носители значений переживают снятие" in t
+    assert "config\\ngrok-policy.yml" in t
+
+
+def test_backup_copy_is_described_as_dpapi_of_install_account():
+    t = text()
+    assert "копия содержит DPAPI-блобы учётной записи установки" in t

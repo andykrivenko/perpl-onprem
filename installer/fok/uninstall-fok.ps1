@@ -39,7 +39,8 @@ Initialize-PerplInstaller -Root $Root -JournalDir $JournalDir
 $exitCode = 0
 $dirsRemoved = @()
 $accountsRemoved = @()
-$accountsKept = @()
+$accountsIntentional = @()
+$tasksRemoved = @()
 
 # Предусловия: администратор, журнал установки, nssm.
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -218,14 +219,13 @@ if (-not $KeepAccounts) {
     } else {
         foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
             $profile = Join-Path 'C:\Users' $n
-            if ($n -eq 'pplx_svc') {
-                if ((Test-Path $profile) -and -not $ForceAccounts) {
-                    Write-Warning "профиль $profile с данными хранилища останется без владельца; повтори с -ForceAccounts для удаления учётки"
-                    # Пропуск — не чистое удаление: учётка идёт в отдельный список
-                    # и попадает в проверку чистоты, иначе итог звучал «чисто» при остатке.
-                    $accountsKept += $n
-                    continue
-                }
+            if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) {
+                # Решение архитектора 30.12.2026: без -ForceAccounts учётка pplx_svc
+                # и её профиль с хранилищем остаются намеренно. Это не остаток и не
+                # замечание: отдельная строка вывода, в problems не попадает, код 0
+                # достижим. С -ForceAccounts учётка и профиль снимаются как прежде.
+                $accountsIntentional += $n
+                continue
             }
             if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
                 Remove-LocalUser -Name $n
@@ -240,9 +240,23 @@ if (-not $KeepAccounts) {
     }
 }
 
-# 4. Исключение Defender и машинная переменная.
+# 4. Исключение Defender. Машинная переменная NGROK_AUTHTOKEN не стирается:
+#    она принадлежит владельцу, нужна модулю 11 при повторной установке, и
+#    асимметрия с DEEPSEEK_API_KEY и MCP_BEARER, которые снятие не трогает,
+#    была бы непоследовательной. Решение архитектора 30.12.2026.
 try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } catch { }
-[Environment]::SetEnvironmentVariable('NGROK_AUTHTOKEN', $null, 'Machine')
+
+# 4а. Задачи планировщика Perpl*: установка регистрирует PerplInitdb, и при
+#     жёстком убийстве установки между регистрацией и finally задача переживает
+#     снятие с паролем уже удалённой учётки, а итог звучал «чисто». Снимаются
+#     только задачи с префиксом Perpl: чужие задачи узла не трогаются.
+foreach ($t in @(Get-ScheduledTask -TaskName 'Perpl*' -ErrorAction SilentlyContinue)) {
+    if (-not $t) { continue }
+    try {
+        Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction Stop
+        $tasksRemoved += $t.TaskName
+    } catch { Write-Warning "задача $($t.TaskName): $($_.Exception.Message)" }
+}
 
 # 5. Проверка чистоты по позициям, которые удаление обещает: службы стека,
 #    каталоги снятого списка, учётки, снятые на шаге 3. Раньше сообщение
@@ -259,11 +273,15 @@ foreach ($n in $accountsRemoved) { if (Get-LocalUser -Name $n -ErrorAction Silen
 if ($accountsLeft.Count -gt 0) { $problems += ('учётки остались: ' + ($accountsLeft -join ', ')) }
 # Учётка, пропущенная из-за отсутствия -ForceAccounts, — такой же остаток: раньше
 # она не попадала в проверку, и снятие отвечало «чисто» при живой учётке.
-$accountsKeptLeft = @()
-foreach ($n in $accountsKept) { if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) { $accountsKeptLeft += $n } }
-if ($accountsKeptLeft.Count -gt 0) {
-    $problems += ('учётки оставлены без -ForceAccounts: ' + ($accountsKeptLeft -join ', ') + ' — профиль с данными хранилища цел, для удаления повтори с ключом')
-}
+# Намеренный остаток pplx_svc без -ForceAccounts в problems не идёт: так решено
+# 30.12.2026, иначе код 0 недостижим по построению.
+# Задачи Perpl*, пережившие снятие, — остаток: проверка чистоты их видит.
+$tasksLeft = @(@(Get-ScheduledTask -TaskName 'Perpl*' -ErrorAction SilentlyContinue) | ForEach-Object { $_.TaskName })
+if ($tasksLeft.Count -gt 0) { $problems += ('задачи остались: ' + ($tasksLeft -join ', ')) }
+# Исключение Defender: Remove-MpPreference глушится, поэтому остаток иначе невидим.
+$mpLeft = @()
+try { $mpLeft = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ -eq $Root }) } catch { }
+if ($mpLeft.Count -gt 0) { $problems += ('исключение Defender осталось: ' + $Root) }
 # Профиль переживает снятие учётки и остаётся за удалённым SID, поэтому остаток
 # обязан звучать независимо от того, чем закончилось удаление учётки.
 $profilesLeft = @()
@@ -278,18 +296,28 @@ if ($problems.Count -gt 0) { $exitCode = 2 }
 Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
 Write-Host ('services_left=' + $left.Count)
 Write-Host ('dirs_left=' + $dirsLeft.Count)
-Write-Host ('accounts_left=' + ($accountsLeft.Count + $accountsKeptLeft.Count))
+Write-Host ('accounts_left=' + $accountsLeft.Count)
+Write-Host ('tasks_left=' + $tasksLeft.Count)
+if ($accountsIntentional.Count -gt 0) { Write-Host 'оставлено намеренно (pplx_svc, для удаления -ForceAccounts)' }
 Write-Host ('profiles_left=' + $profilesLeft.Count)
 Write-Host ('backup=' + $(if ($backupRoot) { $backupRoot } else { '' }))
 Write-Host ('backup_files=' + $backupFiles)
 Write-Host ('backup_bytes=' + $backupBytes)
 if ($backupRoot) {
-    # Копия данных — намеренный остаток: она и есть страховка снятия.
+    # Копия данных — намеренный остаток: она и есть страховка снятия. Внутри
+    # DPAPI-блобы той учётной записи, под которой шла установка: читать копию
+    # можно только из-под неё же.
     Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (state\secrets и state\pgsql-data)')
+    Write-Host 'копия содержит DPAPI-блобы учётной записи установки: чтение требует той же учётной записи'
 }
 if ($backupKept) {
     Write-Host 'каталог state\backup сохранён целиком: снятие в нём ничего не удаляет'
 }
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
+# Замороженные носители значений переживают снятие намеренно: политика канала
+# хранит внутри значение токена моста, а бинарь ngrok нужен модулю 05 при
+# повторной установке. Права на политике включают запись для perpl_svc, поэтому
+# после удаления учётки запись остаётся за её SID.
+Write-Host 'замороженные носители значений переживают снятие: config\ngrok-policy.yml (внутри значение токена моста, права SYSTEM/Администраторы/perpl_svc) и ngrok\ngrok.exe'
 exit $exitCode
