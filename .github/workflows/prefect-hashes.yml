@@ -1,0 +1,66 @@
+# Ворота файла требований Prefect: файл обязан быть воспроизводимым и полным.
+#
+# Модуль 08-prefect ставит releases\prefect-venv на узле командой
+# --require-hashes по requirements/prefect.txt. Полная аналоговая установка, как
+# у mcp-proxy, здесь невозможна: дерево разрешено только под win_amd64, потому
+# что venv живёт на узле Windows, а под manylinux у этой заморозки нет
+# разрешения вовсе. Поэтому ворота проверяют две вещи: генератор с --check
+# обязан дать байт в байт тот же файл (это ловит и дрейф PyPI, и ручную правку),
+# и форма файла обязана быть такой, какую принимает pip --require-hashes —
+# точные пины без диапазонов, хеш на каждую строку пакета.
+#
+# Чего ворота не доказывают: установку на Windows узла. Она остаётся за живым
+# окном на площадке.
+name: prefect-hashes
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  hashes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Prove the file is what the generator produces
+        run: python tools/gen-prefect-hashes.py --check
+      - name: Prove every pin carries a hash and no range stays open
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+
+          text = pathlib.Path("requirements/prefect.txt").read_text(encoding="ascii")
+          packages = []
+          hashes = 0
+          for line in text.split("\n"):
+              stripped = line.strip()
+              if not stripped or stripped.startswith("#"):
+                  continue
+              if stripped.startswith("--hash=sha256:"):
+                  digest = stripped[len("--hash=sha256:"):].rstrip(" \\")
+                  if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                      raise SystemExit(f"bad digest: {line}")
+                  hashes += 1
+                  continue
+              if not line.endswith(" \\"):
+                  raise SystemExit(f"requirement without a hash continuation: {line}")
+              name, _, version = stripped.rstrip(" \\").partition("==")
+              if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                  raise SystemExit(f"bad package name: {line}")
+              if not re.fullmatch(r"[0-9][^\s]*", version):
+                  raise SystemExit(f"pin is not exact: {line}")
+              packages.append(name)
+          if len(packages) != len(set(packages)):
+              raise SystemExit("duplicate pin in the tree")
+          if len(packages) < 100:
+              raise SystemExit(f"tree looks truncated: {len(packages)} packages")
+          if hashes < len(packages):
+              raise SystemExit(f"{len(packages)} packages but only {hashes} hashes")
+          if packages.count("prefect") != 1:
+              raise SystemExit("prefect must be pinned exactly once")
+          print(f"prefect requirements: {len(packages)} packages, {hashes} hashes, shape ok")
+          PY
