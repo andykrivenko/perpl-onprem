@@ -17,11 +17,13 @@
 # the live venv of laptop_2 and pins every version. The pinned prefect version
 # is not trusted from the file alone: the built CLI has to answer with it.
 #
-# Every prefect command line of the live stack goes through bin\prefect-vault.cmd,
-# the wrapper that exports the vault profile and runs the command under
-# agentsecrets env. Module 07 creates that wrapper from the repository template,
-# so a missing wrapper here means the steps ran out of order and stops the step
-# with its full path instead of being silently skipped.
+# The installer does not repeat that wrapper shape. Decision N5, variant B: both
+# services run under pplx_svc, the account that owns the vault, their command
+# lines name the program directly, and their secrets reach them as vault markers
+# resolved in this module. The wrapper stays in bin as a diagnostic tool of the
+# operator, and no service depends on it: module 07 still installs it, and the
+# check below stops only when a configured command line still mentions the
+# wrapper while the file is absent.
 #
 # Report: names, statuses, counters, versions, file paths. Values are never read
 # or printed, and secret values never reach the journal.
@@ -195,9 +197,19 @@ Invoke-PerplStep -Name 'prefect' -Body {
     }
     $result.services_created = $created
 
-    # 5) Environment: literals now, vault markers are left to module 07.
+    # 5) Environment: literals, required vault markers and optional ones. The
+    #    services exist only now, so this module is the one that resolves their
+    #    markers from the store: module 07 runs earlier and could only report a
+    #    marker of a service that did not exist yet. A required marker without a
+    #    value stops the step, because a service started without it would break
+    #    silently. An optional marker (config field optional_markers) without a
+    #    value does not stop the step: the absence goes to the journal and to the
+    #    step report with the wording of Get-PerplOptionalMarkerAbsentText,
+    #    so a missing optional value is visible in every install report instead
+    #    of passing silently. Only names go to the report, never values.
     $envRecords = @{}
-    $vaultMarkers = @{}
+    $resolvedMarkers = @{}
+    $absentOptional = @()
     foreach ($n in $names) {
         $literal = @{}
         $pending = @()
@@ -206,20 +218,46 @@ Invoke-PerplStep -Name 'prefect' -Body {
             foreach ($p in $envCfg.PSObject.Properties) {
                 $value = [string]$p.Value
                 if ($value -like 'vault:*') {
-                    # Name only: module 07 resolves the value after the vault exists.
-                    $pending += ($p.Name + '<-' + $value.Substring(6))
+                    $pending += @{ name = [string]$p.Name; secret = $value.Substring(6); optional = $false }
                     continue
                 }
                 $literal[$p.Name] = $value
             }
         }
+        $optCfg = $svc[$n].optional_markers
+        if ($optCfg) {
+            foreach ($entry in @($optCfg)) {
+                $line = [string]$entry
+                $sep = $line.IndexOf('=vault:')
+                if ($sep -lt 1 -or $sep + 7 -ge $line.Length) {
+                    throw "optional marker '$line' of service $n must have the form ENV_NAME=vault:SECRET_NAME"
+                }
+                $pending += @{ name = $line.Substring(0, $sep); secret = $line.Substring($sep + 7); optional = $true }
+            }
+        }
+        $hit = @()
+        foreach ($m in $pending) {
+            $secretValue = Read-PerplSecretValue -Name $m.secret
+            if (-not $secretValue) {
+                if ($m.optional) {
+                    $absentOptional += ($n + ':' + $m.name)
+                    Write-PerplJournal -Event info -Step 'prefect' -Data @{ marker = $m.name; secret = $m.secret; optional = $true; state = (Get-PerplOptionalMarkerAbsentText) }
+                    continue
+                }
+                throw "vault marker $($m.name) of service $n has no value: secret $($m.secret) is absent from the store. Starting the service without it would break it silently."
+            }
+            $literal[$m.name] = $secretValue
+            $hit += ($m.name + '<-' + $m.secret)
+        }
         if ($literal.Count -gt 0) {
             $envRecords[$n] = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal).total
         }
-        if ($pending.Count -gt 0) { $vaultMarkers[$n] = $pending }
+        if ($hit.Count -gt 0) { $resolvedMarkers[$n] = $hit }
     }
     $result.environment_records = $envRecords
-    $result.vault_markers = $vaultMarkers
+    $result.vault_markers_resolved = $resolvedMarkers
+    $result.optional_markers_absent = $absentOptional
+    $script:PerplOptionalMarkersAbsent = $absentOptional
 
     # 6) Dispatcher first, then its worker, then a living answer from the API.
     $started = @{}

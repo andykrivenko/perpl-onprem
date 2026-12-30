@@ -481,16 +481,20 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     }
     $result.services_created = $created
 
-    # 6b) Wrapper bin\prefect-vault.cmd from the repository template. Every
-    #     prefect command line of the live stack goes through it, and module 08
-    #     treats its absence as a hard stop, so this module is the one that puts
-    #     it in place, before any service starts. The template travels in the
-    #     package as tools\prefect-vault.cmd.template and is the live file of
-    #     laptop_2 byte for byte: 416 bytes, sha256 2E95E51A...D455BD07. The
-    #     bytes are copied, never re-rendered, and the fingerprint of the written
-    #     file goes to the step report, which is the install journal. A template
-    #     that drifted from the live file stops the step instead of installing a
-    #     wrapper nobody has run.
+    # 6b) Wrapper bin\prefect-vault.cmd from the repository template. On the
+    #     live stack every prefect command line goes through it; on FOK it stays
+    #     as a diagnostic tool for the operator, and no service depends on it
+    #     (audit finding H5, variant B: the vault session does not exist on a
+    #     clean node, so a service that passes through agentsecrets env cannot
+    #     start). The template travels in the package as
+    #     tools\prefect-vault.cmd.template and differs from the live file of
+    #     laptop_2 in one line: AS_BIN points at %~dp0, because the vault CLI is
+    #     installed into <Root>\bin by module 06 and not into the profile. The
+    #     rest of the file is the live bytes. Size 390, sha256 A07190B5...22F8CFAC.
+    #     The bytes are copied, never re-rendered, and the fingerprint of the
+    #     written file goes to the step report, which is the install journal. A
+    #     template that drifted from this pin stops the step instead of
+    #     installing a wrapper nobody can reason about.
     $templateCandidates = @()
     if ($env:PERPL_INSTALLER_DIR) {
         $templateCandidates += (Join-Path $env:PERPL_INSTALLER_DIR 'tools\prefect-vault.cmd.template')
@@ -506,8 +510,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     $templateBytes = [System.IO.File]::ReadAllBytes($template)
     $wrapperSha = [System.Security.Cryptography.SHA256]::Create()
     $templateHash = -join ($wrapperSha.ComputeHash($templateBytes) | ForEach-Object { $_.ToString('X2') })
-    if ($templateBytes.Length -ne 416 -or $templateHash -ne '2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07') {
-        throw ('wrapper template differs from the live file of laptop_2: size ' + $templateBytes.Length + ', sha256 ' + $templateHash + ', expected 416 and 2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07')
+    if ($templateBytes.Length -ne 390 -or $templateHash -ne 'A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC') {
+        throw ('wrapper template differs from the pinned portable file: size ' + $templateBytes.Length + ', sha256 ' + $templateHash + ', expected 390 and A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC')
     }
     $binDir = Join-Path $root 'bin'
     if (-not (Test-Path -LiteralPath $binDir)) { New-Item -ItemType Directory -Path $binDir -Force | Out-Null }

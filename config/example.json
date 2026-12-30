@@ -51,21 +51,30 @@
     },
     {
       "name": "perpl-prefect",
-      "account": "perpl_svc",
+      "account": "pplx_svc",
       "port": 4200,
       "bind": "127.0.0.1",
-      "arguments": "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd cmd.exe /c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd"
+      "arguments": "/c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd",
+      "environment": {
+        "PREFECT_SERVER_API_AUTH_STRING": "vault:PREFECT_SERVER_API_AUTH_STRING"
+      }
     },
     {
       "name": "perpl-worker",
-      "account": "perpl_svc",
-      "arguments": "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd C:\\Perpl_onprem\\releases\\prefect-venv\\Scripts\\prefect.exe worker start --pool perpl-process",
+      "account": "pplx_svc",
+      "arguments": "/c C:\\Perpl_onprem\\releases\\prefect-venv\\Scripts\\prefect.exe worker start --pool perpl-process",
       "environment": {
         "PREFECT_API_URL": "http://127.0.0.1:4200/api",
         "PREFECT_HOME": "C:\\Perpl_onprem\\state\\prefect-home",
         "PYTHONUTF8": "1",
-        "PYTHONIOENCODING": "utf-8"
-      }
+        "PYTHONIOENCODING": "utf-8",
+        "PREFECT_API_AUTH_STRING": "vault:PREFECT_API_AUTH_STRING"
+      },
+      "optional_markers": [
+        "DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY",
+        "MCP_PROXY_AUTH_TOKEN=vault:MCP_PROXY_AUTH_TOKEN",
+        "OPENCODE_SERVER_PASSWORD=vault:OPENCODE_SERVER_PASSWORD"
+      ]
     },
     {
       "name": "perpl-heartbeat",

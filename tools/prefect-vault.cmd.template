@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set "AS_PROFILE=C:\Users\pplx_svc"
-set "AS_BIN=%AS_PROFILE%\.agentsecrets\bin\agentsecrets.exe_3.4.0"
+set "AS_BIN=%~dp0agentsecrets.exe_3.4.0"
 set "USERPROFILE=%AS_PROFILE%"
 set "HOME=%AS_PROFILE%"
 set "APPDATA=%AS_PROFILE%\AppData\Roaming"

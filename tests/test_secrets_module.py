@@ -113,13 +113,15 @@ def test_api_and_opaque_services_are_created_here():
 def test_vault_wrapper_is_generated_from_the_live_template():
     text = _text()
     # Обёртка bin\prefect-vault.cmd ставится этим модулем из шаблона в пакете.
-    # Шаблон — живой файл laptop_2 байт в байт, поэтому отпечаток закреплён:
+    # Шаблон портативный: AS_BIN=%~dp0agentsecrets.exe_3.4.0, CLI лежит рядом
+    # в <Root>\bin. От живого файла laptop_2 он отличается одной строкой AS_BIN,
+    # поэтому отпечаток закреплён:
     # подменённый шаблон останавливает шаг, а не ставит непроверенную обёртку.
     assert "'tools\\prefect-vault.cmd.template'" in text
-    assert "2E95E51AB5A715D3BFB8E2918FAA4677594B74320FFF4936C49C5575D455BD07" in text
-    assert "if ($templateBytes.Length -ne 416 -or $templateHash -ne" in text
+    assert "A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC" in text
+    assert "if ($templateBytes.Length -ne 390 -or $templateHash -ne" in text
     assert "[System.IO.File]::WriteAllBytes($wrapperPath, $templateBytes)" in text
-    assert "wrapper template differs from the live file of laptop_2" in text
+    assert "wrapper template differs from the pinned portable file" in text
     assert "wrapper template is absent in the package" in text
     assert "$result.wrapper = @{ path = $wrapperPath; size = $templateBytes.Length; sha256 = $templateHash }" in text
 

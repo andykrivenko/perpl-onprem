@@ -34,6 +34,13 @@ function Initialize-PerplInstaller {
     }
 }
 
+function Get-PerplOptionalMarkerAbsentText {
+    # Формулировка для журнала и отчёта установки: необязательный маркер без значения
+    # не молчит, а называется по имени в каждом итоговом отчёте. Текст живёт здесь, потому что модули
+    # установщика держат чистый ASCII, а словарь отчёта — русский.
+    return 'значение отсутствует, доставит владелец'
+}
+
 function Write-PerplJournal {
     param(
         [Parameter(Mandatory=$true)][ValidateSet('start','ok','skip','fail','rollback','info')][string]$Event,

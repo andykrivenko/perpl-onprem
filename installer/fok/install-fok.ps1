@@ -137,8 +137,7 @@ $modules = @(
     'modules\05-ngrok.ps1',
     'modules\06-agentsecrets.ps1',
     'modules\07-secrets.ps1',
-    # Каталог, обёртки bin и инструменты tools идут до служб: 08 берёт
-    # bin\prefect-vault.cmd (его кладёт 07), 09-engine — bin\start-opencode.cmd,
+    # Каталог, обёртки bin и инструменты tools идут до служб: 09-engine — bin\start-opencode.cmd,
     # 09-bridge — bin\start-mcp-bridge.cmd, 10 и 11 — tools\watchdog-fok.ps1 и
     # tools\start-ngrok-fok.ps1, а рабочему потоку Prefect нужен catalog.
     'modules\12-catalog.ps1',
@@ -184,6 +183,12 @@ foreach ($mod in $modules) {
         if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
         throw "модуль $mod упал: $($_.Exception.Message)"
     }
+}
+
+# Отсутствующие необязательные значения видны в итоговом сообщении, а не только в журнале:
+# молчаливый пропуск необязательного маркера не допускается.
+if ($script:PerplOptionalMarkersAbsent -and $script:PerplOptionalMarkersAbsent.Count -gt 0) {
+    Write-Host ('Значения, которые доставит владелец: ' + ($script:PerplOptionalMarkersAbsent -join ', '))
 }
 
 Write-PerplJournal -Event ok -Step 'install-fok.complete' -Data @{ modules = $modules.Count }

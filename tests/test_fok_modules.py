@@ -362,28 +362,95 @@ class TestPrefectModule(unittest.TestCase):
         self.assertNotIn("$health =", t)
         self.assertNotIn("$result.health", t)
 
-    def test_example_config_carries_live_prefect_arguments(self):
+    def test_required_vault_markers_are_resolved_here(self):
+        # Службы создаются в этом же шаге, поэтому их маркеры разрешает 08:
+        # обязательный маркер без значения останавливает шаг.
+        t = self.text()
+        self.assertIn("Read-PerplSecretValue -Name $m.secret", t)
+        self.assertIn("has no value: secret", t)
+        self.assertIn("Starting the service without it would break it silently.", t)
+        self.assertIn("$value -like 'vault:*'", t)
+
+    def test_optional_markers_are_reported_not_skipped(self):
+        # Необязательный маркер без значения не стоп, но и не молчание:
+        # имя идёт в журнал и в отчёт установки.
+        t = self.text()
+        self.assertIn("optional_markers", t)
+        self.assertIn("$line.IndexOf('=vault:')", t)
+        self.assertIn("ENV_NAME=vault:SECRET_NAME", t)
+        self.assertIn("Get-PerplOptionalMarkerAbsentText", t)
+        self.assertIn("$absentOptional += ($n + ':' + $m.name)", t)
+        self.assertIn("$result.optional_markers_absent = $absentOptional", t)
+        self.assertIn("$script:PerplOptionalMarkersAbsent = $absentOptional", t)
+        common = COMMON.read_text(encoding="utf-8")
+        self.assertIn("function Get-PerplOptionalMarkerAbsentText", common)
+        self.assertIn("значение отсутствует, доставит владелец", common)
+
+    def test_install_message_prints_absent_optional_markers(self):
+        install = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8")
+        self.assertIn("$script:PerplOptionalMarkersAbsent", install)
+        self.assertIn("Значения, которые доставит владелец: ", install)
+
+    def test_example_config_carries_prefect_command_lines(self):
+        # Новые командные строки закреплены дословно: обёртки хранилища в пути
+        # служб нет, программы названы напрямую, обе службы идут под pplx_svc.
         example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
         services = {s["name"]: s for s in example["services"]}
         self.assertEqual(
             services["perpl-prefect"]["arguments"],
-            "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd cmd.exe /c C:\\Perpl_onprem\\bin\\start-prefect-server.cmd",
+            r"/c C:\Perpl_onprem\bin\start-prefect-server.cmd",
         )
         self.assertEqual(
             services["perpl-worker"]["arguments"],
-            "/c C:\\Perpl_onprem\\bin\\prefect-vault.cmd C:\\Perpl_onprem\\releases\\prefect-venv\\Scripts\\prefect.exe worker start --pool perpl-process",
+            r"/c C:\Perpl_onprem\releases\prefect-venv\Scripts\prefect.exe worker start --pool perpl-process",
         )
-        self.assertEqual(services["perpl-prefect"]["account"], "perpl_svc")
+        self.assertEqual(services["perpl-prefect"]["account"], "pplx_svc")
+        self.assertEqual(services["perpl-worker"]["account"], "pplx_svc")
         self.assertEqual(
             sorted(services["perpl-worker"]["environment"]),
-            ["PREFECT_API_URL", "PREFECT_HOME", "PYTHONIOENCODING", "PYTHONUTF8"],
+            ["PREFECT_API_AUTH_STRING", "PREFECT_API_URL", "PREFECT_HOME", "PYTHONIOENCODING", "PYTHONUTF8"],
         )
+        self.assertEqual(
+            services["perpl-prefect"]["environment"],
+            {"PREFECT_SERVER_API_AUTH_STRING": "vault:PREFECT_SERVER_API_AUTH_STRING"},
+        )
+        self.assertEqual(
+            services["perpl-worker"]["optional_markers"],
+            [
+                "DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY",
+                "MCP_PROXY_AUTH_TOKEN=vault:MCP_PROXY_AUTH_TOKEN",
+                "OPENCODE_SERVER_PASSWORD=vault:OPENCODE_SERVER_PASSWORD",
+            ],
+        )
+
+    def test_no_prefect_service_depends_on_the_vault_wrapper(self):
+        # Сторож класса: возврат обёртки в командную строку службы обязан стать красным.
+        example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        services = {s["name"]: s for s in example["services"]}
+        for name in ("perpl-prefect", "perpl-worker"):
+            self.assertNotIn("prefect-vault.cmd", services[name]["arguments"], name)
+            self.assertNotIn(
+                "prefect-vault.cmd",
+                " ".join(services[name].get("environment", {}).values()),
+                name,
+            )
 
     def test_schema_knows_prefect_environment_names(self):
         schema = json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
         env = schema["properties"]["services"]["items"]["properties"]["environment"]["properties"]
         for name in ("PREFECT_API_URL", "PREFECT_HOME", "PYTHONUTF8", "PYTHONIOENCODING"):
             self.assertIn(name, env)
+
+    def test_schema_knows_prefect_auth_markers_and_optional_list(self):
+        # Схема называет маркеры Prefect и поле необязательных маркеров явно:
+        # без этого валидатор даёт предупреждения об неизвестных ключах.
+        schema = json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
+        items = schema["properties"]["services"]["items"]["properties"]
+        env = items["environment"]["properties"]
+        for name in ("PREFECT_SERVER_API_AUTH_STRING", "PREFECT_API_AUTH_STRING"):
+            self.assertIn(name, env)
+        self.assertEqual(items["optional_markers"]["type"], "array")
+        self.assertEqual(items["optional_markers"]["items"]["type"], "string")
 
 
 class TestManifestAndPackageFacts(unittest.TestCase):
