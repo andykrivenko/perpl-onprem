@@ -36,9 +36,20 @@ function Invoke-PerplGit {
 }
 
 $sourceCommit = @(Invoke-PerplGit @('rev-parse', 'HEAD'))[0]
+# Артефакты предыдущей сборки в dist — не правка исходников: проверка
+# воспроизводимости в CI собирает пакет дважды в одном дереве, и второй запуск
+# упирался в собственный замок и ZIP первой сборки (живой отказ 30.12:
+# "изменения:  M dist/bundle.lock.json; ?? dist/fok-installer-20261230013405.zip").
+# Поэтому dist из проверки чистоты исключён: пакет несёт только файлы
+# репозитория, и они обязаны совпадать с HEAD без исключений.
 $dirtyLines = @(Invoke-PerplGit @('status', '--porcelain'))
-if ($dirtyLines.Count -gt 0) {
-    throw ("сборка из грязного дерева запрещена: пакет обязан совпадать с HEAD, изменения: " + ($dirtyLines -join '; '))
+$sourceDirty = @($dirtyLines | Where-Object {
+    $p = $_.Substring(3)
+    if ($p -match ' -> ') { $p = ($p -split ' -> ')[-1] }
+    ($p -replace '\\', '/') -notlike 'dist/*'
+})
+if ($sourceDirty.Count -gt 0) {
+    throw ("сборка из грязного дерева запрещена: пакет обязан совпадать с HEAD, изменения: " + ($sourceDirty -join '; '))
 }
 $trackedFiles = @(Invoke-PerplGit @('ls-files'))
 
@@ -340,5 +351,5 @@ Write-Host ("бинарники хранилища: " + $vaultStatus + ", фай
 Write-Host ("opaque-sidecar.exe: " + $opaqueStatus + ", " + $opaqueSize + " " + $opaqueHash)
 Write-Host ("исходники API хранилища: " + $asStatus + ", файлов " + $asInventory.Count + ", исключено " + $asSkipped.Count)
 foreach ($vf in $vaultFiles) { Write-Host ("  agentsecrets-svc/" + $vf.name + " " + $vf.size + " " + $vf.sha256) }
-Write-Host ("источник пакета: HEAD " + $sourceCommit + ", дерево чистое")
+Write-Host ("источник пакета: HEAD " + $sourceCommit + ", дерево исходников чистое")
 Write-Host "лок-файл обновлён: dist\bundle.lock.json — закоммитить оба вместе"

@@ -1808,6 +1808,18 @@ class TestPackageProvenance(unittest.TestCase):
         bs = chr(92) * 2
         self.assertIn("src = ($it.src -replace '" + bs + "', '/')", t)
 
+    def test_build_outputs_do_not_count_as_a_dirty_tree(self):
+        # Живой отказ 30.12 в CI: проверка воспроизводимости собирает пакет
+        # дважды в одном дереве, и второй запуск упирался в замок и ZIP первой
+        # сборки. Каталог dist — вывод сборки, а не правка исходников, поэтому
+        # из проверки чистоты он исключён; всё остальное по-прежнему обязано
+        # совпадать с HEAD.
+        t = self.builder_text()
+        self.assertIn("$sourceDirty = @($dirtyLines | Where-Object {", t)
+        bs = chr(92) * 2
+        self.assertIn("($p -replace '" + bs + "', '/') -notlike 'dist/*'", t)
+        self.assertIn("($sourceDirty -join '; ')", t)
+
     def test_gate_compares_every_shipped_file_with_head(self):
         t = self.WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("- name: Prove the package matches HEAD file by file", t)
