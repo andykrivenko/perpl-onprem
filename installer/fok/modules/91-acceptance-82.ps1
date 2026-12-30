@@ -423,10 +423,34 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     # --- W82-09: живой ответ движка, известные коды ---
 
     $f9 = @()
+    $n9 = @()
+    # Целевая конфигурация движка: файл на месте, shell закрыт, разрешён только
+    # prefect-run.cmd. Живой ответ движка этого не показывает — он говорит, что
+    # движок поднят, но не с какими правами. Наблюдение, а не красное: конфигурацию
+    # ставит шаг 09-engine и он же падает, если запрета нет; приёмка лишь называет
+    # состояние файла, под которым движок работает, чтобы расхождение было видно в
+    # отчёте. Читается файл узла, а не шаблон пакета. Запрет берётся только в
+    # связке «действие shell, ресурс *, эффект deny», разрешение — в связке
+    # «действие shell, ресурс с prefect-run.cmd, эффект allow»: слово shell в
+    # файле без этих связок ничего не доказывает.
+    $cfgEngine = Join-Path $script:Root 'config\opencode.jsonc'
+    $cfgShell = 'absent'
+    if (-not (Test-Path -LiteralPath $cfgEngine)) {
+        $n9 += 'engine_config=absent'
+    } else {
+        $cfgText = ''
+        try { $cfgText = Get-Content -LiteralPath $cfgEngine -Raw } catch { $cfgText = '' }
+        $denyAll = ($cfgText -match '\{\s*"action"\s*:\s*"shell"\s*,\s*"resource"\s*:\s*"\*"\s*,\s*"effect"\s*:\s*"deny"\s*\}')
+        $allowRun = ($cfgText -match '\{\s*"action"\s*:\s*"shell"\s*,\s*"resource"\s*:\s*"[^"]*prefect-run\.cmd[^"]*"\s*,\s*"effect"\s*:\s*"allow"\s*\}')
+        if ($denyAll -and $allowRun) { $cfgShell = 'closed' }
+        elseif ($denyAll) { $cfgShell = 'closed_for_all' }
+        else { $cfgShell = 'open' }
+        $n9 += ('engine_config=' + $cfgShell)
+    }
     $r9 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/'
     if ($r9.code -eq 0) { $f9 += 'engine_no_answer' }
     elseif (@(200, 401, 403, 405) -notcontains $r9.code) { $f9 += ('engine_status:' + [string]$r9.code) }
-    $checks['W82-09'] = @{ ok = ($f9.Count -eq 0); fails = $f9; code = $r9.code }
+    $checks['W82-09'] = @{ ok = ($f9.Count -eq 0); fails = $f9; notes = $n9; code = $r9.code; engine_config = $cfgShell }
     $failsAll += $f9
 
     # --- W82-10: ограничитель впереди моста, оба на своих портах ---
