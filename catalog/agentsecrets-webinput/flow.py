@@ -34,7 +34,23 @@ LOG_FILE = STATE / "webapp.log"
 OUT = STATE / "out.json"
 
 SVC_PROFILE = r"C:\Users\pplx_svc"
-AS_BIN = Path(SVC_PROFILE) / ".agentsecrets" / "bin" / "agentsecrets.exe_3.4.0"
+CLI_NAME = "agentsecrets.exe_3.4.0"
+
+
+def _cli_path(primary: Path, fallback: Path) -> Path:
+    """Путь CLI: на FOK это <Root>\bin, на laptop_2 — профиль службы pplx_svc.
+
+    Авторизация хранилища привязана к точному пути бинарника, поэтому при
+    отсутствии обоих кандидатов возвращается основной путь FOK: тогда ошибка
+    назовёт настоящий путь установки, а не профиль донорского узла.
+    """
+    for candidate in (primary, fallback):
+        if candidate.exists():
+            return candidate
+    return primary
+
+
+AS_BIN = _cli_path(BASE / "bin" / CLI_NAME, Path(SVC_PROFILE) / ".agentsecrets" / "bin" / CLI_NAME)
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("AS_WEBINPUT_PORT", "8702"))

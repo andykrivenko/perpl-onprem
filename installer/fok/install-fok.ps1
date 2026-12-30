@@ -191,5 +191,11 @@ if ($script:PerplOptionalMarkersAbsent -and $script:PerplOptionalMarkersAbsent.C
     Write-Host ('Значения, которые доставит владелец: ' + ($script:PerplOptionalMarkersAbsent -join ', '))
 }
 
+# Ключ модели без значения: установка продолжается, но движок моделью не отвечает.
+# Запись идёт в итоговое сообщение, а не только в журнал шага движка.
+if ($script:PerplEngineModelWithoutKey) {
+    Write-Host (Get-PerplEngineModelWithoutKeyText)
+}
+
 Write-PerplJournal -Event ok -Step 'install-fok.complete' -Data @{ modules = $modules.Count }
 Write-Host 'Установка завершена зелёно. Журнал:' $JournalDir

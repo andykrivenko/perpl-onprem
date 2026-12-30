@@ -9,6 +9,11 @@
 #                 logs\nssm-bridge.err.log, listens 127.0.0.1:8099, environment
 #                 USERPROFILE, HOME, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME.
 #
+# The five profile variables are live-shape parity, not a vault path: the wrapper
+# bin\start-mcp-bridge.cmd carries no agentsecrets call (grep on 30.12.2026 gives
+# zero matches), so the bridge never reads the vault. The values stay exactly as
+# the live node has them, and no code depends on them beyond that parity.
+#
 # The wrapper bin\start-mcp-bridge.cmd is portable between sites on purpose: it
 # takes the proxy port from the environment variable PERPL_MCP_PROXY_PORT and
 # defaults to 8100, the laptop_2 value where 8099 belongs to the limiter

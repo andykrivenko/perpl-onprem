@@ -41,6 +41,13 @@ function Get-PerplOptionalMarkerAbsentText {
     return 'значение отсутствует, доставит владелец'
 }
 
+function Get-PerplEngineModelWithoutKeyText {
+    # Формулировка для журнала и итогового сообщения: ключ модели не доставлен, установка
+    # продолжается, но движок без ключа моделью не отвечает. Текст живёт здесь, потому что
+    # модуль 09-engine держит чистый ASCII, а словарь отчёта — русский.
+    return 'движок поднят, модель без ключа не отвечает'
+}
+
 function Write-PerplJournal {
     param(
         [Parameter(Mandatory=$true)][ValidateSet('start','ok','skip','fail','rollback','info')][string]$Event,
@@ -943,4 +950,5 @@ Export-ModuleMember -Function `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
-    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable
+    Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
+    Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText

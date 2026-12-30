@@ -40,7 +40,10 @@
       "name": "perpl-engine",
       "account": "perpl_eng",
       "port": 4096,
-      "bind": "127.0.0.1"
+      "bind": "127.0.0.1",
+      "optional_markers": [
+        "DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY"
+      ]
     },
     {
       "name": "perpl-bridge",

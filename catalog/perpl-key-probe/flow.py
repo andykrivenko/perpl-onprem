@@ -13,7 +13,11 @@ NODE = r"C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe"
 ASI = r"C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecrets\bin\agentsecrets.js"
 CLIDIR = r"C:\Perpl_onprem\releases\agentsecrets-cli"
 SVC = r"C:\Users\pplx_svc"
-AS_BIN = SVC + r"\.agentsecrets\bin\agentsecrets.exe_3.4.0"
+ROOT_BIN = r"C:\Perpl_onprem\bin\agentsecrets.exe_3.4.0"
+PROFILE_BIN = SVC + r"\.agentsecrets\bin\agentsecrets.exe_3.4.0"
+# FOK keeps the CLI in <Root>\bin; laptop_2 keeps it in the service profile.
+# Both are tried in that order, and the FOK path is returned when neither exists.
+AS_BIN = ROOT_BIN if os.path.exists(ROOT_BIN) else (PROFILE_BIN if os.path.exists(PROFILE_BIN) else ROOT_BIN)
 ASCLI = r"C:\Perpl_onprem\state\ascli"
 NAMES = ["DEEPSEEK_API_KEY", "OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD", "MCP_PROXY_AUTH_TOKEN",
          "MCP_BEARER", "NGROK_AUTHTOKEN", "PERPLEXITY_API_KEY", "PERPL_SVC_PASSWORD",

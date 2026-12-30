@@ -2252,3 +2252,60 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         after = [e["step"] for e in events[completes[0] + 1:] if e["event"] == "skip"]
         self.assertEqual(len(after), len(orchestrator_module_list()), f"третий запуск обязан пропустить все шаги: {after}")
         self.assertTrue(all(str(st).startswith("stub-") for st in after), after)
+
+
+class TestEngineModelKeyAndLiveness(unittest.TestCase):
+    """Движок без обёртки хранилища: ключ необязательным маркером, готовность — ответ модели.
+
+    Решение архитектора 30.12.2026 (вариант Е1 с поправкой): отсутствие ключа
+    установку не останавливает и называется в отчёте, доставленный ключ и
+    молчащая модель — красное.
+    """
+
+    def test_engine_key_is_an_optional_marker(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("$optCfg = $svc.optional_markers", t)
+        self.assertIn("ENV_NAME=vault:SECRET_NAME", t)
+        self.assertIn("Read-PerplSecretValue -Name $secretName", t)
+        self.assertIn("Get-PerplOptionalMarkerAbsentText", t)
+        self.assertIn("$keyPresent", t)
+
+    def test_engine_wrapper_does_not_run_the_vault(self):
+        t = (ROOT / "bin" / "start-opencode.cmd").read_text(encoding="ascii")
+        self.assertNotIn("agentsecrets", t.lower())
+        self.assertIn("cmd /c C:\\Perpl_onprem\\bin\\start-opencode-inner.cmd", t)
+
+    def test_engine_proves_the_model_answer(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("$api + '/session'", t)
+        self.assertIn("'/session/' + $sid + '/message'", t)
+        self.assertIn("$result.model_alive = $true", t)
+        self.assertIn("$result.model_state = 'answered'", t)
+        self.assertIn("engine model did not answer", t)
+        self.assertIn("engine model returned no text answer", t)
+
+    def test_engine_absent_key_is_reported_not_silent(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("$result.model_alive = $false", t)
+        self.assertIn("$result.model_state = 'key_absent'", t)
+        self.assertIn("Get-PerplEngineModelWithoutKeyText", t)
+        c = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("движок поднят, модель без ключа не отвечает", c)
+        i = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("Get-PerplEngineModelWithoutKeyText", i)
+
+    def test_both_report_helpers_are_exported(self):
+        # Найдено при реализации Е1: помощник отчёта о необязательном маркере
+        # вызывался модулем 08, но не был в Export-ModuleMember, то есть живой
+        # прогон упал бы на отсутствии имени. Оба помощника обязаны быть в списке.
+        c = COMMON.read_text(encoding="utf-8-sig")
+        export = c[c.index("Export-ModuleMember"):]
+        self.assertIn("Get-PerplOptionalMarkerAbsentText", export)
+        self.assertIn("Get-PerplEngineModelWithoutKeyText", export)
+
+    def test_example_config_carries_engine_key_marker(self):
+        d = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        svc = [s for s in d["services"] if s["name"] == "perpl-engine"][0]
+        self.assertEqual(svc["optional_markers"], ["DEEPSEEK_API_KEY=vault:DEEPSEEK_API_KEY"])
+        # Ключ необязателен: в обязательном окружении службы его быть не должно.
+        self.assertNotIn("DEEPSEEK_API_KEY", json.dumps(svc.get("environment", {})))

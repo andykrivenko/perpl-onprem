@@ -12,18 +12,28 @@
 # The profile mismatch with the account perpl_eng is the known quirk of design
 # section 4 item 10: parity is kept on purpose, the installer does not repair it.
 #
-# Two runtime parts of the wrapper are supplied here, because the wrapper cannot
-# start without them and the package does not carry either: releases\opencode
-# \opencode.exe from the pinned vendor archive, and releases\agentsecrets-cli
-# from the pinned npm package. Both are built at place the way a venv is built
-# from requirements: the pinned input is verified by its own fingerprint before
-# anything runs, and the result is proven afterwards. A package that carried the
-# binary would freeze one vendor build inside the repository; a step that only
-# checked presence would leave an install that looks finished without an engine.
+# The engine starts without the vault wrapper (variant E1, decision of
+# 30.12.2026): bin\start-opencode.cmd calls the inner wrapper directly, and the
+# model key reaches the engine as an environment value from an OPTIONAL vault
+# marker vault:DEEPSEEK_API_KEY. An absent key does not stop the install: it is
+# written to the journal and to the final message, and the step reports
+# model_alive=false. The five profile variables stay, because their live
+# consumer is the engine cache under that profile: on 26.12.2026 the engine did
+# not start until rights on C:\Users\pplx_svc\.cache were granted.
 #
-# Readiness is a living answer from the port, not the service state. The engine
-# of the live stack answers 200, 401, 403 and 405 (design section 6); any HTTP
-# answer here proves the listener, and the code is reported.
+# Two runtime parts are supplied here, because the package does not carry them:
+# releases\opencode\opencode.exe from the pinned vendor archive, and
+# releases\agentsecrets-cli from the pinned npm package. Both are built at place
+# the way a venv is built from requirements: the pinned input is verified by its
+# own fingerprint before anything runs, and the result is proven afterwards. The
+# CLI is no longer part of the engine start; it stays a stack part because the
+# catalog flows and the node diagnostics run it.
+#
+# Readiness has two levels. The port answer proves the listener: the engine of
+# the live stack answers 200, 401, 403 and 405, and the code is reported. The
+# model answer proves the engine works: when the key is in the store, a model
+# that does not answer stops the step, because a green install with a dead model
+# is exactly what acceptance would have to discover later.
 
 Invoke-PerplStep -Name 'engine' -Body {
     $root = $script:Root
@@ -48,7 +58,7 @@ Invoke-PerplStep -Name 'engine' -Body {
     }
     $result.wrapper = $wrapper
 
-    # 2) AgentSecrets CLI, which the wrapper runs the engine under: the npm
+    # 2) AgentSecrets CLI, which the catalog flows and diagnostics run: the npm
     #    package is installed at place into releases\agentsecrets-cli from the
     #    pin of requirements\package.json, and the tarball is proven against the
     #    registry integrity before it is installed. A node tree of another
@@ -175,7 +185,11 @@ Invoke-PerplStep -Name 'engine' -Body {
 
     # 6) Environment in the live shape: the five profile variables point at the
     #    pplx_svc profile (design section 4 item 10, read back from laptop_2 on
-    #    29.12.2026). Literal values only, no vault marker here.
+    #    29.12.2026). They are not decoration: the engine cache lives in that
+    #    profile, and on 26.12.2026 the engine did not start until rights on
+    #    C:\Users\pplx_svc\.cache were granted. The model key is an optional
+    #    vault marker: a value in the store is set here, an absent value does not
+    #    stop the step, it is named in the journal and in the final message.
     $profile = 'C:\Users\pplx_svc'
     $vars = @{
         USERPROFILE = $profile
@@ -184,7 +198,33 @@ Invoke-PerplStep -Name 'engine' -Body {
         LOCALAPPDATA = ($profile + '\AppData\Local')
         XDG_CONFIG_HOME = ($profile + '\.config')
     }
+    $keyPresent = $false
+    $absentOptional = @()
+    $optCfg = $svc.optional_markers
+    if ($optCfg) {
+        foreach ($entry in @($optCfg)) {
+            $line = [string]$entry
+            $sep = $line.IndexOf('=vault:')
+            if ($sep -lt 1 -or $sep + 7 -ge $line.Length) {
+                throw "optional marker '$line' of service $name must have the form ENV_NAME=vault:SECRET_NAME"
+            }
+            $envName = $line.Substring(0, $sep)
+            $secretName = $line.Substring($sep + 7)
+            $secretValue = Read-PerplSecretValue -Name $secretName
+            if (-not $secretValue) {
+                $absentOptional += ($name + ':' + $envName)
+                Write-PerplJournal -Event info -Step 'engine' -Data @{ marker = $envName; secret = $secretName; optional = $true; state = (Get-PerplOptionalMarkerAbsentText) }
+                continue
+            }
+            $vars[$envName] = $secretValue
+            if ($envName -eq 'DEEPSEEK_API_KEY') { $keyPresent = $true }
+        }
+    }
     $result.environment_records = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $name -Variables $vars).total
+    $result.optional_markers_absent = $absentOptional
+    if ($absentOptional.Count -gt 0) {
+        $script:PerplOptionalMarkersAbsent = @(@($script:PerplOptionalMarkersAbsent) + $absentOptional | Where-Object { $_ })
+    }
 
     # 7) Started, then proven alive on its port.
     $result.started = (Start-PerplService -Name $name -TimeoutSec 240).started
@@ -192,5 +232,46 @@ Invoke-PerplStep -Name 'engine' -Body {
     $answer = Wait-PerplHttpAnswer -Url $probe -TimeoutSec 120
     $result.readiness = $probe
     $result.readiness_status = $answer.code
+
+    # 8) The model answer, not only the listener. Design section 6 item 4: an
+    #    answer of the model is the proof that the engine works, and the key is
+    #    an optional marker. No key in the store: the install continues, the
+    #    absence is written to the journal and printed by the orchestrator, and
+    #    the step reports model_alive=false. Key in the store and no living model
+    #    answer: the step is red, because the key was delivered and a silent
+    #    model is a real failure, not a missing value.
+    $api = 'http://' + $bind + ':' + $port
+    $result.model_probe = ($api + '/session')
+    if (-not $keyPresent) {
+        $result.model_alive = $false
+        $result.model_state = 'key_absent'
+        Write-PerplJournal -Event info -Step 'engine' -Data @{ model_alive = $false; state = (Get-PerplEngineModelWithoutKeyText) }
+        $script:PerplEngineModelWithoutKey = $true
+        return $result
+    }
+    try {
+        $session = Invoke-RestMethod -Uri ($api + '/session') -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 60
+    } catch {
+        throw "engine did not open a session for the model probe at $api/session while the key is in the store: $($_.Exception.Message)"
+    }
+    $sid = [string]$session.id
+    if ([string]::IsNullOrWhiteSpace($sid)) {
+        throw "engine session answer carries no id: $api/session. The model probe cannot run without a session, and the key is in the store."
+    }
+    $answerText = ''
+    try {
+        $reply = Invoke-RestMethod -Uri ($api + '/session/' + $sid + '/message') -Method Post -ContentType 'application/json' -Body '{"parts":[{"type":"text","text":"ping"}]}' -TimeoutSec 180
+        foreach ($part in @($reply.parts)) {
+            if ([string]$part.type -eq 'text' -and -not [string]::IsNullOrWhiteSpace([string]$part.text)) { $answerText = [string]$part.text; break }
+        }
+    } catch {
+        throw "engine model did not answer at $api/session/$sid/message while the key is in the store: $($_.Exception.Message). A green install with a silent model is a real failure (design section 6 item 4)."
+    }
+    if ([string]::IsNullOrWhiteSpace($answerText)) {
+        throw "engine model returned no text answer at $api/session/$sid/message while the key is in the store: the key was delivered, so a silent model is a real failure, not a missing value."
+    }
+    $result.model_alive = $true
+    $result.model_state = 'answered'
+    try { $null = Invoke-RestMethod -Uri ($api + '/session/' + $sid) -Method Delete -TimeoutSec 60 } catch { }
     return $result
 }
