@@ -20,6 +20,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# git дочернего процесса: живой отказ 30.12.2026 на laptop_2 — сборка упала с
+# CommandNotFoundException, потому что powershell -File стартует в окружении без
+# git в PATH, а сам git лежит в C:\Perpl_onprem\tools\git\cmd. Сначала ищем в
+# PATH, затем запасной путь машины сборки; если git нет ни там, ни там, отказ
+# остаётся отказом с именем инструмента, а не тихим продолжением сборки.
+$gitExe = 'git'
+if (-not (Get-Command 'git' -ErrorAction SilentlyContinue)) {
+    $gitFallback = 'C:\Perpl_onprem\tools\git\cmd\git.exe'
+    if (Test-Path -LiteralPath $gitFallback) { $gitExe = $gitFallback }
+}
+
 # Н6: состав пакета берётся по git ls-files, а не обходом каталогов. Обход
 # подхватывает любой мусор в рабочем каталоге (живой случай 30.12: лишний
 # uninstall-fok.ps1 в modules после копирования) и молча теряет файл, которого
@@ -28,7 +39,7 @@ $ErrorActionPreference = 'Stop'
 # и это ровно находка Н6.
 function Invoke-PerplGit {
     param([Parameter(Mandatory=$true)][string[]]$GitArgs)
-    $out = & git -C $RepoRoot @GitArgs 2>&1
+    $out = & $gitExe -C $RepoRoot @GitArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw ("git " + ($GitArgs -join ' ') + " завершился с кодом " + $LASTEXITCODE + ": " + (($out | ForEach-Object { $_.ToString() }) -join ' '))
     }
@@ -91,6 +102,12 @@ $items = @(
     @{ src = 'installer\fok\stack-services-lock.json'; dst = 'stack-services-lock.json' },
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
     @{ src = 'config\example.json'; dst = 'config\example.json' },
+    # Параметры ограничителя: модуль 09-limit при первом создании состояния
+    # кладёт baseline.json из этого файла и останавливает шаг, если файла нет.
+    # Пакет без него роняет чистую установку на FOK — живой дефект, найденный
+    # архитектором 30.12.2026: 09-limit.ps1 требует config\limit-params.example.json,
+    # а в описи пакета из config были только schema.json и example.json.
+    @{ src = 'config\limit-params.example.json'; dst = 'config\limit-params.example.json' },
     # Манифест развёртываний едет в корне пакета: шаг регистрации служб зовёт
     # prefect deploy --all из каталога установки, и без манифеста на узле
     # регистрировать нечего. До этой правки prefect.yaml в пакет не попадал,
@@ -157,7 +174,13 @@ foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin
 # аудита шага 22 Н7). Список сверяется тестом с именами из обёрток.
 # Инструмент, которого нет в индексе git или нет на диске, — отказ сборки, а не
 # тихий пропуск: Н7 показал, чем кончается молчание списка.
-foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py')) {
+# Ограничитель едет связкой: mcp-limit.js подключает соседние модули через
+# require('./...'), и без них служба perpl-limit не запускается. Живой дефект
+# 30.12.2026: пакет нёс один tools\mcp-limit.js, а семь модулей связки в описи
+# отсутствовали, поэтому шаг 09-limit на чистой машине не поднимал службу.
+# Состав связки сверяется тестом по графу require, а не по памяти списка.
+$limiterTools = @('mcp-limit.js', 'bridge-plugin.js', 'bridge-policy.js', 'delivery-fields.js', 'delivery-attempts.js', 'plugin-guard.js', 'plugin-thread.js', 'session-map.js')
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py') + $limiterTools) {
     if ($trackedFiles -notcontains "tools/$t") { throw "инструмент пакета не под контролем git: tools\$t" }
     $p = Join-Path $RepoRoot "tools\$t"
     if (-not (Test-Path $p)) { throw "нет инструмента пакета: tools\$t" }
