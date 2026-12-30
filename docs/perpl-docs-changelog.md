@@ -1,5 +1,14 @@
 # Changelog документов стека Perpl_onprem
 
+[perpl-docs-index 2.12.163] - 2026-12-30
+Строка документа perpl-etap7-1-pravila-na-moste переведена на версию 1.1.1 с новым размером и отпечатком. Версия реестра поднята до 2.25.109, снимок 2026-12-30T13:31:17Z.
+
+[perpl-etap7-1-pravila-na-moste 1.1.1] - 2026-12-30
+разведены два движка правил: встроенная политика ограничителя (state\params\access-policy.json, поля mode, identities массивом с token_sha256, правила с object_prefix, отказ -32003, журнал access-decisions.jsonl без потолка, переменные LIMIT_POLICY и LIMIT_ACCESS_JOURNAL) и модуль правил плагина tools/bridge-policy.js (identities объектом по 12 hex, коды no_token, unknown_identity, no_rule, no_policy, ротация журнала 5 МБ, схема config/policy-schema.json, включение PLUGIN_POLICY_MODE, только JSON-RPC POST); различены длины отпечатков. Убраны неверные утверждения: правило только для POST, буферизация в пределах 2 МБ, отказ no_policy при отсутствии файла, ротация журнала отказов 5 МБ; безусловный отказ неклассифицированным формам описан как есть, тихая деградация enforce в none названа известной границей. Пункты чек-листа переписаны на фактические признаки (403, -32003, причина, decision=deny, applied=true), отпечаток mcp-limit.js в пункте 2 обновлён до 6f423fc91df19e49 по вершине волны.
+
+[config/policy-schema.json - 2026-12-30]
+Из описания схемы убрано упоминание LIMIT_POLICY_MODE: такой переменной нет ни в одном файле кода. Явно сказано, что схема описывает формат модуля правил плагина tools/bridge-policy.js, который подключается через tools/bridge-plugin.js: ограничитель обращается к модулю только при включённой переменной PLUGIN_POLICY_MODE и только для JSON-RPC POST. Правки полей схемы нет, только описание. Прогоны: tests/catalog/test_policy_schema.py 5 passed, node --test tools/bridge-policy.test.js зелёный.
+
 [perpl-docs-index 2.12.162] - 2026-12-30
 Строка документа perpl-plan-dovodki-laptop2 переведена на версию 1.3.8 с новым размером и отпечатком. Версия реестра поднята до 2.25.108, снимок 2026-12-30T13:30:24Z.
 
