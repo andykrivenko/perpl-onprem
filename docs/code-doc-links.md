@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 195. Со связью: 143. Без связи, под исключением: 52.
+Модулей в карте модулей: 199. Со связью: 147. Без связи, под исключением: 52.
 
 Документов в реестре: 75. Продуктовых: 46. Служебных: 29.
 
@@ -454,6 +454,10 @@
 | `tools/plugin-thread.test.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/prefect-db-schema.py` | `docs/perpl-model-dannyh.md` | полный путь |
 | `tools/prefect-deploy-heartbeat.py` | `docs/perpl-razbor-16-7.md` | полный путь |
+| `tools/process-approval-gate-cli.js` | `docs/perpl-etap7-5-process.md` | полный путь |
+| `tools/process-approval-gate-cli.test.js` | `docs/perpl-etap7-5-process.md` | полный путь |
+| `tools/process-approval-gate.js` | `docs/perpl-etap7-5-process.md` | полный путь |
+| `tools/process-approval-gate.test.js` | `docs/perpl-etap7-5-process.md` | полный путь |
 | `tools/process-approval.js` | `docs/perpl-etap7-5-process.md` | полный путь |
 | `tools/process-approval.test.js` | `docs/perpl-etap7-5-process.md` | полный путь |
 | `tools/process-step-guard.js` | `docs/perpl-etap7-5-process.md` | полный путь |
@@ -518,7 +522,7 @@
 
 ### проверка инструмента
 
-- `tools/*.test.js` — Проверка инструмента: поведение закреплено самим тестом, назначение названо в карте модулей. Модулей: 37.
+- `tools/*.test.js` — Проверка инструмента: поведение закреплено самим тестом, назначение названо в карте модулей. Модулей: 39.
 
 ### ручной скрипт узла
 
@@ -559,7 +563,7 @@
 | `docs/perpl-etap7-2-sessiya-i-urovni.md` | 9 |
 | `docs/perpl-etap7-3-plaginy.md` | 18 |
 | `docs/perpl-etap7-4-dokumenty.md` | 10 |
-| `docs/perpl-etap7-5-process.md` | 13 |
+| `docs/perpl-etap7-5-process.md` | 17 |
 | `docs/perpl-etap7-6-proverka-i-zhurnal.md` | 7 |
 | `docs/perpl-etap7-7-dokumenty-katalog.md` | 9 |
 | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | 47 |

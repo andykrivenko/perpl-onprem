@@ -843,6 +843,26 @@
       "purpose": "Расписания модулей стека на стороне Prefect."
     },
     {
+      "path": "tools/process-approval-gate-cli.js",
+      "role": "контроль",
+      "purpose": "Обёртка ворот утверждения каталога процессов: отказ даёт ненулевой код возврата."
+    },
+    {
+      "path": "tools/process-approval-gate-cli.test.js",
+      "role": "контроль",
+      "purpose": "Проверки обёртки ворот утверждения: код возврата и вывод."
+    },
+    {
+      "path": "tools/process-approval-gate.js",
+      "role": "контроль",
+      "purpose": "Ворота утверждения каталога процессов: каждое описание несёт утверждение ровно своей версии."
+    },
+    {
+      "path": "tools/process-approval-gate.test.js",
+      "role": "контроль",
+      "purpose": "Проверки ворот утверждения каталога процессов."
+    },
+    {
       "path": "tools/process-approval.js",
       "role": "исполнение",
       "purpose": "Три решения вокруг утверждённого запуска процесса."
