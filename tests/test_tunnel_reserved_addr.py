@@ -185,6 +185,72 @@ class TestTunnelStepPublishesAddress:
         assert "host:port" in block, "сообщение обязано называть ожидаемую форму"
         assert "1.tcp.eu.ngrok.io:14332" in block, "сообщение обязано давать пример"
 
+    def test_port_outside_range_stops_the_step(self):
+        """Порт проверяется по диапазону 1-65535, а не только по числу цифр.
+
+        Находка P4E 30.12.2026 (П34): шаблон host:port допускает пять цифр и
+        пропускал порт 99999, а такой адрес уходит агенту туннеля, где канал
+        заведомо не поднимается.
+        """
+        t = _module_text()
+        fmt_at = t.index("if ($remoteAddr -notmatch ")
+        parse_at = t.index("if ($remoteAddr -match ':(\\d{1,5})$')")
+        range_at = t.index("if ($remotePort -lt 1 -or $remotePort -gt 65535)")
+        write_at = t.index("@{ NGROK_TCP_REMOTE_ADDR = $remoteAddr }")
+        assert fmt_at < parse_at < range_at < write_at, (
+            "сперва форма адреса, затем порт из него, затем диапазон, и только потом запись в окружение службы"
+        )
+        block = t[range_at:t.index("\n    }\n", range_at)]
+        assert "throw" in block, "порт вне диапазона обязан остановить шаг"
+        assert "1-65535" in block, "сообщение обязано называть допустимый диапазон"
+        assert "tunnel.tcp_remote_addr" in block, "сообщение обязано называть поле конфигурации"
+
+    def test_port_range_is_enforced_by_the_module_itself(self):
+        """Живой прогон проверки порта: текст модуля исполняется pwsh как есть."""
+        pwsh = _pwsh()
+        if pwsh is None:
+            pytest.skip("pwsh недоступен: проверка диапазона порта не исполняется")
+        t = _module_text()
+        start = t.index("    if ($remoteAddr -notmatch ")
+        end = t.index(
+            "    $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-fok'", start
+        )
+        block = t[start:end].rstrip("\n")
+        script = (
+            "$ErrorActionPreference='Stop'\n"
+            "function CheckAddress([string]$remoteAddr) {\n"
+            + block
+            + "\n    return 'PASS'\n}\n"
+            "foreach ($a in @('h.example.io:14332','h.example.io:1','h.example.io:65535','h.example.io:65536','h.example.io:99999','h.example.io:0')) {\n"
+            "    try { $r = CheckAddress $a; Write-Output ($a + ' => ' + $r) } catch { Write-Output ($a + ' => STOP') }\n"
+            "}\n"
+        )
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-portrange-"))
+        try:
+            path = tmp / "portrange.ps1"
+            path.write_text(script, encoding="utf-8-sig")
+            r = subprocess.run(
+                [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        out = r.stdout
+        expected = {
+            "h.example.io:14332": "PASS",
+            "h.example.io:1": "PASS",
+            "h.example.io:65535": "PASS",
+            "h.example.io:65536": "STOP",
+            "h.example.io:99999": "STOP",
+            "h.example.io:0": "STOP",
+        }
+        for address, verdict in expected.items():
+            line = [x for x in out.splitlines() if x.startswith(address + " =>")]
+            assert line, (address, out)
+            assert line[0] == address + " => " + verdict, (address, line[0])
+
 
 class TestWrapperPassesAddressToAgent:
     """Обёртка службы: без переменной отказ, с переменной — --url."""
