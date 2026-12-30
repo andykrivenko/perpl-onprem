@@ -52,6 +52,10 @@ function Write-PerplJournal {
 
 function Get-PerplStepStatus {
     # Последний статус шага по журналу: ok | $null
+    # Откат снимает зелёный статус со всех шагов (находка аудита Р1): он удаляет
+    # сделанное всеми прежними шагами, поэтому возобновление с пропуском после
+    # отката запрещено. Иначе повторный запуск пропускал бы шаги, чьи артефакты
+    # уже удалены, и падал бы на первом же обращении к ним.
     param([Parameter(Mandatory=$true)][string]$Step)
     if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $null }
     $last = $null
@@ -59,6 +63,7 @@ function Get-PerplStepStatus {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
             $o = $line | ConvertFrom-Json
+            if ([string]$o.event -eq 'rollback') { $last = $null; continue }
             if ($o.step -eq $Step) { $last = $o.event }
         } catch { continue }
     }

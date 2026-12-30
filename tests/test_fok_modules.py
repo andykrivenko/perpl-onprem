@@ -1996,3 +1996,185 @@ class TestBridgeSecretPrecondition(unittest.TestCase):
         self.assertIn("REFUSED=", out, proc.stderr[:400])
         self.assertIn("MCP_BEARER", out)
         self.assertIn("отсутствует в хранилище узла", out)
+
+
+class TestResumeAfterRollback(unittest.TestCase):
+    """Находка аудита Р1: возобновление после отката.
+
+    Стек отката общий на весь прогон, поэтому красный шаг удаляет сделанное всеми
+    прежними шагами, а их записи ok в журнале остаются. Повторный запуск пропускал
+    такие шаги и падал на первом обращении к удалённым учёткам и каталогам. После
+    правки событие rollback снимает зелёный статус со всех шагов: возобновление с
+    пропуском после отката запрещено, установка повторяет шаги с начала.
+    """
+
+    COMMON = ROOT / "installer" / "fok" / "common.psm1"
+    INSTALLER = ROOT / "installer" / "fok" / "install-fok.ps1"
+
+    def test_rollback_event_clears_the_remembered_status(self):
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("if ([string]$o.event -eq 'rollback') { $last = $null; continue }", t)
+        self.assertIn("находка аудита Р1", t)
+        head = self.INSTALLER.read_text(encoding="utf-8-sig")
+        self.assertIn("После отката ни один шаг не считается ok", head)
+
+    def test_rollback_resets_the_status_live(self):
+        """Живой прогон по журналу: ok до отката не зеленит шаг после него."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: сброс статуса откатом не проверяется")
+        script = r'''
+$ErrorActionPreference = 'Stop'
+Import-Module '__COMMON__' -Force
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('r1-' + [guid]::NewGuid().ToString('N'))
+$jd = Join-Path $root 'state'
+New-Item -ItemType Directory -Path $jd -Force | Out-Null
+$jp = Join-Path $jd 'install-journal.jsonl'
+$lines = @(
+    '{"ts":"t","event":"ok","step":"stub-a","data":{}}'
+    '{"ts":"t","event":"ok","step":"stub-b","data":{}}'
+    '{"ts":"t","event":"fail","step":"stub-c","data":{"error":"x"}}'
+    '{"ts":"t","event":"rollback","step":"rollback#0","data":{"result":"ok"}}'
+)
+[System.IO.File]::WriteAllLines($jp, $lines)
+Initialize-PerplInstaller -Root $root -JournalDir $jd
+Write-Output ('BEFORE=' + [string](Get-PerplStepStatus -Step 'stub-a'))
+Write-Output ('OTHER=' + [string](Get-PerplStepStatus -Step 'stub-b'))
+[System.IO.File]::AppendAllText($jp, '{"ts":"t","event":"ok","step":"stub-a","data":{}}' + [string][char]10)
+Write-Output ('AFTER=' + [string](Get-PerplStepStatus -Step 'stub-a'))
+Remove-Item $root -Recurse -Force
+'''.replace("__COMMON__", str(self.COMMON))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            run = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        out = run.stdout or ""
+        self.assertIn("BEFORE=\n", out + "\n", out)
+        self.assertIn("OTHER=\n", out + "\n", out)
+        self.assertIn("AFTER=ok", out, out)
+
+    STUB_PASS = """# probe stub module {ident}
+Invoke-PerplStep -Name 'stub-{ident}' -Body {{
+    $runs = Join-Path $env:PROBE_DIR 'runs-{ident}.txt'
+    [System.IO.File]::AppendAllText($runs, 'run' + [string][char]10)
+    $m = Join-Path $env:PROBE_DIR 'made-{ident}.txt'
+    [System.IO.File]::WriteAllText($m, 'made by {ident}')
+    Register-PerplRollback -Undo {{ param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} -UndoArgs @($m)
+    return @{{ made = $m }}
+}}
+"""
+
+    STUB_FAIL_ONCE = """# probe stub module {ident}
+Invoke-PerplStep -Name 'stub-{ident}' -Body {{
+    $marker = Join-Path $env:PROBE_DIR 'once.txt'
+    if (-not (Test-Path $marker)) {{
+        [System.IO.File]::WriteAllText($marker, '1')
+        throw 'first run is red'
+    }}
+    $runs = Join-Path $env:PROBE_DIR 'runs-{ident}.txt'
+    [System.IO.File]::AppendAllText($runs, 'run' + [string][char]10)
+    $m = Join-Path $env:PROBE_DIR 'made-{ident}.txt'
+    [System.IO.File]::WriteAllText($m, 'made by {ident}')
+    Register-PerplRollback -Undo {{ param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} -UndoArgs @($m)
+    return @{{ made = $m }}
+}}
+"""
+
+    def build_resume_package(self, tmp: Path, root: Path) -> Path:
+        """Пакет, где последний модуль краснеет один раз, остальные проходят."""
+        pkg = tmp / "pkg"
+        pkg.mkdir(parents=True, exist_ok=True)
+        for name in ("install-fok.ps1", "common.psm1", "config-validate.ps1"):
+            (pkg / name).write_bytes((self.INSTALLER.parent / name).read_bytes())
+        (pkg / "config").mkdir(parents=True, exist_ok=True)
+        cfg = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8-sig"))
+        cfg["install_root"] = str(root)
+        for name in ("schema.json", "example.json"):
+            if name == "example.json":
+                data = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+            else:
+                data = (ROOT / "config" / name).read_bytes()
+            (pkg / "config" / name).write_bytes(data)
+            if os.name != "nt":
+                (pkg / ("config\\" + name)).write_bytes(data)
+        (pkg / "releases").mkdir(parents=True, exist_ok=True)
+        (pkg / "releases" / "manifest.json").write_text(
+            json.dumps({"manifest_version": 1, "created": "2026-12-30", "description": "probe stub", "entries": {}}),
+            encoding="utf-8",
+        )
+        (pkg / "modules").mkdir(parents=True, exist_ok=True)
+        names = orchestrator_module_list()
+        for name in names:
+            ident = re.sub(r"[^0-9a-z]+", "-", Path(name).stem).strip("-")
+            template = self.STUB_FAIL_ONCE if name == names[-1] else self.STUB_PASS
+            (pkg / "modules" / name).write_text(template.format(ident=ident), encoding="ascii")
+        return pkg
+
+    def test_second_run_after_a_red_step_does_not_skip_anything(self):
+        """Живой прогон: после отката повторный запуск выполняет шаги заново."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: возобновление после отката не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-r1-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        root = tmp / "root"
+        (root / "state" / "secrets").mkdir(parents=True)
+        secret = root / "state" / "secrets" / "MCP_BEARER.bin"
+        if os.name == "nt":
+            seal = (
+                "$p = [System.Security.Cryptography.ProtectedData]::Protect("
+                "[System.Text.Encoding]::UTF8.GetBytes('probe'), $null, "
+                "[System.Security.Cryptography.DataProtectionScope]::CurrentUser); "
+                "[System.IO.File]::WriteAllText('" + str(secret) + "', [Convert]::ToBase64String($p))"
+            )
+            sealed = subprocess.run(
+                [pwsh, "-NoProfile", "-Command", seal],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+            )
+            if sealed.returncode != 0:
+                self.skipTest("DPAPI-блоб секрета не создан: " + (sealed.stderr or "").strip())
+        else:
+            secret.write_text("AAAA", encoding="ascii")
+        pkg = self.build_resume_package(tmp, root)
+        journal_dir = tmp / "state"
+        made = tmp / "made"
+        made.mkdir()
+        script = (
+            "function global:Get-NetTCPConnection { param([int]$LocalPort,[string]$State) return @() }\n"
+            f". '{pkg / 'install-fok.ps1'}' -Root '{root}' -JournalDir '{journal_dir}' "
+            f"-ConfigPath '{pkg / 'config' / 'example.json'}'\n"
+        )
+        env = dict(os.environ)
+        env["PROBE_DIR"] = str(made)
+        for _ in range(2):
+            subprocess.run(
+                [pwsh, "-NoProfile", "-Command", script],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False, env=env,
+            )
+        events = []
+        journal_path = journal_dir / "install-journal.jsonl"
+        for line in journal_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                events.append(json.loads(line))
+        first = re.sub(r"[^0-9a-z]+", "-", Path(orchestrator_module_list()[0]).stem).strip("-")
+        self.assertTrue([e for e in events if e["event"] == "fail"], "первый прогон должен быть красным")
+        self.assertTrue([e for e in events if e["event"] == "rollback"], "красный шаг обязан откатить сделанное")
+        skips = [e for e in events if e["event"] == "skip"]
+        self.assertEqual(skips, [], f"после отката пропусков быть не должно: {skips}")
+        runs = (made / f"runs-{first}.txt").read_text(encoding="utf-8").split()
+        self.assertEqual(len(runs), 2, f"первый шаг обязан отработать дважды: {runs}")
+        self.assertEqual([e for e in events if e["event"] == "ok"][-1]["step"], "install-fok.complete")
