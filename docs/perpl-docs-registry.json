@@ -1,11 +1,26 @@
 {
-  "registry_version": "2.25.138",
-  "generated": "2026-12-30T15:56:39Z",
+  "registry_version": "2.25.139",
+  "generated": "2026-12-30T16:09:37Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
   "rule": "любое изменение зарегистрированного документа выпускается с поднятой версией и записью в changelog",
   "documents": [
+    {
+      "id": "module-map",
+      "file": "module-map.md",
+      "title": "Карта модулей продукта: инвентарь файлов и ролей",
+      "version": "1.0.0",
+      "registered": "2026-12-30",
+      "revised": "2026-12-30",
+      "size": 30049,
+      "sha256": "36ED94806A3690726B9ED96B0884F1F2B1661E4B13254EA302D239FA5F0A6CC5",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
     {
       "id": "perpl-model-dannyh",
       "file": "perpl-model-dannyh.md",
