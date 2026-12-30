@@ -920,6 +920,38 @@ class TestConfigTreeReachesTheInstallRoot(unittest.TestCase):
         self.assertIn("config\\limit-params.example.json", t)
 
 
+class TestConfigOwnershipConflictDoesNotStopTheStep(unittest.TestCase):
+    """Пункт 8 P4E 30.12.2026: config\\opencode.jsonc переживает снятие установки,
+    12-catalog бросал общий конфликт каталога, и чужой файл останавливал шаг 12
+    раньше, чем вступали правила 09-engine. Отличие названо прямо, шаг не падает."""
+
+    def catalog(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+
+    def test_differing_config_is_named_and_left_untouched(self):
+        t = self.catalog()
+        self.assertIn("$cfgOwnState = 'existing_untouched'", t)
+        self.assertIn(
+            "Write-Host 'config\\opencode.jsonc существует и отличается от шаблона пакета — существующий не тронут; "
+            "движок читает C:\\ProgramData\\opencode\\opencode.jsonc (шаг 09-engine)'",
+            t,
+        )
+        self.assertIn("return @{ copied = $copied.Count;", t)
+        self.assertIn("config_own = $cfgOwnState", t)
+
+    def test_config_is_taken_out_of_conflicts_before_the_general_throw(self):
+        t = self.catalog()
+        cut = "$conflicts = @($conflicts | Where-Object { $_ -notmatch '(^|\\\\)opencode\\.jsonc$' })"
+        throw = 'throw "конфликт каталога: отличаются'
+        self.assertIn(cut, t)
+        self.assertIn(throw, t)
+        # исключение обязано стоять до общего отказа шага, иначе чужой файл
+        # по-прежнему валит 12-catalog
+        self.assertLess(t.index(cut), t.index(throw))
+        # одинаковый с шаблоном файл отличием не считается
+        self.assertIn("if ((Test-Path -LiteralPath $cfgOwnSrc) -and ((Get-PerplFileHash -Path $cfgOwnSrc) -eq (Get-PerplFileHash -Path $cfgOwnDst)))", t)
+
+
 class TestWatchdogRestartRights(unittest.TestCase):
     """Находка аудита 30.12.2026, пункт А: сторож перезапускает службы от perpl_svc,
     а прав на управление службой у этой учётки не было — Restart-Service вернул бы
