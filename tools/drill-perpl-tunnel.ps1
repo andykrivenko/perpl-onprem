@@ -15,9 +15,18 @@ function PortOwner([int]$Port) {
   if (-not $c) { return $null }
   Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess) -ErrorAction SilentlyContinue
 }
+function Get-PublicUrl {
+  $p = 'C:\Perpl_onprem\state\ops\fok-public-endpoint.txt'
+  if (-not (Test-Path -LiteralPath $p)) { throw ('PUBLIC ENDPOINT MISSING: ' + $p) }
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) { throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) { throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }
+  return ($a.TrimEnd('/') + '/mcp')
+}
 function ProbePublic {
   try {
-    $r = Invoke-WebRequest -Uri 'https://dolly-stubbly-plated.ngrok-free.dev/mcp' -UserAgent 'perpl-watchdog/1.0' -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop
+    $r = Invoke-WebRequest -Uri (Get-PublicUrl) -UserAgent 'perpl-watchdog/1.0' -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop
     return ('code=' + [int]$r.StatusCode)
   } catch {
     $resp = $_.Exception.Response

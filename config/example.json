@@ -144,7 +144,8 @@
     "agentsecrets_svc_dir": "agentsecrets-svc"
   },
   "tunnel": {
-    "tcp_remote_addr": "11.tcp.eu.ngrok.io:22434"
+    "_comment": "Адрес площадки доставляется конфигурацией узла при развёртывании; в публичном шаблоне живого адреса нет.",
+    "tcp_remote_addr": ""
   },
   "secrets": {
     "deepseek_api_key": "DEEPSEEK_API_KEY",

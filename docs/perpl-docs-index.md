@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.186. Дата обновления: 2026-12-30 (Москва, снимок 2026-12-30T15:50:12Z UTC).
+Версия оглавления: 2.12.192. Дата обновления: 2026-12-30 (Москва, снимок 2026-12-30T15:56:39Z UTC).
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -30,15 +30,15 @@
 | perpl-etap8-inventarizaciya-ustanovshchika | Этап 8: инвентаризация установщика — модули каталога, пустые папки и восемь критериев | 1.0.0 | 2026-12-29 | 28809 | F9857E63972F0299 |
 | perpl-etap8-plan-dovodki-ustanovshchika | Этап 8: план доводки установщика — шаги по восьми критериям | 1.0.2 | 2026-12-29 | 19984 | 35C8E2D121292D6F |
 | perpl-flow-appendix | Приложение к стеку Perpl_onprem: путь задачи, стыки продуктов и авторизация | 1.0.0 | 2026-12-22 | 16387 | 95502894EE26A5EF |
-| perpl-fok-pervaya-ploshadka | FOK: первая площадка Perpl_onprem | 1.5.2 | 2026-12-30 | 29406 | 47601DFDE90ED248 |
-| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.3.22 | 2026-12-30 | 70049 | 1AF63B51426C98BD |
+| perpl-fok-pervaya-ploshadka | FOK: первая площадка Perpl_onprem | 1.5.3 | 2026-12-30 | 29594 | 43947B478A10352A |
+| perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.3.23 | 2026-12-30 | 70121 | 8340D1A1245F215C |
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.1.9 | 2026-12-30 | 29260 | 6C435A75623A35A9 |
-| perpl-fok-ustanovka-deystviya | Установка Perpl_onprem на FOK: полный перечень действий по коду установщика | 1.5.6 | 2026-12-30 | 70674 | 558FF822C0E86931 |
-| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.39 | 2026-12-30 | 95504 | 76498E552EA962BF |
+| perpl-fok-ustanovka-deystviya | Установка Perpl_onprem на FOK: полный перечень действий по коду установщика | 1.5.7 | 2026-12-30 | 70709 | 55715592973F2A42 |
+| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.41 | 2026-12-30 | 95620 | 59D60831672ED790 |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
 | perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.1.2 | 2026-12-29 | 25319 | 53A19B8141FC862F |
 | perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-22 | 15598 | DDE4CB26DE93D9D4 |
-| perpl-laptop2-params-baseline | perpl-laptop2-params-baseline | 1.8.0 | 2026-12-29 | 17418 | 7639525A782B4629 |
+| perpl-laptop2-params-baseline | perpl-laptop2-params-baseline | 1.8.1 | 2026-12-29 | 17437 | 6E69258D2E5D9437 |
 | perpl-matrica-zavisimostei-sluzhb | Матрица зависимостей критичных служб стека Perpl_onprem | 1.5.1 | 2026-12-29 | 15776 | F70ABA28ECA59620 |
 | perpl-mcp-proxy-0-15-4-ocenka | Обновление mcp-proxy 0.15.2 → 0.15.4: оценка | 1.0.0 | 2026-12-29 | 3863 | 7679C292C8817969 |
 | perpl-migrate-package-v2 | Пакет новой попытки переезда портов: таймер автоотката и восстановление | 1.0.0 | 2026-12-23 | 13041 | F902D98E8B889A8E |
@@ -46,12 +46,12 @@
 | perpl-paket-admin-laptop2 | Пакет административных действий для laptop_2 | 1.0.1 | 2026-12-24 | 16241 | DADE1C5749DCB632 |
 | perpl-paket-repozitoriya-6-1 | Пакет для этапа 6.1: состав закрытого репозитория | 1.0.4 | 2026-12-24 | 14380 | 92A4B32E9958586E |
 | perpl-panel-parametrov-praktika | Единая панель параметров стека: практика агентских и распределённых систем | 1.0.0 | 2026-12-22 | 19638 | 2408A732D308BD13 |
-| perpl-parametry-inventarizaciya | Инвентаризация параметров стека Perpl_onprem на laptop_2 | 1.0.1 | 2026-12-30 | 31778 | 987B4D712981E3B9 |
+| perpl-parametry-inventarizaciya | Инвентаризация параметров стека Perpl_onprem на laptop_2 | 1.0.2 | 2026-12-30 | 31797 | B97AA55CEAD4F058 |
 | perpl-params-safe-edit | Безопасная правка параметров стека Perpl_onprem | 1.0.0 | 2026-12-22 | 13071 | 0A38956ED388AE75 |
 | perpl-params-schema | Параметры стека Perpl_onprem на laptop_2 | 1.1.0 | 2026-12-23 | 17287 | 8C7B9F2680E40463 |
 | perpl-plaginy-dokumenty-tokeny | Плагины, документы и токены: практика и место в плане | 1.0.0 | 2026-12-22 | 20564 | DBDE1D0549B8D3A0 |
 | perpl-plan-dovodki-laptop2 | План: доделать стек на laptop_2, запустить агента по правилам и выпустить продукт на GitHub | 1.3.8 | 2026-12-29 | 376359 | 0DE21560E18D06AC |
-| perpl-razvorachivanie-servera | Разворачивание стека Perpl_onprem на новом сервере | 1.0.10 | 2026-12-26 | 31059 | 0E7B055B645C6BAC |
+| perpl-razvorachivanie-servera | Разворачивание стека Perpl_onprem на новом сервере | 1.0.11 | 2026-12-26 | 31116 | B61117925F89AFA7 |
 | perpl-sessiya-i-urovni-parametrov | Сессия как продолжение беседы и раскладка параметров по уровням доступа | 1.0.0 | 2026-12-22 | 18866 | 625DEEEB827C0741 |
 | perpl-zhurnal-polya-i-srok | Обязательные поля журнала и срок хранения | 1.1.0 | 2026-12-30 | 11473 | 8FDB50A84B82BC05 |
 | perplexity-requirements | Официальные требования Perplexity (MCP-коннектор) | 1.0.0 | 2026-12-22 | 3121 | 4BE0459E8888BC86 |
@@ -77,10 +77,10 @@
 | perpl-razbor-dolg-pasporta-shag17 | Разбор долга паспорта шага 17: что закрывается без узла, а что требует живого состояния | 1.0.0 | 2026-12-30 | 24428 | 303FA59AFF1E03DE |
 | perpl-razbor-shuma-mosta | Разбор шума моста: ошибки ClosedResourceError в журнале mcp-proxy и правило наблюдения | 1.1.0 | 2026-12-30 | 19832 | 1638C8BBF558FCC0 |
 | perpl-razbor-token-v-remote-url | Разбор: токен в remote URL — где он сидит, кто его читает, что его ловит и план закрытия | 1.0.0 | 2026-12-30 | 13161 | 85E4AD0BA211DDFE |
-| perpl-okno-zhivogo-progona-fok | Живое окно приёмки стека Perpl_onprem на FOK: пересборка пакета, установка, снятие и негативные сценарии | 1.5.12 | 2026-12-30 | 73994 | E618FCBC86FE0226 |
-| perpl-fok-sekrety-inventarizaciya | Секреты живого окна FOK: инвентаризация по коду установщика | 1.3.1 | 2026-12-30 | 30356 | 07D53A129921171E |
+| perpl-okno-zhivogo-progona-fok | Живое окно приёмки стека Perpl_onprem на FOK: пересборка пакета, установка, снятие и негативные сценарии | 1.5.13 | 2026-12-30 | 74063 | 6F4987147D33B6E6 |
+| perpl-fok-sekrety-inventarizaciya | Секреты живого окна FOK: инвентаризация по коду установщика | 1.3.2 | 2026-12-30 | 30369 | C4D46A75013B9AF9 |
 | perpl-zamysel-i-granicy | Замысел и границы Perpl_onprem | 1.1.0 | 2026-12-30 | 51183 | 64581536463DDFA8 |
-| perpl-fok-deployment-draft | План автономного развёртывания FOK (217.27.132.250): черновик | 1.0.0 | 2026-12-30 | 18122 | 84343ABD9CDC23AE |
+| perpl-fok-deployment-draft | План автономного развёртывания FOK: черновик | 1.1.0 | 2026-12-30 | 18314 | 9EC7E5C042E22549 |
 
 
 ## Что ещё не заполнено

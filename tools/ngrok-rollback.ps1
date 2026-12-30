@@ -9,8 +9,17 @@ if ($baks.Count -lt 1) { L 'NO BACKUP'; exit 1 }
 $b = $baks[0].FullName
 Copy-Item $b (Join-Path $Root 'state\ngrok-service.yml') -Force
 Restart-Service ngrok -Force
+function Get-PublicBase {
+  $p = (Join-Path $Root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 L ('ROLLBACK from ' + $b)
 Start-Sleep -Seconds 25
 $pc = 'none'
-try { $r = Invoke-WebRequest 'https://dolly-stubbly-plated.ngrok-free.dev/mcp' -UseBasicParsing -TimeoutSec 20; $pc = [int]$r.StatusCode } catch { if ($_.Exception.Response) { $pc = [int]$_.Exception.Response.StatusCode } else { $pc = '-1' } }
+try { $r = Invoke-WebRequest ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20; $pc = [int]$r.StatusCode } catch { if ($_.Exception.Response) { $pc = [int]$_.Exception.Response.StatusCode } else { $pc = '-1' } }
 L ('POST code=' + $pc)

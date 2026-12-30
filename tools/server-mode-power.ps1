@@ -2,7 +2,15 @@
 
 $ErrorActionPreference = 'SilentlyContinue'
 $root = 'C:\Perpl_onprem'
-$pub = 'https://dolly-stubbly-plated.ngrok-free.dev/mcp'
+function Get-PublicBase {
+  $p = (Join-Path $root 'state\ops\fok-public-endpoint.txt')
+  if (-not (Test-Path -LiteralPath $p)) {{ throw ('PUBLIC ENDPOINT MISSING: ' + $p) }}
+  $h = Select-String -LiteralPath $p -Pattern '^address=' | Select-Object -First 1
+  if (-not $h) {{ throw ('PUBLIC ENDPOINT EMPTY: no address= line in ' + $p) }}
+  $a = ($h.Line -replace '^address=', '').Trim()
+  if ([string]::IsNullOrWhiteSpace($a)) {{ throw ('PUBLIC ENDPOINT EMPTY: address= has no value in ' + $p) }}
+  return ($a.TrimEnd('/'))
+}
 
 function Say($m) { Write-Output $m }
 
@@ -63,7 +71,7 @@ foreach ($n in @('perpl-ngrok', 'perpl-opencode', 'perpl-mcp-bridge', 'perpl-wat
 
 $code = -1
 try {
-    $r = Invoke-WebRequest -Uri $pub -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
+    $r = Invoke-WebRequest -Uri ((Get-PublicBase) + '/mcp') -UseBasicParsing -TimeoutSec 20 -UserAgent 'perpl-setup/1.0'
     $code = [int]$r.StatusCode
 } catch {
     if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
