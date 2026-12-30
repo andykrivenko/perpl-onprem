@@ -413,48 +413,78 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     $checks['W82-09'] = @{ ok = ($f9.Count -eq 0); fails = $f9; code = $r9.code }
     $failsAll += $f9
 
-    # --- W82-10: локальный мост отвечает, порт принадлежит его дереву ---
-
+    # --- W82-10: ограничитель впереди моста, оба на своих портах ---
+    # Критерий перевёрнут решением архитектора 30.12.2026: раньше на FOK
+    # требовалось отсутствие ограничителя, теперь он обязателен. Причина —
+    # публичный вход: туннель публикует 127.0.0.1:8099 (модуль 11), порт 8099
+    # держит ограничитель, мост переехал на 8100 своей же записью в конфигурации
+    # (services.perpl-bridge.port), поэтому каждый внешний запрос проходит
+    # ограничитель первым — порядок донора laptop_2.
     $f10 = @()
     $n10 = @()
-    $bridgeSvc = $null
-    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge') { $bridgeSvc = $s } }
-    # Порт моста — из записи службы perpl-bridge в конфигурации (services), не из
-    # кода и не из артефакта: у цели один источник.
-    $r10 = @{ code = 0 }
+    # Порты — из записей служб в конфигурации (services), не из кода и не из
+    # артефакта: у цели один источник.
+    $limitPort = 0
     $port = 0
     foreach ($s in @($cfg.services)) {
+        if ([string]$s.name -eq 'perpl-limit' -and $s.port) { $limitPort = [int]$s.port }
         if ([string]$s.name -eq 'perpl-bridge' -and $s.port) { $port = [int]$s.port }
     }
+    # Дерево процессов службы: потомки через nssm и оболочку, вплоть до node.exe.
+    $treeOf = {
+        param($svcName)
+        $tree = @()
+        $ci = Get-CimInstance Win32_Service -Filter ("Name='" + $svcName + "'") -ErrorAction SilentlyContinue
+        if ($ci -and $ci.ProcessId) { $tree += [int]$ci.ProcessId }
+        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $frontier = @($tree)
+        for ($i = 0; $i -lt 4; $i++) {
+            $kids = @($all | Where-Object { $frontier -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
+            if ($kids.Count -eq 0) { break }
+            $tree += $kids
+            $frontier = $kids
+        }
+        return ,$tree
+    }
+    # 1) Служба ограничителя: есть и работает.
+    $limSvc = Get-Service -Name 'perpl-limit' -ErrorAction SilentlyContinue
+    if (-not $limSvc) { $f10 += 'limiter_absent' }
+    elseif ($limSvc.Status -ne 'Running') { $f10 += ('limiter_not_running:' + $limSvc.Status) }
+    # 2) Ограничитель отвечает живым ответом на своём порту.
+    $rLim = @{ code = 0 }
+    if ($limitPort -eq 0) { $f10 += 'limiter_no_answer: порт ограничителя не задан в конфигурации (services.perpl-limit.port)' }
+    else {
+        $rLim = Invoke-Perpl82Web -Uri ('http://127.0.0.1:' + $limitPort + '/__limit/health') -TimeoutSec 10
+        if ($rLim.code -ne 200) { $f10 += ('limiter_no_answer:' + [string]$rLim.code) }
+    }
+    # 3) Порт ограничителя слушается процессом из его дерева.
+    if ($limitPort -gt 0) {
+        $limPids = @(& $treeOf 'perpl-limit')
+        $limListeners = @(Get-NetTCPConnection -LocalPort $limitPort -State Listen -ErrorAction SilentlyContinue)
+        if ($limListeners.Count -eq 0) { $f10 += ('port_not_owned_by_limiter: порт ' + $limitPort + ' не слушается') }
+        else {
+            $limOwnerOk = $false
+            foreach ($l in $limListeners) { if ($limPids -contains [int]$l.OwningProcess) { $limOwnerOk = $true } }
+            if (-not $limOwnerOk) { $f10 += ('port_not_owned_by_limiter: владелец ' + [string]$limListeners[0].OwningProcess) }
+        }
+    }
+    # 4) Мост отвечает на своём порту и владеет им.
+    $r10 = @{ code = 0 }
     if ($port -eq 0) { $f10 += 'bridge_no_answer: порт моста не задан в конфигурации (services.perpl-bridge.port)' }
     else {
         $r10 = Invoke-Perpl82Web -Uri ('http://127.0.0.1:' + $port + $bridgePath) -TimeoutSec 10
         if ($r10.code -eq 0) { $f10 += 'bridge_no_answer' }
-    }
-    $ownerOk = $false
-    $pids = @()
-    if ($bridgeSvc) {
-        $svc = Get-CimInstance Win32_Service -Filter "Name='perpl-bridge'" -ErrorAction SilentlyContinue
-        if ($svc -and $svc.ProcessId) { $pids += [int]$svc.ProcessId }
-        # Дерево службы: потомки через nssm и оболочку, вплоть до node.exe.
-        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        $frontier = @($pids)
-        for ($i = 0; $i -lt 4; $i++) {
-            $kids = @($all | Where-Object { $frontier -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
-            if ($kids.Count -eq 0) { break }
-            $pids += $kids
-            $frontier = $kids
+        $brPids = @(& $treeOf 'perpl-bridge')
+        $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+        if ($listeners.Count -eq 0) { $f10 += ('port_not_owned_by_bridge: порт ' + $port + ' не слушается') }
+        else {
+            $ownerOk = $false
+            foreach ($l in $listeners) { if ($brPids -contains [int]$l.OwningProcess) { $ownerOk = $true } }
+            if (-not $ownerOk) { $f10 += ('port_not_owned_by_bridge: владелец ' + [string]$listeners[0].OwningProcess) }
         }
     }
-    $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
-    if ($listeners.Count -eq 0) { $f10 += ('port_not_owned_by_bridge: порт ' + $port + ' не слушается') }
-    else {
-        foreach ($l in $listeners) { if ($pids -contains [int]$l.OwningProcess) { $ownerOk = $true } }
-        if (-not $ownerOk) { $f10 += ('port_not_owned_by_bridge: владелец ' + [string]$listeners[0].OwningProcess) }
-    }
-    $lim = Get-Service -Name 'perpl-limit' -ErrorAction SilentlyContinue
-    if ($lim) { $f10 += 'limiter_present_on_fok' }
-    $checks['W82-10'] = @{ ok = ($f10.Count -eq 0); fails = $f10; notes = $n10; code = $r10.code; port = $port }
+    if ($limSvc -and $limSvc.Status -eq 'Running') { $n10 += 'ограничитель perpl-limit в составе FOK, порт публичного входа держит он' }
+    $checks['W82-10'] = @{ ok = ($f10.Count -eq 0); fails = $f10; notes = $n10; code = $r10.code; port = $port; limiter_port = $limitPort; limiter_code = $rLim.code }
     $failsAll += $f10
 
     # --- W82-11: живая проба ключа от perpl_svc, прямым вызовом скрипта ---

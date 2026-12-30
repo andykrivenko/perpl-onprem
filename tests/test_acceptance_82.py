@@ -183,18 +183,22 @@ class TestConfigTargets(unittest.TestCase):
         self.assertIn("bridge", self.schema()["properties"])
         self.assertIn("path", self.schema()["properties"]["bridge"]["properties"])
 
-    def test_nine_window_services_are_declared_in_config(self):
+    def test_ten_window_services_are_declared_in_config(self):
         names = [s["name"] for s in self.config()["services"]]
-        self.assertEqual(len(names), 9, names)
+        self.assertEqual(len(names), 10, names)
         self.assertIn("perpl-ngrok-bridge", names)
+        self.assertIn("perpl-limit", names)
         by_name = {s["name"]: s["account"] for s in self.config()["services"]}
         self.assertEqual(by_name["perpl-ngrok-bridge"], "perpl_svc")
+        self.assertEqual(by_name["perpl-limit"], "perpl_svc")
 
-    def test_bridge_port_is_the_service_port(self):
-        import sys
-        sys.path.insert(0, str(ROOT / "tests"))
+    def test_limiter_and_bridge_hold_their_own_ports(self):
+        # Решение архитектора 30.12.2026 (задача И): ограничитель входит в состав
+        # FOK и стоит впереди моста, поэтому 8099 держит он, а мост переехал на
+        # 8100 своей же записью в конфигурации — порядок донора laptop_2.
         by_name = {s["name"]: s for s in self.config()["services"]}
-        self.assertEqual(by_name["perpl-bridge"]["port"], 8099)
+        self.assertEqual(by_name["perpl-limit"]["port"], 8099)
+        self.assertEqual(by_name["perpl-bridge"]["port"], 8100)
 
 
 if __name__ == "__main__":

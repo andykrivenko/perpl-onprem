@@ -6,8 +6,12 @@
 # is mirrored here as is:
 #   perpl-bridge  cmd.exe, /c C:\Perpl_onprem\bin\start-mcp-bridge.cmd,
 #                 account .\perpl_svc, logs logs\nssm-bridge.out.log and
-#                 logs\nssm-bridge.err.log, listens 127.0.0.1:8099, environment
+#                 logs\nssm-bridge.err.log, listens 127.0.0.1:8100, environment
 #                 USERPROFILE, HOME, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME.
+#                 Port 8100 is the donor record: the capture of 29.12.2026 in
+#                 installer\fok\stack-services-lock.json gives the bridge 8100
+#                 and perpl-limit 8099. The 8099 written here before 30.12.2026
+#                 was the limiter port, not the bridge one, and is corrected.
 #
 # The five profile variables are live-shape parity, not a vault path: the wrapper
 # bin\start-mcp-bridge.cmd carries no agentsecrets call (grep on 30.12.2026 gives
@@ -20,9 +24,9 @@
 # The wrapper bin\start-mcp-bridge.cmd is portable between sites on purpose: it
 # takes the proxy port from the environment variable PERPL_MCP_PROXY_PORT and
 # defaults to 8100, the laptop_2 value where 8099 belongs to the limiter
-# perpl-limit. On FOK port 8099 belongs to the bridge, so this step sets the
-# variable to the port of the installer config; the wrapper itself is not
-# edited.
+# perpl-limit. FOK now has the same order as the donor: module 09-limit puts the
+# limiter on 8099 and this step sets the bridge to 8100 from the installer
+# config (services.perpl-bridge.port); the wrapper itself is not edited.
 #
 # The wrapper starts two runtime parts that the package does not carry and the
 # manifest does not pin: mcp-proxy.exe of releases\mcp-proxy-venv and the

@@ -137,7 +137,8 @@ Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ manifest = 'locked' }
 
 # 3) Порты стека свободны до старта (полевая ошибка №6: на FOK 80/443 заняты IIS,
 #    стек их не занимает). Список портов берётся из конфигурации установщика:
-#    8099 мост, 4200 prefect, 4096 движок, 4040 локальный API ngrok.
+#    8099 ограничитель (публичный вход), 8100 мост, 4200 prefect, 4096 движок,
+#    4040 локальный API ngrok.
 foreach ($cp in @($cfg.ports_check)) {
     try {
         Assert-PerplPortFree -Port ([int]$cp) -What ('port ' + $cp)
@@ -237,6 +238,10 @@ $modules = @(
     'modules\08-prefect.ps1',
     'modules\09-engine.ps1',
     'modules\09-bridge.ps1',
+    # Ограничитель perpl-limit встаёт после моста и до сторожей и туннеля: он
+    # пересылает запросы мосту, поэтому мост должен быть жив, а туннель
+    # публикует 8099 — порт ограничителя, поэтому туннель идёт последним.
+    'modules\09-limit.ps1',
     'modules\10-watchdogs.ps1',
     'modules\11-tunnel.ps1',
     # Профиль узла собирается после всех служб и учёток (ему нужны их SID) и

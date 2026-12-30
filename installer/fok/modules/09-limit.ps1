@@ -1,0 +1,148 @@
+# 09-limit.ps1 -- Perpl rate limiter service perpl-limit.
+#
+# Design: docs/perpl-etap8-ustanovshchik-fok.md, section 4 item 10a. The limiter
+# stands in front of the bridge, so every call from the public entry passes it
+# first: the tunnel publishes 127.0.0.1:8099 (module 11), the limiter owns 8099
+# and forwards to the bridge, and the bridge moves to 8100 by its own config
+# value (services.perpl-bridge.port, read by module 09-bridge into
+# PERPL_MCP_PROXY_PORT). This is the order of the donor node laptop_2, where the
+# limiter holds 8099 and the bridge holds the wrapper default 8100.
+#
+# The live shape of laptop_2 was taken read-only with nssm get on 29.12.2026:
+#   perpl-limit   node.exe releases\node\node-v22.24.0-win-x64\node.exe with the
+#                 script path as its only parameter, account LocalSystem,
+#                 AppDirectory C:\Perpl_onprem, logs logs\nssm-limit.out.log and
+#                 logs\nssm-limit.err.log, environment LIMIT_LISTEN,
+#                 LIMIT_UPSTREAM_PORT, LIMIT_JOURNAL and LIMIT_PARAMS.
+# The account is decided by the installer config, not copied from the donor: FOK
+# keeps our services on perpl_svc (design section 4). The environment is wider
+# than the donor's four names on purpose: every journal and state file of the
+# limiter gets an explicit path under state\, so a file can never land in the
+# directory the service starts in.
+#
+# The limiter file itself is our own tools\mcp-limit.js, carried by the package.
+# Its parameters come from state\params\baseline.json, laid down once from the
+# package example config\limit-params.example.json and never overwritten after
+# that: the file is the operator's, not the installer's.
+#
+# Readiness is a living answer from the health endpoint of the limiter, not the
+# service status: a silent service is not a ready one.
+
+Invoke-PerplStep -Name 'limit' -Body {
+    $root = $script:Root
+    $result = @{}
+    $name = 'perpl-limit'
+    $svc = $null
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq $name) { $svc = $s } }
+    if (-not $svc) { throw "installer config has no service $name" }
+    $acct = [string]$svc.account
+    if ([string]::IsNullOrWhiteSpace($acct)) { throw "installer config has no account for $name" }
+    $port = [int]$svc.port
+    if ($port -lt 1) { throw "installer config has no port for $name" }
+    $bind = [string]$svc.bind
+    if ([string]::IsNullOrWhiteSpace($bind)) { $bind = '127.0.0.1' }
+
+    # The upstream port is the port of the bridge, taken from the same config the
+    # bridge step reads, so the two services cannot drift apart silently.
+    $upPort = 0
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge' -and $s.port) { $upPort = [int]$s.port } }
+    if ($upPort -lt 1) { throw 'installer config has no port for perpl-bridge: the limiter forwards to it' }
+    if ($upPort -eq $port) {
+        throw ("limiter port $port equals bridge port $upPort: the limiter stands in front of the bridge, so the two ports differ")
+    }
+    $result.listen = ('{0}:{1}' -f $bind, $port)
+    $result.upstream = ('{0}:{1}' -f $bind, $upPort)
+
+    # 1) The limiter file. The package carries it; a missing file is a
+    #    provisioning fault named by its full path, not a silent skip.
+    $limitScript = Join-Path $root 'tools\mcp-limit.js'
+    if (-not (Test-Path -LiteralPath $limitScript)) {
+        throw "limiter file is absent: $limitScript. The package carries tools\mcp-limit.js; the step stops with the file instead of creating a service that cannot start."
+    }
+    $result.limiter = $limitScript
+    $result.limiter_size = (Get-Item -LiteralPath $limitScript).Length
+
+    # 2) Node runtime of the pinned version, proven by its full path before the
+    #    service exists.
+    $nodeEntry = $m.manifest.entries.node
+    Assert-PerplManifestEntry -Entry $nodeEntry -Name 'node'
+    $nodeExe = Join-Path $root ('releases\node\' + [string]$nodeEntry.dist + '\node.exe')
+    if (-not (Test-Path -LiteralPath $nodeExe)) {
+        throw "node is absent: $nodeExe. Module 03 provisions it; this is a step order fault, not a reason to skip."
+    }
+    $result.node = $nodeExe
+
+    # 3) Start order: the limiter forwards to the bridge, so the bridge has to be
+    #    running first. A missing or stopped bridge is a step order fault named
+    #    as such.
+    $br = Get-Service -Name 'perpl-bridge' -ErrorAction SilentlyContinue
+    if (-not $br) { throw 'perpl-bridge is absent: the limiter starts after the bridge, which it forwards to (design section 4 item 10a)' }
+    if ($br.Status -ne 'Running') { throw "perpl-bridge is $($br.Status): the limiter starts after the bridge (design section 4 item 10a)" }
+    $result.bridge = $br.Status.ToString()
+
+    # 4) State tree and the parameter file. The example is laid down once; an
+    #    existing file is the operator's and is never overwritten.
+    $stateDir = Join-Path $root 'state'
+    $paramsDir = Join-Path $stateDir 'params'
+    foreach ($d in @($stateDir, $paramsDir, (Join-Path $stateDir 'sessions'), (Join-Path $stateDir 'delivery-attempts'))) {
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+    }
+    $paramsPath = Join-Path $paramsDir 'baseline.json'
+    if (Test-Path -LiteralPath $paramsPath) {
+        $result.params_created = $false
+    } else {
+        $paramsExample = Join-Path $root 'config\limit-params.example.json'
+        if (-not (Test-Path -LiteralPath $paramsExample)) {
+            throw "limiter params example is absent: $paramsExample. The package carries config\limit-params.example.json."
+        }
+        Copy-Item -LiteralPath $paramsExample -Destination $paramsPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($paramsPath)
+        $result.params_created = $true
+    }
+    $result.params = $paramsPath
+
+    # 5) The service: node.exe with the script path, restart on exit, logs under
+    #    logs\ in the donor names.
+    $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
+    $logDir = Join-Path $root 'logs'
+    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    $pw = Get-PerplAccountPassword -Name $acct
+    $r = Install-PerplNssmService -NssmPath $nssm -ServiceName $name -Program $nodeExe -Arguments ('"' + $limitScript + '"') -AppDirectory $root -AppExit 'Restart' -ObjectName (('.\' + $acct)) -ObjectPassword $pw
+    $result.service_created = [bool]$r.created
+    $logOut = Join-Path $logDir 'nssm-limit.out.log'
+    $logErr = Join-Path $logDir 'nssm-limit.err.log'
+    foreach ($pair in @(@('AppStdout', $logOut), @('AppStderr', $logErr), @('AppRotateFiles', '1'))) {
+        & $nssm set $name @($pair) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "nssm set $($pair[0]) for $name returned $LASTEXITCODE" }
+    }
+    $rbOut = (& $nssm get $name AppStdout 2>$null) -join ''
+    if ($rbOut.Trim() -ne $logOut) { throw "read-back AppStdout: '$rbOut' instead of '$logOut'" }
+    $result.stdout = $logOut
+    $result.stderr = $logErr
+
+    # 6) Environment: the listen and upstream ports of the site, and one explicit
+    #    path for every journal and state file of the limiter. No secret is set
+    #    here: the limiter does not read the vault.
+    $vars = @{
+        LIMIT_LISTEN = [string]$port
+        LIMIT_UPSTREAM_HOST = $bind
+        LIMIT_UPSTREAM_PORT = [string]$upPort
+        LIMIT_PARAMS = $paramsPath
+        LIMIT_POLICY = (Join-Path $paramsDir 'access-policy.json')
+        LIMIT_STATE = (Join-Path $stateDir 'limit-state.json')
+        LIMIT_JOURNAL = (Join-Path $stateDir 'limitguard.jsonl')
+        LIMIT_MARK_JOURNAL = (Join-Path $stateDir 'limitguard-mark.jsonl')
+        LIMIT_ACCESS_JOURNAL = (Join-Path $stateDir 'access-decisions.jsonl')
+        LIMIT_REG = (Join-Path $stateDir 'sessions')
+        LIMIT_DELIVERY_ATTEMPTS_DIR = (Join-Path $stateDir 'delivery-attempts')
+    }
+    $result.environment_records = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $name -Variables $vars).total
+
+    # 7) Started, then proven alive with a living answer from the health endpoint.
+    $result.started = (Start-PerplService -Name $name -TimeoutSec 240).started
+    $probe = 'http://' + $bind + ':' + $port + '/__limit/health'
+    $answer = Wait-PerplHttpAnswer -Url $probe -TimeoutSec 120
+    $result.readiness = $probe
+    $result.readiness_status = $answer.code
+    return $result
+}

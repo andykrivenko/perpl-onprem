@@ -1,6 +1,6 @@
 {
   "checklist": "Окно 8.2 — приёмка стека Perpl_onprem на FOK",
-  "revision": 4,
+  "revision": 5,
   "generated": "2026-12-30",
   "role": "вход будущего модуля приёмки окна 8.2 (installer/fok/modules)",
   "source": {
@@ -209,16 +209,19 @@
       "kind": "http_and_port_owner",
       "status": "ready",
       "source_quote": "Раздел 6, окно 8.2, п.6, вторая часть: «и локального моста на его порту»",
-      "what": "Живой ответ локального моста и владелец порта моста",
-      "target": "127.0.0.1:8099 — порт задан разделом 4 п.10 через переменную PERPL_MCP_PROXY_PORT в окружении службы",
-      "expect": "мост отвечает на 8099 любым HTTP-ответом; порт слушается процессом из дерева perpl-bridge, ограничителя perpl-limit на FOK нет",
+      "what": "Ограничитель впереди моста: живой ответ ограничителя, владелец порта 8099, живой ответ моста на 8100 и владелец его порта",
+      "target": "127.0.0.1:8099 — порт ограничителя и публичного входа туннеля (services.perpl-limit.port), пересылка на мост 127.0.0.1:8100 (services.perpl-bridge.port)",
+      "expect": "ограничитель perpl-limit есть и работает, отвечает на 8099 кодом 200 на /__limit/health, порт 8099 слушается процессом из дерева perpl-limit; мост отвечает на 8100 любым HTTP-ответом, порт 8100 слушается процессом из дерева perpl-bridge",
       "fail_codes": [
-        "bridge_no_answer",
-        "port_not_owned_by_bridge",
-        "limiter_present_on_fok"
-      ],
+   "limiter_absent",
+   "limiter_not_running",
+   "limiter_no_answer",
+   "port_not_owned_by_limiter",
+   "bridge_no_answer",
+   "port_not_owned_by_bridge"
+  ],
       "evidence": "state/install/fok-acceptance-8.2.json, checks.W82-10",
-      "note": "Значение порта подтверждается окружением службы: модуль 09-bridge задаёт PERPL_MCP_PROXY_PORT=8099, умолчание обёртки 8100 остаётся для паритета с laptop_2"
+      "note": "Критерий перевёрнут решением архитектора 30.12.2026: раньше требовалось отсутствие ограничителя на FOK, теперь он обязателен, потому что туннель публикует 8099 и каждый внешний запрос обязан пройти через него. Порты подтверждаются окружением служб: модуль 09-limit задаёт LIMIT_LISTEN=8099 и LIMIT_UPSTREAM_PORT=8100, модуль 09-bridge задаёт PERPL_MCP_PROXY_PORT=8100 из конфигурации"
     },
     {
       "id": "W82-11",
@@ -262,7 +265,7 @@
     },
     {
       "gap": "G6 порт моста 8099 против 8100",
-      "closed_by": "PERPL_MCP_PROXY_PORT с умолчанием 8100, модуль 09-bridge ставит 8099"
+      "closed_by": "PERPL_MCP_PROXY_PORT с умолчанием 8100, модуль 09-bridge ставит порт моста из конфигурации (8100), порт 8099 держит ограничитель"
     },
     {
       "gap": "G7 учётка моста",

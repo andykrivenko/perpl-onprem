@@ -1,0 +1,15 @@
+{
+  "sessions": {
+    "bridge_ttl_minutes": 60,
+    "tool_limit_default": 0
+  },
+  "limitguard": {
+    "requests_per_minute": 60,
+    "burst": 30,
+    "call_bytes": 2097152,
+    "concurrent": 8,
+    "mode": "count",
+    "dedupe_ttl_ms": 300000,
+    "dedupe_cap": 400
+  }
+}

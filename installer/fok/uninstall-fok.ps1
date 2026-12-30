@@ -60,7 +60,7 @@ foreach ($line in [System.IO.File]::ReadLines($journal)) {
 # 1. Службы стека окна 8.1 (+ 8.2 на случай их наличия): стоп -> ждать Stopped -> снять.
 $services = @(
     'perpl-watchdog-fok', 'perpl-ngrok-fok', 'perpl-ngrok-bridge', 'perpl-worker', 'perpl-prefect',
-    'perpl-bridge', 'perpl-engine',
+    'perpl-limit', 'perpl-bridge', 'perpl-engine',
     'AgentSecretsKeychain', 'AgentSecretsOpaque', 'AgentSecretsApi', 'AgentSecretsPostgres'
 )
 foreach ($s in $services) {
