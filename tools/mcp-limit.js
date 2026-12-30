@@ -311,7 +311,7 @@ const server = http.createServer(function (req, res) {
   if (req.url === '/__limit/health') {
     const L = limitsNow();
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, mode: CFG.mode || L.limits.mode, source: L.source, limits: L.limits, keys: state.size, policy_mode: ((policyNow()||{}).mode || 'none'), policy_enforced: false, reg: 1 }));
+    res.end(JSON.stringify({ ok: true, mode: CFG.mode || L.limits.mode, source: L.source, limits: L.limits, keys: state.size, policy_mode: ((policyNow()||{}).mode || 'none'), policy_enforced: (((policyNow()||{}).mode || 'none') === 'enforce'), reg: 1 }));
     return;
   }
 

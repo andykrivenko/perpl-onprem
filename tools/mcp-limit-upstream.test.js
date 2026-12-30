@@ -70,7 +70,9 @@ function start(port, upPort, dir) {
     LIMIT_REG: path.join(dir, 'sessions'),
     LIMIT_DELIVERY_ATTEMPTS_DIR: path.join(dir, 'delivery-attempts'),
     LIMIT_ACCESS_JOURNAL: path.join(dir, 'access-decisions.jsonl'),
-    LIMIT_POLICY_MODE: 'off'
+    // Файла политики нет намеренно: без него режим политики 'none', и мост не читает живую политику узла.
+    // Переменную LIMIT_POLICY_MODE код не читает, поэтому её здесь нет.
+    LIMIT_POLICY: path.join(dir, 'no-access-policy.json')
   });
   return spawn(process.execPath, [SCRIPT], { env: env, stdio: 'ignore' });
 }
