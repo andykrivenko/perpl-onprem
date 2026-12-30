@@ -410,7 +410,12 @@ function Invoke-PerplProcess {
         # Текст, подаваемый на stdin дочернего процесса. Секреты в SQL уходят
         # этим путём, а не через -c, потому что аргументы видны в сообщениях
         # таймаутов и в журналах.
-        [string]$StandardInput
+        [string]$StandardInput,
+        # Значения, которые нельзя печатать в тексте отказа. Нужны там, где
+        # секрет поневоле идёт аргументом и другого пути нет (pg_ctl register
+        # -P): перед выдачей сообщения значение заменяется на *** и в
+        # аргументах, и в stderr, чтобы журнал установки его не получил.
+        [string[]]$Secret
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -437,12 +442,29 @@ function Invoke-PerplProcess {
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
         $null = & taskkill /PID $p.Id /T /F 2>$null
         try { $p.Kill() } catch { }
+        # Секрет мог уйти аргументом: затираем его в тексте аргументов до
+        # выдачи сообщения, чтобы значение не осело в журнале установки.
+        if ($Secret) {
+            $Arguments = [string]$Arguments
+            foreach ($s in $Secret) {
+                if ([string]::IsNullOrEmpty($s)) { continue }
+                $Arguments = $Arguments.Replace($s, '***')
+            }
+        }
         throw "таймаут ${TimeoutSec}s: $FilePath $Arguments"
     }
     $stdout = $outTask.Result
     $stderr = $errTask.Result
     if ($p.ExitCode -ne $ExpectedExitCode) {
         $errTrim = $stderr.Trim()
+        # Отказ инструмента тоже не должен печатать секрет, если тот пришёл
+        # аргументом и попал в вывод диагностики.
+        if ($Secret) {
+            foreach ($s in $Secret) {
+                if ([string]::IsNullOrEmpty($s)) { continue }
+                $errTrim = $errTrim.Replace($s, '***')
+            }
+        }
         throw "$FilePath вернул $($p.ExitCode), ожидался $ExpectedExitCode. stderr: $($errTrim.Substring(0, [Math]::Min(500, $errTrim.Length)))"
     }
     return @{ exit = $p.ExitCode; stdout = $stdout; stderr = $stderr }

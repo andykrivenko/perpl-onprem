@@ -226,7 +226,11 @@ function Register-PerplPostgresService {
     $exists = [bool](Get-Service -Name $svcName -ErrorAction SilentlyContinue)
     if (-not $exists) {
         $regArgs = 'register -N "' + $svcName + '" -D "' + $DataDir + '" -S auto -U "' + $runAs + '" -P "' + $Password + '"'
-        Invoke-PerplProcess -FilePath $pgCtl -Arguments $regArgs -WorkingDirectory $pgBin -TimeoutSec 180 | Out-Null
+        # pg_ctl register has no environment or stdin path for the account
+        # password: -P is the only non-interactive option (PostgreSQL docs).
+        # The value therefore stays on the command line, and -Secret is what
+        # keeps it out of the installer journal on a timeout or a refusal.
+        Invoke-PerplProcess -FilePath $pgCtl -Arguments $regArgs -WorkingDirectory $pgBin -TimeoutSec 180 -Secret @($Password) | Out-Null
         Register-PerplRollback -Undo { param($h, $n) & (Join-Path (Join-Path $h 'bin') 'pg_ctl.exe') unregister -N $n | Out-Null } -UndoArgs @($PgHome, $svcName)
     }
     $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
