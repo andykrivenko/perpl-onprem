@@ -492,6 +492,15 @@ class TestManifestAndPackageFacts(unittest.TestCase):
         self.assertIn(8000, example["ports_check"])
         self.assertIn(8790, example["ports_check"])
 
+    def test_every_service_port_is_checked_by_preconditions(self):
+        # Найдено при реализации И: мост переехал с 8099 на 8100, а список
+        # проверяемых портов остался прежним, поэтому занятый 8100 дал бы отказ
+        # на шаге моста вместо отказа до начала установки.
+        example = json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+        checked = set(int(p) for p in example["ports_check"])
+        service_ports = set(int(s["port"]) for s in example["services"] if s.get("port"))
+        self.assertEqual(service_ports - checked, set())
+
 class TestNssmCanonicalPath(unittest.TestCase):
     """Один канонический путь NSSM во всех модулях: releases\nssm\nssm.exe."""
 

@@ -99,7 +99,8 @@
     4096,
     4040,
     8000,
-    8790
+    8790,
+    8100
   ],
   "artifacts": {
     "ngrok_endpoint": "state\\ops\\fok-ngrok-endpoint.txt",
