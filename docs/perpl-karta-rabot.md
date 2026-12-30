@@ -1,6 +1,6 @@
 # Карта работ стека Perpl_onprem на laptop_2
 
-Версия 1.6.28. Дата 2026-12-30. Владелец: архитектор стека.
+Версия 1.6.29. Дата 2026-12-30. Владелец: архитектор стека.
 
 Назначение: один контролируемый список всех линий работ, чтобы чек по заголовкам этапов не терял пункты. Источники: (а) нумерованные этапы плана perpl-plan-dovodki-laptop2.md, (б) все пункты раздела «Долги и открытые пункты» того же плана, (в) все документы реестра perpl-docs-registry.json. Плюс разделы живых работ за 24.12.2026 и 25.12.2026.
 
@@ -97,13 +97,13 @@
 - R-perpl-etap7-7-dokumenty-katalog / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-etap8-inventarizaciya-ustanovshchika / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-etap8-plan-dovodki-ustanovshchika / реестр, версия 1.0.2 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-etap8-ustanovshchik-fok / реестр, версия 1.3.3 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-etap8-ustanovshchik-fok / реестр, версия 1.3.16 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-flow-appendix / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-fok-pervaya-ploshadka / реестр, версия 1.2.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-fok-runbook / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-karta-rabot / реестр, версия 1.6.4 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-karta-rabot / реестр, версия 1.6.29 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-katalog-gruppa3-osnovaniya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-katalog-raskladka / реестр, версия 1.1.1 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-katalog-raskladka / реестр, версия 1.1.2 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-langgraph-rol-v-steke / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-laptop2-params-baseline / реестр, версия 1.8.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-matrica-zavisimostei-sluzhb / реестр, версия 1.5.1 / зарегистрирован / - / perpl-docs-registry.json
@@ -111,17 +111,17 @@
 - R-perpl-migrate-package-v2 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-okno-utrennego-paketa-30-12 / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-p4e-task1 / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-paket-4200-auth / реестр, версия 1.0.5 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-paket-4200-auth / реестр, версия 1.0.6 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-paket-admin-laptop2 / реестр, версия 1.0.1 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-paket-repozitoriya-6-1 / реестр, версия 1.0.4 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-panel-parametrov-praktika / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-parametry-inventarizaciya / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-params-safe-edit / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-params-schema / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-pasport-reliza / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-pasport-reliza / реестр, версия 2.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-pasport-reliza-schema / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-plaginy-dokumenty-tokeny / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
-- R-perpl-plan-dovodki-laptop2 / реестр, версия 1.3.5 / зарегистрирован / - / perpl-docs-registry.json
+- R-perpl-plan-dovodki-laptop2 / реестр, версия 1.3.7 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-plan-stabilizacii / реестр, версия 1.2.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-procedura-rotacii-tokena / реестр, версия 1.0.0 / зарегистрирован / - / perpl-docs-registry.json
 - R-perpl-profil-uzla-schema / реестр, версия 1.1.0 / зарегистрирован / - / perpl-docs-registry.json
