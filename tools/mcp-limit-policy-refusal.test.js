@@ -15,10 +15,15 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const SCRIPT = path.join(__dirname, 'mcp-limit.js');
-const policy = require('./bridge-policy.js');
+const crypto = require('crypto');
 
 const TOKEN = 'stand-b1-registered-caller';
 const UNKNOWN = 'stand-b1-unregistered-caller';
+
+// The limiter names a caller only by the first 16 hex characters of the token
+// hash: the policy document holds the same value in full.
+function tokenFp(t) { return crypto.createHash('sha256').update(String(t)).digest('hex').slice(0, 16); }
+function tokenSha(t) { return crypto.createHash('sha256').update(String(t)).digest('hex').toUpperCase(); }
 
 function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-limit-policy-refusal-'));
@@ -90,14 +95,14 @@ function call(port, token, tool, args) {
 // One registered identity that may read one object: every other tool, object
 // or token has no rule and must be refused by default.
 function policyFile(dir) {
-  const fp = policy.fingerprint(TOKEN);
   const doc = {
     version: 1,
-    identities: { },
-    rules: [{ level: 'author', tool: 'read', object: '/x', allow: true }]
+    mode: 'enforce',
+    identities: [{ token_sha256: tokenSha(TOKEN), name: 'stand-caller', level: 'author' }],
+    rules: [{ level: 'author', tool: 'read', object_prefix: 'path:/x', allow: true }],
+    default: { allow: false, reason: 'denied by default' }
   };
-  doc.identities[fp] = { name: 'stand-caller', level: 'author' };
-  const file = path.join(dir, 'bridge-policy.json');
+  const file = path.join(dir, 'access-policy.json');
   fs.writeFileSync(file, JSON.stringify(doc));
   return file;
 }
@@ -113,9 +118,8 @@ function start(port, upPort, dir) {
     LIMIT_STATE: path.join(dir, 'limit-state.json'),
     LIMIT_REG: path.join(dir, 'sessions'),
     LIMIT_DELIVERY_ATTEMPTS_DIR: path.join(dir, 'delivery-attempts'),
-    LIMIT_POLICY_MODE: 'enforce',
     LIMIT_POLICY: policyFile(dir),
-    LIMIT_POLICY_JOURNAL: path.join(dir, 'policy-denials.jsonl')
+    LIMIT_ACCESS_JOURNAL: path.join(dir, 'access-decisions.jsonl')
   });
   return spawn(process.execPath, [SCRIPT], { env: env, stdio: 'ignore' });
 }
@@ -128,11 +132,11 @@ function stop(child) {
 }
 
 function refusalText(dir) {
-  try { return fs.readFileSync(path.join(dir, 'policy-denials.jsonl'), 'utf8'); } catch (e) { return ''; }
+  try { return fs.readFileSync(path.join(dir, 'access-decisions.jsonl'), 'utf8'); } catch (e) { return ''; }
 }
 
 function refusals(dir) {
-  return refusalText(dir).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return refusalText(dir).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.decision === 'deny');
 }
 
 test('a token with no identity is refused before forwarding and named only by fingerprint', async () => {
@@ -145,17 +149,18 @@ test('a token with no identity is refused before forwarding and named only by fi
     const r = await call(port, UNKNOWN, 'read', { path: '/x' });
     assert.strictEqual(r.status, 403);
     const answer = JSON.parse(r.body);
-    assert.strictEqual(answer.error, 'policy_denied');
-    assert.strictEqual(answer.code, 'unknown_identity');
-    assert.ok(String(answer.reason).indexOf(policy.fingerprint(UNKNOWN)) >= 0);
+    assert.strictEqual(answer.error.code, -32003);
+    assert.strictEqual(answer.error.message, 'forbidden by access policy');
+    assert.match(String(answer.error.reason), /denied by default/);
     assert.strictEqual(up.seen.length, 0);
     const rows = refusals(dir);
     assert.strictEqual(rows.length, 1);
-    assert.strictEqual(rows[0].code, 'unknown_identity');
-    assert.strictEqual(rows[0].who, policy.fingerprint(UNKNOWN));
-    assert.strictEqual(rows[0].result, 'rejected');
+    assert.strictEqual(rows[0].decision, 'deny');
+    assert.strictEqual(rows[0].applied, true);
+    assert.strictEqual(rows[0].level, 'unmapped');
+    assert.strictEqual(rows[0].token_fp, tokenFp(UNKNOWN));
     assert.ok(refusalText(dir).indexOf(UNKNOWN) < 0);
-    assert.ok(String(answer.reason).indexOf(UNKNOWN) < 0);
+    assert.ok(String(answer.error.reason).indexOf(UNKNOWN) < 0);
   } finally {
     await stop(child);
     await new Promise((resolve) => up.server.close(resolve));
@@ -172,15 +177,16 @@ test('a tool with no matching rule is refused by default with zero effects', asy
     const r = await call(port, TOKEN, 'write', { path: '/x' });
     assert.strictEqual(r.status, 403);
     const answer = JSON.parse(r.body);
-    assert.strictEqual(answer.code, 'no_rule');
-    assert.match(String(answer.reason), /denied by default/);
+    assert.strictEqual(answer.error.code, -32003);
+    assert.match(String(answer.error.reason), /denied by default/);
     assert.strictEqual(up.seen.length, 0);
     const rows = refusals(dir);
     assert.strictEqual(rows.length, 1);
-    assert.strictEqual(rows[0].code, 'no_rule');
-    assert.strictEqual(rows[0].action, 'write');
-    assert.strictEqual(rows[0].object, '/x');
-    assert.strictEqual(rows[0].who, policy.fingerprint(TOKEN));
+    assert.strictEqual(rows[0].decision, 'deny');
+    assert.strictEqual(rows[0].tool, 'write');
+    assert.strictEqual(rows[0].object, 'path:/x');
+    assert.strictEqual(rows[0].level, 'author');
+    assert.strictEqual(rows[0].token_fp, tokenFp(TOKEN));
     assert.ok(refusalText(dir).indexOf(TOKEN) < 0);
   } finally {
     await stop(child);
