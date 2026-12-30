@@ -14,8 +14,11 @@
 #
 # The venv is never carried inside the package: a venv is not portable between
 # paths. It is built here from requirements\prefect.txt, which was written from
-# the live venv of laptop_2 and pins every version. The pinned prefect version
-# is not trusted from the file alone: the built CLI has to answer with it.
+# the live venv of laptop_2 and pins every version, and pip runs with
+# --require-hashes: every pin in that file names the sha256 of the file pip may
+# download, so a substituted or unpublished artifact stops the step instead of
+# being installed. The pinned prefect version is not trusted from the file
+# alone: the built CLI has to answer with it.
 #
 # The installer does not repeat that wrapper shape. Decision N5, variant B: both
 # services run under pplx_svc, the account that owns the vault, their command
@@ -142,6 +145,23 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $pinned = Get-PerplPinnedVersion -RequirementsPath $requirements -Package 'prefect'
     $result.prefect_pinned = $pinned
 
+    #    The hashes are checked before pip runs. With --require-hashes pip
+    #    refuses a tree where any requirement lacks a hash, and that refusal on
+    #    the node would come after the venv was created; here it comes first and
+    #    names the file. Every pin in a hashed file ends with a backslash and
+    #    continues with --hash lines, so a pin without one is a file that lost
+    #    its hashes, not a tree to install.
+    $reqLines = @(Get-Content -LiteralPath $requirements)
+    $unhashed = @($reqLines | Where-Object { $_ -match '^[A-Za-z0-9]' -and -not ([string]$_).TrimEnd().EndsWith('\') })
+    if ($unhashed.Count -gt 0) {
+        throw "requirements $requirements has $($unhashed.Count) pin lines without hashes, first: $($unhashed[0]). pip --require-hashes would refuse this tree; regenerate the file with tools/gen-prefect-hashes.py and review the diff."
+    }
+    $hashLines = @($reqLines | Where-Object { $_ -match '^\s+--hash=sha256:[0-9a-f]{64}\s*\\?$' })
+    if ($hashLines.Count -lt 1) {
+        throw "requirements $requirements carries no --hash=sha256 lines. pip --require-hashes would refuse this tree; regenerate the file with tools/gen-prefect-hashes.py and review the diff."
+    }
+    $result.prefect_hashes = $hashLines.Count
+
     $venvRel = [string]$cfg.prefect.venv_dir
     if ([string]::IsNullOrWhiteSpace($venvRel)) { throw 'installer config has no prefect.venv_dir' }
     $venv = Join-Path $root $venvRel
@@ -157,7 +177,7 @@ Invoke-PerplStep -Name 'prefect' -Body {
         $null = Invoke-PerplProcess -FilePath $basePy -Arguments ('-m venv "' + $venv + '"') -WorkingDirectory $root -TimeoutSec 900
         if (-not (Test-Path -LiteralPath $venvPy)) { throw "venv was not created: $venvPy" }
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($venv)
-        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $requirements + '"'
+        $pipArgs = '-m pip install --no-input --disable-pip-version-check --requirement "' + $requirements + '" --require-hashes'
         $null = Invoke-PerplProcess -FilePath $venvPy -Arguments $pipArgs -WorkingDirectory $root -TimeoutSec 3600
         if (-not (Test-Path -LiteralPath $prefectExe)) { throw "prefect.exe did not appear after pip install: $prefectExe" }
         $result.venv = 'created'
