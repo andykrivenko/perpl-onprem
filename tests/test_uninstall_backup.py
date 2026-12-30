@@ -51,10 +51,19 @@ def test_source_is_not_deleted_when_the_copy_failed():
     assert "$dirsRemoved += $rel" in skip_block, "оставленный каталог обязан попасть в проверку чистоты"
 
 
-def test_backup_copy_survives_the_backup_directory_sweep():
+def test_backup_directory_is_never_removed():
+    # Решение архитектора 30.12.2026: снятие не удаляет в state\backup ничего и
+    # никогда. Иначе второе снятие тихо уничтожает копию первого — тот же путь
+    # потери данных, против которого писалась находка.
     t = text()
-    assert "if ($rel -eq 'state\\backup' -and $backupRoot" in t
-    assert "Where-Object { $_.FullName -ne $backupRoot }" in t
+    skip_at = t.index("if ($rel -eq 'state\\backup') {")
+    delete_at = t.index("Remove-Item $p -Recurse -Force -ErrorAction Stop")
+    assert skip_at < delete_at, "пропуск каталога копий идёт до удаления"
+    block = t[skip_at:delete_at]
+    assert "continue" in block
+    assert "Get-ChildItem" not in block, "содержимое каталога копий разбирать нельзя"
+    assert "$backupKept = $true" in block
+    assert "каталог state\\backup сохранён целиком" in t
 
 
 def test_report_names_the_copy():

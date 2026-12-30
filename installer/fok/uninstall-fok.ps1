@@ -86,13 +86,15 @@ foreach ($s in $services) {
 #     хранилище секретов и база Postgres восстанавливаются только из копии,
 #     поэтому копия делается ДО удаления, а каталог-источник удаляется лишь
 #     после успешной копии с проверкой полноты. Копия ложится в
-#     state\backup\uninstall-<метка> и переживает снятие: этот каталог
-#     исключается из удаления state\backup, остальное его содержимое снимается.
+#     state\backup\uninstall-<метка>. Каталог state\backup снятием не
+#     удаляется никогда и целиком: в нём лежат копии, и второе снятие не должно
+#     уничтожать копию первого. Это намеренный остаток.
 $backupRoot = $null
 $backupRel = $null
 $backupFiles = 0
 $backupBytes = 0
 $backupSkip = @()
+$backupKept = $false
 if (-not $KeepState) {
     $sources = @('state\secrets', 'state\pgsql-data')
     $present = @($sources | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
@@ -162,11 +164,12 @@ if (-not $KeepState) {
             $dirsRemoved += $rel
             continue
         }
-        if ($rel -eq 'state\backup' -and $backupRoot -and (Test-Path -LiteralPath $backupRoot)) {
-            # Копию снятия не трогаем, остальное содержимое state\backup снимается.
-            Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -ne $backupRoot } |
-                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($rel -eq 'state\backup') {
+            # Каталог копий не снимается никогда и целиком: иначе второе снятие
+            # тихо уничтожает копию первого, а это тот же путь потери данных,
+            # против которого писалась находка. Накопление копий ограничивает
+            # оператор вручную — это его данные.
+            $backupKept = $true
             continue
         }
         try {
@@ -279,6 +282,9 @@ Write-Host ('backup_bytes=' + $backupBytes)
 if ($backupRoot) {
     # Копия данных — намеренный остаток: она и есть страховка снятия.
     Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (state\secrets и state\pgsql-data)')
+}
+if ($backupKept) {
+    Write-Host 'каталог state\backup сохранён целиком: снятие в нём ничего не удаляет'
 }
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
