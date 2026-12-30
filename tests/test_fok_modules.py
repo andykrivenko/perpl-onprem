@@ -969,6 +969,7 @@ class TestInstallWiring(unittest.TestCase):
         "11-tunnel.ps1",
         "13-profile.ps1",
         "90-acceptance.ps1",
+        "91-acceptance-82.ps1",
     ]
 
     def installer_text(self) -> str:

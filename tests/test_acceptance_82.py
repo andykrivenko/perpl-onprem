@@ -1,0 +1,201 @@
+"""Приёмка окна 8.2: модуль 91-acceptance-82.ps1 собран по чек-листу ревизии 4.
+
+Проверки текстовые, по коду модуля: набор критериев, коды отказа из чек-листа,
+эталон профиля essential из запиненного продукта, отсутствие печати секретов и
+прямой вызов пробы ключа скриптом, а не через prefect-деплой.
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "installer" / "fok" / "modules" / "91-acceptance-82.ps1"
+CHECKLIST = ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json"
+ORCH = ROOT / "installer" / "fok" / "install-fok.ps1"
+
+
+def module_text() -> str:
+    return MODULE.read_text(encoding="utf-8-sig")
+
+
+def checklist() -> dict:
+    return json.loads(CHECKLIST.read_text(encoding="utf-8"))
+
+
+class TestModuleShape(unittest.TestCase):
+    def test_module_exists_and_is_one_step(self):
+        text = module_text()
+        self.assertEqual(text.count("Invoke-PerplStep -Name 'acceptance-82'"), 1)
+
+    def test_module_is_wired_after_window_8_1(self):
+        text = ORCH.read_text(encoding="utf-8-sig")
+        block = text.split("$modules = @(", 1)[1].split("\n)", 1)[0]
+        names = re.findall(r"'modules\\([^']+)'", block)
+        self.assertEqual(names[-1], "91-acceptance-82.ps1")
+        self.assertLess(names.index("90-acceptance.ps1"), names.index("91-acceptance-82.ps1"))
+
+    def test_all_eleven_criteria_have_a_check_entry(self):
+        text = module_text()
+        for i in range(1, 12):
+            key = "W82-%02d" % i
+            self.assertEqual(text.count("$checks['%s']" % key), 1, key)
+        self.assertEqual(len(checklist()["criteria"]), 11)
+
+    def test_every_checklist_fail_code_is_used(self):
+        text = module_text()
+        missing = []
+        for crit in checklist()["criteria"]:
+            for code in crit["fail_codes"]:
+                head = code.split(":", 1)[0]
+                if head not in text:
+                    missing.append(head)
+        self.assertEqual(missing, [], "коды отказа чек-листа не реализованы в модуле")
+
+    def test_report_goes_to_state_install(self):
+        text = module_text()
+        self.assertIn("state\\install\\fok-acceptance-8.2.json", text)
+        self.assertIn("$report | ConvertTo-Json", text)
+
+
+class TestEssentialProfile(unittest.TestCase):
+    def test_essential_list_has_twenty_five_names(self):
+        text = module_text()
+        block = text.split("$essential = @(", 1)[1].split(")", 1)[0]
+        names = re.findall(r"'(opencode_[a-z_]+)'", block)
+        self.assertEqual(len(names), 25)
+        self.assertEqual(len(set(names)), 25)
+
+    def test_essential_list_carries_no_shell_or_file_tools(self):
+        text = module_text()
+        block = text.split("$essential = @(", 1)[1].split(")", 1)[0]
+        for bad in ("shell", "exec", "bash", "powershell", "file_", "find_", "write", "edit"):
+            self.assertNotIn(bad, block, "в эталоне essential оказался запрещённый инструмент")
+
+    def test_comparison_is_two_sided(self):
+        text = module_text()
+        self.assertIn("tool_outside_profile:", text)
+        self.assertIn("tool_missing_from_profile:", text)
+        outside = text.index("tool_outside_profile:")
+        missing = text.index("tool_missing_from_profile:")
+        self.assertLess(outside, missing, "лишнее имя проверяется до недостающего — порядок отчёта")
+
+    def test_baseline_artifact_path_comes_from_config(self):
+        text = module_text()
+        self.assertIn("$cfg.artifacts.essential_tools", text)
+        self.assertNotIn("state\\ops\\fok-essential-tools.json", text,
+                         "путь артефакта не должен дублироваться литералом")
+
+    def test_baseline_written_even_when_list_differs(self):
+        text = module_text()
+        block = text.split("if ($liveTools.Count -gt 0)", 1)[1]
+        self.assertIn("ConvertTo-Json -Depth 4 | Set-Content -Path $baseFile", block)
+
+
+class TestBridgeInputs(unittest.TestCase):
+    def test_path_is_taken_from_config_not_memory(self):
+        text = module_text()
+        self.assertIn("$cfg.bridge.path", text)
+        self.assertIn("path_not_from_config", text)
+
+    def test_bridge_port_comes_from_config_service(self):
+        text = module_text()
+        self.assertIn("$s.name -eq 'perpl-bridge' -and $s.port", text)
+        self.assertNotIn("$port = 8099", text, "порт не должен подставляться из кода")
+        self.assertNotIn("bridge_port_from_code", text)
+
+    def test_all_nine_targets_come_from_config(self):
+        text = module_text()
+        self.assertIn("$expectedNames = @(", text)
+        self.assertIn("$f1 += ('svc_absent:' + $n)", text)
+        self.assertNotIn("$targets += @{ name = 'perpl-ngrok-bridge'", text)
+
+    def test_public_address_comes_from_artifact(self):
+        text = module_text()
+        self.assertIn("$cfg.artifacts.public_endpoint", text)
+        self.assertIn("address=", text)
+        self.assertIn("port=", text)
+
+
+class TestSecretHygiene(unittest.TestCase):
+    def test_token_comes_from_vault_by_config_name(self):
+        text = module_text()
+        self.assertIn("$cfg.secrets.bridge_token", text)
+        self.assertIn("Read-PerplSecretValue -Name $Name", text)
+
+    def test_no_secret_is_printed_into_report(self):
+        text = module_text()
+        leak_lines = [ln for ln in text.splitlines()
+                      if "$report" in ln and ("$token" in ln or "$pw" in ln)]
+        self.assertEqual(leak_lines, [])
+
+    def test_leak_probe_checks_held_values_and_key_shape(self):
+        text = module_text()
+        self.assertIn("function Test-Perpl82Leak", text)
+        self.assertIn("sk-[A-Za-z0-9]{16,}", text)
+        self.assertIn("$Text.Contains($s)", text)
+        self.assertIn("probe_prints_secret", text)
+
+    def test_probe_password_is_a_secure_string(self):
+        text = module_text()
+        self.assertIn("ConvertTo-SecureString $pw -AsPlainText -Force", text)
+        self.assertIn("PERPL_SVC_PASSWORD", text)
+        self.assertIn("System.Security.SecureString", text)
+
+
+class TestKeyProbeRun(unittest.TestCase):
+    def test_probe_is_run_as_script_not_deployment(self):
+        text = module_text()
+        self.assertIn("catalog\\perpl-key-probe\\flow.py", text)
+        for bad in ("prefect deploy", "flow.serve", "flow.deploy", "prefect deployment"):
+            self.assertNotIn(bad, text)
+
+    def test_probe_runs_under_service_account(self):
+        text = module_text()
+        self.assertIn("-UserName 'perpl_svc'", text)
+        self.assertIn("$psi.UserName = $UserName", text)
+
+    def test_probe_python_comes_from_prefect_venv(self):
+        text = module_text()
+        self.assertIn("$cfg.prefect.venv_dir", text)
+        self.assertIn("Scripts\\python.exe", text)
+
+    def test_owner_login_and_breakage_are_told_apart(self):
+        text = module_text()
+        self.assertIn("owner_vault_login_absent", text)
+        self.assertIn("probe_failed:", text)
+        owner = text.index("owner_vault_login_absent")
+        failed = text.index("probe_failed:")
+        self.assertLess(failed, owner, "поломка проверяется до отсутствия входа владельца")
+
+
+class TestConfigTargets(unittest.TestCase):
+    """Целевая картина окна живёт в конфигурации, а не в модуле."""
+
+    def config(self) -> dict:
+        return json.loads((ROOT / "config" / "example.json").read_text(encoding="utf-8"))
+
+    def schema(self) -> dict:
+        return json.loads((ROOT / "config" / "schema.json").read_text(encoding="utf-8"))
+
+    def test_bridge_path_is_declared_in_config_and_schema(self):
+        self.assertEqual(self.config()["bridge"]["path"], "/mcp")
+        self.assertIn("bridge", self.schema()["properties"])
+        self.assertIn("path", self.schema()["properties"]["bridge"]["properties"])
+
+    def test_nine_window_services_are_declared_in_config(self):
+        names = [s["name"] for s in self.config()["services"]]
+        self.assertEqual(len(names), 9, names)
+        self.assertIn("perpl-ngrok-bridge", names)
+        by_name = {s["name"]: s["account"] for s in self.config()["services"]}
+        self.assertEqual(by_name["perpl-ngrok-bridge"], "perpl_svc")
+
+    def test_bridge_port_is_the_service_port(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tests"))
+        by_name = {s["name"]: s for s in self.config()["services"]}
+        self.assertEqual(by_name["perpl-bridge"]["port"], 8099)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,6 +5,9 @@
     "engine": "perpl_eng",
     "stack": "perpl_svc"
   },
+  "bridge": {
+    "path": "/mcp"
+  },
   "services": [
     {
       "name": "AgentSecretsPostgres",
@@ -78,6 +81,10 @@
         "MCP_PROXY_AUTH_TOKEN=vault:MCP_PROXY_AUTH_TOKEN",
         "OPENCODE_SERVER_PASSWORD=vault:OPENCODE_SERVER_PASSWORD"
       ]
+    },
+    {
+      "name": "perpl-ngrok-bridge",
+      "account": "perpl_svc"
     }
   ],
   "ports_check": [

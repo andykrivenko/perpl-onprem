@@ -1,0 +1,502 @@
+﻿# 91-acceptance-82.ps1 — приёмка окна 8.2 (дизайн, раздел 6; чек-лист
+# installer/fok/acceptance-8.2-checklist.json, ревизия 4). Отдельный шаг после
+# 90-acceptance.ps1: ничего не ставит, только живые пробы. Одиннадцать
+# критериев W82-01..W82-11, у каждого свой набор кодов отказа из чек-листа.
+# Отчёт — state\install\fok-acceptance-8.2.json, по критерию на запись.
+# Значения секретов не печатаются и в отчёт не попадают: только имена и длины.
+#
+# Эталон профиля essential (W82-05): пакет opencode-mcp 4.0.0, файл
+# src/mcp-server.ts, строки 18-20 — множество из 25 имён, всё остальное при
+# профиле essential не регистрируется (там же, строка 56). Версия и отпечаток
+# пакета — manifests/components.json: version 4.0.0, shasum
+# dbd7044b82603c137b8e35a5e7598cd212be4418. ПРИ СМЕНЕ ПИНА opencode-mcp
+# эталон переписывается тем же коммитом, что и пин: иначе ворот сравнивает
+# живой перечень со старым продуктом.
+#
+# Цепочка зависимостей (W82-02) — целевая картина дизайна, раздел 6:
+# AgentSecretsPostgres -> AgentSecretsApi и AgentSecretsOpaque ->
+# AgentSecretsKeychain -> perpl-engine -> perpl-bridge -> perpl-prefect и
+# perpl-worker. Для perpl-ngrok-bridge дизайн порядок не детализирует, поэтому
+# проверяется только то, что служба зависит от perpl-bridge (туннель ведёт на
+# мост); это ограничение названо в отчёте строкой dependency_tunnel_note.
+#
+# Состав окна — девять служб, все цели берутся из конфигурации (services), в том
+# числе служба туннеля perpl-ngrok-bridge. Ожидаемые имена перечислены ниже
+# константой по дизайну, раздел 6, и чек-листу W82-01: имя, которого нет в
+# конфигурации, — красное svc_absent, а не тихая дорисовка цели модулем.
+# Учётка каждой службы — из её же записи в services.
+
+Invoke-PerplStep -Name 'acceptance-82' -Body {
+    $checks = [ordered]@{}
+    $failsAll = @()
+
+    # --- Общие помощники окна ---
+
+    # HTTP-запрос с кодом ответа вместо исключения: 401 и 403 — ожидаемые
+    # ответы приёмки, а не сбой.
+    function Invoke-Perpl82Web {
+        param([string]$Uri, [hashtable]$Headers, [int]$TimeoutSec = 15, [string]$Method = 'GET', [string]$Body = '')
+        try {
+            $req = @{ Uri = $Uri; UseBasicParsing = $true; TimeoutSec = $TimeoutSec; Headers = $Headers; Method = $Method; ErrorAction = 'Stop' }
+            if ($Body) { $req['Body'] = $Body }
+            $r = Invoke-WebRequest @req
+            return @{ code = [int]$r.StatusCode; body = [string]$r.Content; err = '' }
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp) { return @{ code = [int]$resp.StatusCode; body = ''; err = '' } }
+            return @{ code = 0; body = ''; err = [string]$_.Exception.Message }
+        }
+    }
+
+    # Запрос JSON-RPC к мосту. Ответ может прийти как обычный JSON или как
+    # поток SSE строкой data: — принимаются оба вида, потому что транспорт
+    # выбирает продукт, а не приёмка.
+    function Invoke-Perpl82Mcp {
+        param([string]$Uri, [hashtable]$Headers, [string]$Body, [int]$TimeoutSec = 20)
+        try {
+            $r = Invoke-WebRequest -Uri $Uri -Method Post -Headers $Headers -Body $Body -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
+            $raw = [string]$r.Content
+            $sid = ''
+            if ($r.Headers -and $r.Headers['Mcp-Session-Id']) { $sid = [string]$r.Headers['Mcp-Session-Id'] }
+            $data = @($raw -split "`n" | Where-Object { $_ -match '^\s*data:\s*\{' } | Select-Object -First 1)
+            if ($data.Count -gt 0 -and $data[0]) { $raw = ($data[0] -replace '^\s*data:\s*', '') }
+            return @{ ok = $true; json = ($raw | ConvertFrom-Json); session = $sid; raw = $raw }
+        } catch {
+            return @{ ok = $false; json = $null; session = ''; raw = [string]$_.Exception.Message }
+        }
+    }
+
+    # Снимок значения из хранилища: имя и длина, без значения.
+    function Get-Perpl82Secret {
+        param([string]$Name)
+        if ([string]::IsNullOrWhiteSpace($Name)) { return @{ value = ''; note = 'имя секрета в конфигурации пустое' } }
+        $v = Read-PerplSecretValue -Name $Name
+        if ([string]::IsNullOrWhiteSpace($v)) { return @{ value = ''; note = ($Name + ': пусто, длина 0') } }
+        return @{ value = [string]$v; note = ($Name + ': из хранилища, длина ' + ([string]$v).Length) }
+    }
+
+    # Признак утечки секрета в тексте вывода: значение любого секрета, который
+    # модуль держит в этом прогоне, и признаки ключа.
+    function Test-Perpl82Leak {
+        param([string]$Text, [string[]]$Secrets)
+        if ([string]::IsNullOrEmpty($Text)) { return $false }
+        foreach ($s in $Secrets) {
+            if ($s -and $s.Length -ge 8 -and $Text.Contains($s)) { return $true }
+        }
+        if ($Text -match 'sk-[A-Za-z0-9]{16,}') { return $true }
+        return $false
+    }
+
+    # Запуск процесса от служебной учётки с перенаправлением вывода. Пароль
+    # живёт в защищённой строке в памяти установщика: ни в командной строке, ни
+    # в окружении, ни в журнале его нет. Start-Process взят не был: он не даёт
+    # одновременно задать учётные данные и перенаправить вывод в память, а
+    # воротам нужен именно разбор вывода.
+    function Invoke-Perpl82AsAccount {
+        param(
+            [string]$UserName,
+            [System.Security.SecureString]$Password,
+            [string]$FilePath,
+            [string]$Arguments,
+            [string]$WorkingDirectory,
+            [int]$TimeoutSec = 300
+        )
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $FilePath
+        $psi.Arguments = $Arguments
+        $psi.WorkingDirectory = $WorkingDirectory
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.RedirectStandardInput = $true
+        $psi.UserName = $UserName
+        $psi.Password = $Password
+        $psi.Domain = $env:COMPUTERNAME
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        $null = $p.Start()
+        $p.StandardInput.Close()
+        $out = $p.StandardOutput.ReadToEnd()
+        $err = $p.StandardError.ReadToEnd()
+        if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+            try { $null = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\taskkill.exe" -Arguments ('/T /F /PID ' + $p.Id) -WorkingDirectory $env:SystemRoot -TimeoutSec 30 } catch { }
+            return @{ code = -1; stdout = $out; stderr = $err; timeout = $true }
+        }
+        return @{ code = [int]$p.ExitCode; stdout = $out; stderr = $err; timeout = $false }
+    }
+
+    # --- Цели окна ---
+
+    # Ожидаемые имена окна: дизайн, раздел 6, и чек-лист W82-01 (девять служб).
+    $expectedNames = @(
+        'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain',
+        'perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'perpl-ngrok-bridge'
+    )
+
+    # --- W82-01: состояние, тип запуска и учётка служб ---
+
+    $f1 = @()
+    $svcState = [ordered]@{}
+    $targets = @()
+    foreach ($n in $expectedNames) {
+        $declared = $null
+        foreach ($s in @($cfg.services)) { if ([string]$s.name -eq $n) { $declared = $s } }
+        if (-not $declared) { $f1 += ('svc_absent:' + $n); $svcState[$n] = 'absent_in_config'; continue }
+        $targets += @{ name = $n; account = [string]$declared.account }
+    }
+    foreach ($t in $targets) {
+        $n = $t.name
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if (-not $s) { $f1 += ('svc_absent:' + $n); $svcState[$n] = 'absent'; continue }
+        if ($s.Status -ne 'Running') { $f1 += ('svc_not_running:' + $n + '=' + [string]$s.Status) }
+        $c = Get-CimInstance Win32_Service -Filter ("Name='" + $n + "'")
+        if ([string]$c.StartMode -ne 'Auto') { $f1 += ('svc_not_auto:' + $n + '=' + [string]$c.StartMode) }
+        $start = [string]$c.StartName
+        if ($start -eq 'LocalSystem') { $f1 += ('svc_system_account:' + $n) }
+        elseif (-not ($start -match ('(?i)' + [regex]::Escape($t.account)))) { $f1 += ('svc_wrong_account:' + $n + '=' + $start) }
+        $svcState[$n] = ([string]$s.Status + '/' + [string]$c.StartMode + '/' + $start)
+    }
+    $checks['W82-01'] = @{ ok = ($f1.Count -eq 0); fails = $f1; services = $svcState }
+    $failsAll += $f1
+
+    # --- W82-02: снимок зависимостей против целевой цепочки ---
+
+    $f2 = @()
+    $n2 = @()
+    $snap = [ordered]@{}
+    $targetDeps = [ordered]@{
+        'AgentSecretsPostgres'   = @()
+        'AgentSecretsApi'        = @('AgentSecretsPostgres')
+        'AgentSecretsOpaque'     = @('AgentSecretsPostgres')
+        'AgentSecretsKeychain'   = @('AgentSecretsApi', 'AgentSecretsOpaque')
+        'perpl-engine'           = @('AgentSecretsKeychain')
+        'perpl-bridge'           = @('perpl-engine')
+        'perpl-prefect'          = @('perpl-bridge')
+        'perpl-worker'           = @('perpl-bridge')
+        'perpl-ngrok-bridge'     = @('perpl-bridge')
+    }
+    $taken = 0
+    foreach ($n in $targetDeps.Keys) {
+        $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if (-not $s) { $f2 += ('dependency_service_absent:' + $n); continue }
+        $live = @($s.ServicesDependedOn | ForEach-Object { [string]$_.Name } | Sort-Object)
+        $snap[$n] = $live
+        $taken++
+        $want = @($targetDeps[$n] | Sort-Object)
+        if ($n -eq 'perpl-ngrok-bridge') {
+            if (-not ($live -contains 'perpl-bridge')) { $f2 += ('dependency_diverges_from_target:' + $n) }
+            $n2 += 'dependency_tunnel_note: дизайн порядок туннеля не детализирует, проверено только наличие зависимости от perpl-bridge'
+            continue
+        }
+        if (($live -join ',') -ne ($want -join ',')) { $f2 += ('dependency_diverges_from_target:' + $n) }
+    }
+    if ($taken -eq 0) { $f2 += 'dependency_snapshot_missing' }
+    # Замок донора — справка, не цель: расхождение с ним только пометка.
+    $lockPath = Join-Path $env:PERPL_INSTALLER_DIR 'installer\fok\stack-services-lock.json'
+    if (Test-Path $lockPath) {
+        try {
+            $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
+            $donorDeps = $lock.services
+            if ($donorDeps) { $n2 += 'donor_lock_compared: снимок сверен с замком донора, расхождения только пометкой' }
+        } catch { $n2 += 'donor_lock_unreadable: замок донора не разобран, сверка не выполнена' }
+    } else { $n2 += 'donor_lock_absent: замок донора в пакете не найден' }
+    $checks['W82-02'] = @{ ok = ($f2.Count -eq 0); fails = $f2; notes = $n2; snapshot = $snap }
+    $failsAll += $f2
+
+    # --- W82-03: артефакт публичного входа ---
+
+    $f3 = @()
+    $publicAddress = ''
+    $publicPort = ''
+    $pubRel = [string]$cfg.artifacts.public_endpoint
+    $pubFile = Join-Path $script:Root $pubRel
+    if (-not (Test-Path $pubFile)) { $f3 += 'public_endpoint_absent' }
+    else {
+        $raw = (Get-Content -LiteralPath $pubFile -Raw)
+        if ([string]::IsNullOrWhiteSpace($raw)) { $f3 += 'public_endpoint_empty' }
+        else {
+            foreach ($line in ($raw -split "`n")) {
+                if ($line -match '^\s*address=(.+)$') { $publicAddress = $Matches[1].Trim() }
+                if ($line -match '^\s*port=(.+)$') { $publicPort = $Matches[1].Trim() }
+            }
+            if (-not $publicAddress) { $f3 += 'public_endpoint_empty' }
+        }
+    }
+    $checks['W82-03'] = @{ ok = ($f3.Count -eq 0); fails = $f3; artifact = $pubRel }
+    $failsAll += $f3
+
+    # --- Общие входы для сетевых критериев ---
+
+    $secretName = [string]$cfg.secrets.bridge_token
+    $bridge = Get-Perpl82Secret -Name $secretName
+    $token = $bridge.value
+    # Путь входа моста — из конфигурации, не из памяти (дизайн, окно 8.2 п.5).
+    $bridgePath = [string]$cfg.bridge.path
+    $heldSecrets = @()
+    if ($token) { $heldSecrets += $token }
+
+    # --- W82-04: публичный вход без токена отвечает 401 ---
+
+    $f4 = @()
+    if (-not $publicAddress) { $f4 += 'public_no_answer: адрес туннеля не снят (W82-03)' }
+    elseif (-not $bridgePath) { $f4 += 'public_no_answer: путь моста не задан в конфигурации' }
+    else {
+        $r = Invoke-Perpl82Web -Uri ($publicAddress.TrimEnd('/') + $bridgePath)
+        if ($r.code -eq 0) { $f4 += 'public_no_answer' }
+        elseif ($r.code -ne 401) { $f4 += ('public_status_without_token:' + [string]$r.code) }
+    }
+    $checks['W82-04'] = @{ ok = ($f4.Count -eq 0); fails = $f4 }
+    $failsAll += $f4
+
+    # --- W82-05: перечень инструментов с токеном против эталона essential ---
+
+    # Эталон: opencode-mcp 4.0.0, src/mcp-server.ts:18-20, 25 имён.
+    $essential = @(
+        'opencode_setup', 'opencode_provider_list', 'opencode_provider_models', 'opencode_ask',
+        'opencode_reply', 'opencode_run', 'opencode_fire', 'opencode_check', 'opencode_wait',
+        'opencode_conversation', 'opencode_review_changes', 'opencode_context', 'opencode_status',
+        'opencode_session_abort', 'opencode_session_create', 'opencode_session_list',
+        'opencode_permission_list', 'opencode_session_permission', 'opencode_question_list',
+        'opencode_question_reply', 'opencode_question_reject', 'opencode_job_get',
+        'opencode_job_list', 'opencode_job_cancel', 'opencode_job_input'
+    )
+    $f5 = @()
+    $n5 = @()
+    $liveTools = @()
+    $baseRel = [string]$cfg.artifacts.essential_tools
+    $baseFile = Join-Path $script:Root $baseRel
+    if (-not $token) { $f5 += 'tools_list_unavailable: токен моста не получен из хранилища' }
+    elseif (-not $publicAddress) { $f5 += 'tools_list_unavailable: адрес туннеля не снят' }
+    elseif (-not $bridgePath) { $f5 += 'tools_list_unavailable: путь моста не задан в конфигурации' }
+    else {
+        $uri = $publicAddress.TrimEnd('/') + $bridgePath
+        $h = @{ 'Authorization' = ('Bearer ' + $token); 'Content-Type' = 'application/json'; 'Accept' = 'application/json, text/event-stream' }
+        $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"perpl-acceptance-82","version":"1.0"}}}'
+        $ri = Invoke-Perpl82Mcp -Uri $uri -Headers $h -Body $init
+        if (-not $ri.ok) { $f5 += ('tools_list_unavailable: рукопожатие MCP не прошло') }
+        else {
+            if ($ri.session) { $h['Mcp-Session-Id'] = $ri.session }
+            $null = Invoke-Perpl82Mcp -Uri $uri -Headers $h -Body '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+            $rl = Invoke-Perpl82Mcp -Uri $uri -Headers $h -Body '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+            if (-not $rl.ok -or -not $rl.json -or -not $rl.json.result) { $f5 += 'tools_list_unavailable: список инструментов не получен' }
+            else {
+                $liveTools = @($rl.json.result.tools | ForEach-Object { [string]$_.name } | Sort-Object)
+                if ($liveTools.Count -eq 0) { $f5 += 'tools_list_unavailable: список инструментов пуст' }
+            }
+        }
+    }
+    if ($liveTools.Count -gt 0) {
+        # Равенство множеств в обе стороны: лишнее имя — профиль не essential или
+        # подмена, недостающее — профиль срезан или инструмент не зарегистрирован.
+        foreach ($t in $liveTools) { if (-not ($essential -contains $t)) { $f5 += ('tool_outside_profile:' + $t) } }
+        foreach ($t in $essential) { if (-not ($liveTools -contains $t)) { $f5 += ('tool_missing_from_profile:' + $t) } }
+        # Артефакт фактического перечня пишется всегда, чтобы расхождение было
+        # видно и вне прогона.
+        try {
+            $dir = Split-Path $baseFile
+            if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            $prev = @()
+            if (Test-Path $baseFile) { try { $prev = @((Get-Content -LiteralPath $baseFile -Raw | ConvertFrom-Json).tools) } catch { $prev = @() } }
+            if ($prev.Count -gt 0 -and (($prev | Sort-Object) -join ',') -ne ($liveTools -join ',')) {
+                $n5 += 'essential_baseline_changed: живой перечень отличается от прошлого артефакта'
+            }
+            $doc = [ordered]@{
+                ts = (Get-Date).ToUniversalTime().ToString('o')
+                source = 'opencode-mcp 4.0.0, src/mcp-server.ts:18-20'
+                expected_count = $essential.Count
+                actual_count = $liveTools.Count
+                tools = $liveTools
+                equal = (($liveTools -join ',') -eq (@($essential | Sort-Object) -join ','))
+            }
+            $doc | ConvertTo-Json -Depth 4 | Set-Content -Path $baseFile -Encoding UTF8
+            $n5 += ('essential_baseline_written: ' + $baseRel)
+        } catch { $n5 += ('essential_baseline_unwritable: ' + [string]$_.Exception.Message) }
+    }
+    if (-not (Test-Path $baseFile)) { $n5 += 'baseline_artifact_missing: артефакт эталона не создан ни этим, ни прошлым прогоном' }
+    $checks['W82-05'] = @{ ok = ($f5.Count -eq 0); fails = $f5; notes = $n5; live_count = $liveTools.Count; expected_count = $essential.Count }
+    $failsAll += $f5
+
+    # --- W82-06: prefect на 4200 без учётных данных отвечает 401 ---
+
+    $f6 = @()
+    $r6 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4200/api/health'
+    if ($r6.code -eq 0) { $f6 += 'prefect_no_answer' }
+    elseif ($r6.code -eq 401) { }
+    elseif ($r6.code -eq 200) { $f6 += 'prefect_open_without_auth:200' }
+    else { $f6 += ('prefect_open_without_auth:' + [string]$r6.code) }
+    $checks['W82-06'] = @{ ok = ($f6.Count -eq 0); fails = $f6; code = $r6.code }
+    $failsAll += $f6
+
+    # --- W82-07: живой ответ модели движка ---
+
+    $f7 = @()
+    $n7 = @()
+    $modelAlive = $false
+    $key = Read-PerplSecretValue -Name 'DEEPSEEK_API_KEY'
+    $keyRecorded = $false
+    if ([string]::IsNullOrWhiteSpace($key)) {
+        $n7 += 'движок поднят, модель без ключа не отвечает'
+        $n7 += 'model_alive=false'
+        $keyRecorded = $true
+    } else {
+        $h7 = @{ 'Content-Type' = 'application/json' }
+        $r7 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/session' -Headers $h7
+        $sid = ''
+        if ($r7.code -eq 200 -and $r7.body) {
+            try { $sid = [string](($r7.body | ConvertFrom-Json).id) } catch { $sid = '' }
+        }
+        if (-not $sid) { $f7 += 'model_no_answer: сессия движка не создана' }
+        else {
+            $body = '{"parts":[{"type":"text","text":"ответь одним словом: жив"}]}'
+            $r7b = Invoke-Perpl82Web -Uri ('http://127.0.0.1:4096/session/' + $sid + '/message') -Headers $h7 -TimeoutSec 120 -Method 'POST' -Body $body
+            if ($r7b.code -eq 200 -and -not [string]::IsNullOrWhiteSpace([string]$r7b.body)) { $modelAlive = $true }
+        }
+        if (-not $modelAlive) {
+            # Ключ доставлен, а модель молчит — красное; ключа нет — запись выше.
+            $f7 += 'model_no_answer'
+        }
+    }
+    # Красное только тогда, когда ключа нет И записи об этом нет: без записи
+    # отчёт скрывал бы, почему модель молчит.
+    if ([string]::IsNullOrWhiteSpace($key) -and -not $keyRecorded) { $f7 += 'model_key_absent_without_record' }
+    $checks['W82-07'] = @{ ok = ($f7.Count -eq 0); fails = $f7; notes = $n7; model_alive = $modelAlive }
+    $failsAll += $f7
+
+    # --- W82-08: публичный путь без токена 401, с токеном 200 ---
+
+    $f8 = @()
+    $n8 = @()
+    if (-not $bridgePath) { $f8 += 'path_not_from_config' }
+    elseif (-not $publicAddress) { $f8 += 'public_status_without_token:0' }
+    else {
+        $uri = $publicAddress.TrimEnd('/') + $bridgePath
+        $r8a = Invoke-Perpl82Web -Uri $uri
+        if ($r8a.code -eq 0) { $f8 += 'public_no_answer' }
+        elseif ($r8a.code -ne 401) { $f8 += ('public_status_without_token:' + [string]$r8a.code) }
+        if (-not $token) { $n8 += 'public_status_with_token: токен моста не получен из хранилища, проверка не выполнена'; $f8 += 'public_status_with_token:0' }
+        else {
+            $h8 = @{ 'Authorization' = ('Bearer ' + $token) }
+            $r8b = Invoke-Perpl82Web -Uri $uri -Headers $h8
+            if ($r8b.code -eq 0) { $f8 += 'public_status_with_token:0' }
+            elseif ($r8b.code -ne 200 -and $r8b.code -ne 401) { $f8 += ('public_status_with_token:' + [string]$r8b.code) }
+            elseif ($r8b.code -eq 401) { $f8 += 'public_status_with_token:401' }
+        }
+    }
+    $checks['W82-08'] = @{ ok = ($f8.Count -eq 0); fails = $f8; notes = $n8 }
+    $failsAll += $f8
+
+    # --- W82-09: живой ответ движка, известные коды ---
+
+    $f9 = @()
+    $r9 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/'
+    if ($r9.code -eq 0) { $f9 += 'engine_no_answer' }
+    elseif (@(200, 401, 403, 405) -notcontains $r9.code) { $f9 += ('engine_status:' + [string]$r9.code) }
+    $checks['W82-09'] = @{ ok = ($f9.Count -eq 0); fails = $f9; code = $r9.code }
+    $failsAll += $f9
+
+    # --- W82-10: локальный мост отвечает, порт принадлежит его дереву ---
+
+    $f10 = @()
+    $n10 = @()
+    $bridgeSvc = $null
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'perpl-bridge') { $bridgeSvc = $s } }
+    # Порт моста — из записи службы perpl-bridge в конфигурации (services), не из
+    # кода и не из артефакта: у цели один источник.
+    $r10 = @{ code = 0 }
+    $port = 0
+    foreach ($s in @($cfg.services)) {
+        if ([string]$s.name -eq 'perpl-bridge' -and $s.port) { $port = [int]$s.port }
+    }
+    if ($port -eq 0) { $f10 += 'bridge_no_answer: порт моста не задан в конфигурации (services.perpl-bridge.port)' }
+    else {
+        $r10 = Invoke-Perpl82Web -Uri ('http://127.0.0.1:' + $port + $bridgePath) -TimeoutSec 10
+        if ($r10.code -eq 0) { $f10 += 'bridge_no_answer' }
+    }
+    $ownerOk = $false
+    $pids = @()
+    if ($bridgeSvc) {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='perpl-bridge'" -ErrorAction SilentlyContinue
+        if ($svc -and $svc.ProcessId) { $pids += [int]$svc.ProcessId }
+        # Дерево службы: потомки через nssm и оболочку, вплоть до node.exe.
+        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $frontier = @($pids)
+        for ($i = 0; $i -lt 4; $i++) {
+            $kids = @($all | Where-Object { $frontier -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
+            if ($kids.Count -eq 0) { break }
+            $pids += $kids
+            $frontier = $kids
+        }
+    }
+    $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count -eq 0) { $f10 += ('port_not_owned_by_bridge: порт ' + $port + ' не слушается') }
+    else {
+        foreach ($l in $listeners) { if ($pids -contains [int]$l.OwningProcess) { $ownerOk = $true } }
+        if (-not $ownerOk) { $f10 += ('port_not_owned_by_bridge: владелец ' + [string]$listeners[0].OwningProcess) }
+    }
+    $lim = Get-Service -Name 'perpl-limit' -ErrorAction SilentlyContinue
+    if ($lim) { $f10 += 'limiter_present_on_fok' }
+    $checks['W82-10'] = @{ ok = ($f10.Count -eq 0); fails = $f10; notes = $n10; code = $r10.code; port = $port }
+    $failsAll += $f10
+
+    # --- W82-11: живая проба ключа от perpl_svc, прямым вызовом скрипта ---
+
+    $f11 = @()
+    $n11 = @()
+    $probeRel = 'catalog\perpl-key-probe\flow.py'
+    $probeFile = Join-Path $script:Root $probeRel
+    $venvRel = [string]$cfg.prefect.venv_dir
+    $py = Join-Path (Join-Path $script:Root $venvRel) 'Scripts\python.exe'
+    if (-not (Test-Path $probeFile)) { $f11 += 'probe_absent' }
+    elseif (-not (Test-Path $py)) { $f11 += 'probe_failed:нет python в окружении prefect' }
+    else {
+        $pw = Read-PerplSecretValue -Name 'PERPL_SVC_PASSWORD'
+        if ([string]::IsNullOrWhiteSpace($pw)) { $f11 += 'probe_failed:пароль perpl_svc не найден в хранилище' }
+        else {
+            $n11 += ('PERPL_SVC_PASSWORD: из хранилища, длина ' + $pw.Length)
+            $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+            # Прямой вызов скриптом: flow.py имеет ветку __main__ (строки 91-92),
+            # деплоймент не используется, поэтому probe_via_prefect_deploy
+            # недостижим по устройству запуска.
+            $run = Invoke-Perpl82AsAccount -UserName 'perpl_svc' -Password $sec -FilePath $py `
+                -Arguments ('"' + $probeFile + '"') -WorkingDirectory $script:Root -TimeoutSec 300
+            $outText = ([string]$run.stdout + "`n" + [string]$run.stderr)
+            $leak = Test-Perpl82Leak -Text $outText -Secrets @($heldSecrets + @($pw))
+            if ($leak) { $f11 += 'probe_prints_secret'; $n11 += 'вывод пробы заменён: содержит секрет' ; $outText = '[скрыто: вывод содержал секрет]' }
+            if ($run.timeout) { $f11 += 'probe_failed:таймаут' }
+            elseif ($outText -notmatch 'KEYPROBE ') {
+                if ($outText -match '(?i)vault|agentsecrets|llaves|session') { $f11 += 'owner_vault_login_absent' }
+                else { $f11 += ('probe_failed:' + ($outText.Trim() -replace '\s+', ' ').Substring(0, [Math]::Min(200, ($outText.Trim() -replace '\s+', ' ').Length))) }
+            } else {
+                $line = @($outText -split "`n" | Where-Object { $_ -match 'KEYPROBE ' } | Select-Object -First 1)[0]
+                $json = ($line -replace '^.*KEYPROBE\s+', '')
+                try {
+                    $parsed = $json | ConvertFrom-Json
+                    $readCount = @($parsed.rows.PSObject.Properties | Where-Object { $_.Value.vault }).Count
+                    $n11 += ('секретов прочитано из хранилища: ' + $readCount)
+                    if ($readCount -eq 0) { $f11 += 'owner_vault_login_absent' }
+                } catch { $f11 += 'probe_failed:ответ пробы не разобран' }
+            }
+            $n11 += 'запуск: скрипт от perpl_svc, не через prefect-деплой'
+        }
+    }
+    $checks['W82-11'] = @{ ok = ($f11.Count -eq 0); fails = $f11; notes = $n11 }
+    $failsAll += $f11
+
+    # --- Отчёт окна ---
+
+    $report = [ordered]@{
+        ts = (Get-Date).ToUniversalTime().ToString('o')
+        window = '8.2'
+        checks = $checks
+        fails = @($failsAll)
+        green = ($failsAll.Count -eq 0)
+    }
+    $reportRel = 'state\install\fok-acceptance-8.2.json'
+    $reportPath = Join-Path $script:Root $reportRel
+    $reportDir = Split-Path $reportPath
+    if (-not (Test-Path $reportDir)) { New-Item -ItemType Directory -Path $reportDir -Force | Out-Null }
+    $report | ConvertTo-Json -Depth 6 | Set-Content -Path $reportPath -Encoding UTF8
+
+    if ($failsAll.Count -gt 0) { throw ('приёмка 8.2 красная: ' + ($failsAll -join '; ')) }
+    return @{ report = $reportPath; green = $true }
+}

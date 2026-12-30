@@ -45,6 +45,17 @@
         }
       }
     },
+    "bridge": {
+      "type": "object",
+      "description": "Bridge entry point as the window 8.2 acceptance gate reads it. The path lives here and nowhere else: checks W82-04, W82-05, W82-08 and W82-10 take it from this key, never from code. The bridge port is not repeated here: it is the port of the perpl-bridge service entry, one source of truth.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "MCP endpoint path on the bridge, starting with a slash, for example /mcp"
+        }
+      }
+    },
     "services": {
       "type": "array",
       "minItems": 1,
