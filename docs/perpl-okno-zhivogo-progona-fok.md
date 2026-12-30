@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.21. Дата 2026-12-30. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.22. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -86,15 +86,15 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Учётка установки. Установка идёт не под SYSTEM, а под административной учёткой узла `fok_ai` с паролем: причина разобрана в разделе 3.4, пункт 5. До окна проверяется, что из задания планировщика под этой учёткой запускается процесс с явными учётными данными: безвредное разовое задание `perpl-window-account-probe` получает действие из приложения А (раздел 13), и в его выводе обязана быть строка `ACCOUNT_PROBE ok`. Проверка доказывает две вещи сразу: запуск процесса с явными учётными данными из задания под `fok_ai` работает, и шифрование DPAPI текущего пользователя переживает переход из сессии в задание. Красная проверка — блокер владельцу: под SYSTEM приёмка 8.2 красная по W82-11, и окно в такой конфигурации не проводится. Пароль берётся из хранилища laptop_2, в файлы и вывод не попадает.
 
-Автозапуск VanyaVPN. Перезагрузка FOK в окне (раздел 3.4, пункт 4) проводится только при доказанном автозапуске VanyaVPN без входа пользователя. До окна снимается тип запуска VanyaVPN на FOK и его триггер, факт записывается в журнал окна. Если автозапуск не доказан, тест перезагрузки не проводится, и причина записывается в журнал окна и в доклад: без работающего VPN туннель ngrok после перезагрузки не поднимается, и проверять автозапуск агента не на чем.
+Автозапуск VanyaVPN без входа пользователя не доказан — предоконная проверка Fok_ai 30.12.2026, только чтение. Без входа пользователя поднимается только служба OutlineService с типом запуска Auto и учёткой LocalSystem; сам VanyaVPN.exe с tun2socks и smartdnsblock стартует из ключа HKCU Run, то есть после входа: по таймингу загрузки загрузка 15:33:08, explorer 15:33:45, VanyaVPN 15:33:47. Следствие: тест перезагрузки FOK в окне (раздел 3.4, пункт 4) не проводится, причина — туннель завязан на вход пользователя; запись идёт в журнал окна и в доклад.
 
-Первый резервный путь — RDP 5189. До окна проверяется вход по RDP на FOK и записывается в журнал окна: снаружи открыты 80, 443 и 5189, по 5189 работает RDP. Это первый резерв, когда канал ngrok недоступен; второй и последний — локальная консоль владельца (раздел 3.4).
+Резервный путь доступа — только локальная консоль владельца. Утверждение о RDP 5189 опровергнуто живым замером Fok_ai 30.12.2026: узел 5189 не слушает, проверено двумя независимыми способами, и сам на свой публичный адрес по 5189 не достукивается; слушается 3389 на 0.0.0.0 и ::, но достижимость снаружи не доказана. Внешний замер с laptop_2 доказательным не является и в документе не принимается: VPN-клиент ноутбука принимает TCP на любой порт, контрольные замеры 5188 и 3389 тоже дали True, то есть метод отвечает True всегда. Поэтому RDP записан как неподтверждённый внешним замером, а единственный резерв, когда канал ngrok недоступен, — локальная консоль владельца (раздел 3.4).
 
 Живая сверка площадки 30.12.2026 (Fok_ai, только чтение): служб perpl-* на FOK ноль, свободно около 468 ГиБ — площадка чистая, останавливать перед окном нечего. Машинная переменная NGROK_AUTHTOKEN на узле есть, её хватает временному агенту окна. Учётных данных WinRM в машинных переменных нет, поэтому скрипты окна на них не опираются: исполнитель заходит на узел своей учёткой.
 
 ### 3.4 Канал управления окна и зарезервированный адрес
 
-Состояние на 30.12.2026: живой канал на ЗАРЕЗЕРВИРОВАННОМ АДРЕСЕ держит ручной процесс ngrok владельца, локальный API этого процесса на 127.0.0.1:4040 (история 30.12). Живая сверка Fok_ai 30.12.2026 21:03 МСК: этот процесс — PID 4132, старт 30.12 19:34, исполняемый файл `C:/ngrok-mgmt/ngrok.exe`, и конфиг со значением 4045 этим процессом не используется: на 4045 слушателей нет. Рядом на узле включено one-shot задание perpl-tunnel-mgmt-temp под NT AUTHORITY\SYSTEM: своё ngrok.exe лежит в C:\ngrok-mgmt\ngrok.exe, туннель tcp 127.0.0.1:5985, локальный API на 127.0.0.1:4045, автозапуск при загрузке настроен. Зарезервированного адреса ни команда задания, ни его конфиг не несут: ngrok запускается как tcp 127.0.0.1:5985 без --url, токен подставляется из машинной переменной %NGROK_AUTHTOKEN% (значения в файле нет), конфиг — C:\Windows\Temp\ngrok-mgmt-temp.yml, 50 байт, sha256 1816C6C2C37525914235EF9000CEAEBA22555F1177ED0E62AA8FDF51CB401C8A, внутри только version 3 и agent.web_addr: 127.0.0.1:4045. Поэтому после перезагрузки задание поднимет канал на СЛУЧАЙНОМ адресе с API на 4045, а не на зарезервированном. Лог агента — C:\Windows\Temp\ngrok-mgmt-temp.out, последняя запись 19:30:32. Фактический снимок заданий планировщика FOK от Fok_ai (только чтение) на 30.12.2026: задание perpl-tunnel-mgmt-temp в состоянии Ready (включено), триггер — загрузка системы с задержкой 15 секунд, действие — `cmd.exe /c C:\\Windows\\Temp\\perpl-tunnel-mgmt-temp.cmd`, файл на месте, 352 байта, sha256 01CEB34D768C95613105C269ED7A842B25235956580AE21C8EF29AE3605CBCDE. Задание perpl-ngrok-fok выключено (Disabled): триггер загрузки у него есть, но само задание выключено, а действие — `ngrok.exe tcp 127.0.0.1:5985` без зарезервированного адреса, поэтому канал после перезагрузки оно не поднимет и адреса не держит. Прочих заданий не от Microsoft в корне планировщика нет, есть только Edge Update. Адрес канала читается изнутри FOK запросом к локальному API агента и подтверждается живой пробой; ответ узла на Test-WSMan — ProductVersion "OS: 0.0.0 SP: 0.0 Stack: 3.0".
+Состояние на 30.12.2026: живой канал на ЗАРЕЗЕРВИРОВАННОМ АДРЕСЕ держит ручной процесс ngrok владельца, локальный API этого процесса на 127.0.0.1:4040 (история 30.12). Живая сверка Fok_ai 30.12.2026 21:03 МСК: этот процесс — PID 4132, старт 30.12 19:34, исполняемый файл `C:/ngrok-mgmt/ngrok.exe`, и конфиг со значением 4045 этим процессом не используется: на 4045 слушателей нет. Рядом на узле включено one-shot задание perpl-tunnel-mgmt-temp под NT AUTHORITY\SYSTEM: своё ngrok.exe лежит в C:\ngrok-mgmt\ngrok.exe, туннель tcp 127.0.0.1:5985, локальный API на 127.0.0.1:4045, автозапуск при загрузке настроен. Зарезервированного адреса ни команда задания, ни его конфиг не несут: ngrok запускается как tcp 127.0.0.1:5985 без --url, токен подставляется из машинной переменной %NGROK_AUTHTOKEN% (значения в файле нет), конфиг — C:\Windows\Temp\ngrok-mgmt-temp.yml, 50 байт, sha256 1816C6C2C37525914235EF9000CEAEBA22555F1177ED0E62AA8FDF51CB401C8A, внутри только version 3 и agent.web_addr: 127.0.0.1:4045. Поэтому после перезагрузки задание поднимет канал на СЛУЧАЙНОМ адресе с API на 4045, а не на зарезервированном. Лог агента — C:\Windows\Temp\ngrok-mgmt-temp.out, последняя запись 19:30:32. Фактический снимок заданий планировщика FOK от Fok_ai (только чтение) на 30.12.2026: задание perpl-tunnel-mgmt-temp в состоянии Ready (включено), триггер — загрузка системы с задержкой 15 секунд, действие — `cmd.exe /c C:\\Windows\\Temp\\perpl-tunnel-mgmt-temp.cmd`, файл на месте, 352 байта, sha256 01CEB34D768C95613105C269ED7A842B25235956580AE21C8EF29AE3605CBCDE. Задание perpl-ngrok-fok выключено (Disabled): триггер загрузки у него есть, но само задание выключено, а действие — `ngrok.exe tcp 127.0.0.1:5985` без зарезервированного адреса, поэтому канал после перезагрузки оно не поднимет и адреса не держит. Прочих заданий не от Microsoft в корне планировщика нет, есть только Edge Update. Адрес канала читается изнутри FOK запросом к локальному API агента и подтверждается живой пробой; ответ узла на Test-WSMan — ProductVersion "OS: 0.0.0 SP: 0.0 Stack: 3.0". Живая сверка Fok_ai 30.12.2026 (только чтение) добавила: порт 4046 свободен, служб perpl-* на узле ноль, процесс ngrok один — тот же PID 4132 с локальным API 4040 и туннелем на зарезервированном адресе, соединений 122; каталога C:\ngrok-window на узле нет.
 
 Файла `state\ops\fok-public-endpoint.txt` на FOK на 30.12.2026 нет, это подтвердила живая сверка Fok_ai. Адрес окна живёт на узле в `node.json` и читается из локального API агента; в окне этот файл не создаётся и на него не полагаются. Файл `state\ops\fok-public-endpoint.txt` пишет модуль 11 на шаге 11 как артефакт публичного входа (критерий W82-03), и до этого шага его не существует.
 
@@ -127,6 +127,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 7. После успешной установки вход идёт по ЗАРЕЗЕРВИРОВАННОМУ АДРЕСУ: адрес держит служба управления. Дальше читаются журнал и отчёт приёмки 8.2 (раздел 7). Задание `perpl-tunnel-mgmt-temp` отключается по пункту 4. Задание временного агента, задание `perpl-window-restore`, скрипты и каталог `C:/ngrok-window` НЕ удаляются до конца окна: снятие (шаг 3) и негативные сценарии (шаг 5) идут позже, и страховка канала должна быть на месте. Удаление — последнее действие окна, после финальной установки с зелёной приёмкой.
 8. Откат канала при падении шага 11 и после снятия: стек откатан установщиком, адрес свободен, временного агента поднимает та же проверка живого канала (пункт 6) — скриптом `C:\ngrok-window\perpl-window-restore.ps1`, а в составе задания снятия скриптом `C:\ngrok-window\perpl-window-uninstall.ps1`. Отдельной ветки действий у отката канала нет.
 
+Замки заданий. Установка и снятие держат файлы-замки в каталоге окна: установка — `C:\ngrok-window\window-install.lock`, снятие — `C:\ngrok-window\window-uninstall.lock`. Пока замок на месте, страховка 2:35 ничего не делает: работа идёт, и трогать канал нельзя. Замок несёт момент создания — время файла. Замок, оставшийся после жёсткого падения задания, страховку не блокирует: А.4 считает замок установки устаревшим, если он старше внешнего предела задания установки с запасом в пять минут (2:20 плюс 5 минут, то есть 2:25), а замок снятия — старше своего предела с тем же запасом (1:00 плюс 5 минут, то есть 1:05). Устаревший замок не игнорируется молча: в журнал окна пишется момент замка и причина, затем идёт штатная проверка канала. А.3 и А.5 при старте заменяют оставшийся замок свежим с записью в журнал: замок мог остаться после жёсткого падения, и это не повод не начинать.
+
 Опознание агентов в окне идёт по факту слушающих портов (`netstat`) и пути процесса, а не по конфигам. Живой факт 30.12.2026 это и показал: ручной процесс слушает 4040 при конфиге со значением 4045, то есть конфиг процесса о его порте не говорит.
 
 Перезагрузка до установки безопасна: временный агент поднимается сам заданием `perpl-window-tunnel`, а старое задание до его отключения страхует доступ со своего случайного адреса. Если после перезагрузки не поднялся ни один агент, последний резерв — локальная консоль владельца: другого пути доступа к FOK в этом случае нет, и это записано прямо, чтобы окно не искало обходных путей.
@@ -138,6 +140,10 @@ ngrok и порт 4040. До окна проверяются процессы ng
 Занятый порт 4040. Модуль 11 снимает список туннелей управляющего агента запросом `http://127.0.0.1:4040/api/tunnels` и выбирает из него туннель, у которого `public_url` совпадает с адресом из конфигурации узла (поле `tunnel.tcp_remote_addr` в `node.json`). Первый туннель списка не берётся: при нескольких агентах ngrok на машине это дало бы случайный адрес. Если совпадения нет, шаг останавливается с явной ошибкой и перечнем найденных туннелей, а в `state\\ops\\fok-ngrok-endpoint.txt` ничего не пишется. Поэтому локальный API временного агента окна задан вне 4040-4045: 4040 занят ручным процессом владельца до перехода и службой управления после шага 11, 4045 — старым заданием perpl-tunnel-mgmt-temp, и это запасная защита, при которой чужой туннель на 4040 не совпадёт с зарезервированным адресом и не будет принят за адрес службы. Чужой туннель на 4040 в любом случае означает остановку окна и доклад владельцу.
 
 Проверка канала до старта входит в предусловия 3.3: процессы ngrok с путями и занятость порта 4040.
+
+### 3.5 Риски канала
+
+Ограничение площадки, записанное явно: любая незапланированная перезагрузка FOK оставляет узел без VPN и без любого доступа до входа пользователя, потому что VanyaVPN.exe стартует из ключа HKCU Run, а без VPN туннель ngrok не поднимается. Ни RDP, ни внешний замер этот разрыв не закрывают: RDP внешним замером не подтверждён, а единственный доказанный резерв — локальная консоль владельца. Из того же следует, что перезагрузка FOK в окне не проводится: тест автозапуска агента без входа пользователя на этой площадке невыполним.
 
 ## 4. Шаг 1. Пакет из main без пересборки
 
@@ -172,13 +178,17 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Действие: установку запускает задание `perpl-window-install` под административной учёткой `fok_ai` (раздел 3.4, пункт 5) скриптом `C:/ngrok-window/perpl-window-install.ps1`, который зовёт запускатор `run-bootstrap.cmd -ConfigPath C:/Perpl_onprem/config/node.json` из каталога `C:/ngrok-window/bootstrap`. Руками из сессии установка не запускается: сессия идёт через канал, который на время установки снят. Запускатор передаёт аргументы загрузчику строкой `%*` и зовёт его с `-NoProfile`, в пакет он не входит, потому что пакет звал бы файл, доступный только из репозитория; корень по умолчанию `C:/Perpl_onprem` и попадают только в хранилище узла `state\secrets` в формате DPAPI, в файлы конфигурации значения не пишутся. Состав пакета для чистой установки полон: в нём есть пример параметров ограничителя `config\limit-params.example.json` и связка из восьми файлов `tools`, которые требуют модули установщика. Без них установка на чистой машине не проходит, поэтому состав проверяется в окне: основание — находка архитектора 30.12.2026 и правка в PR #32. Параметр `-ConfigPath` обязателен: без него установщик берёт `config\\example.json` из распаковки, поля `tunnel.tcp_remote_addr` там нет, и модуль 11 падает на `provisioning fault` — это блокер P4E 1.
 
-Откуда берутся три файла, которых нет в пакете. Запускатор `run-bootstrap.cmd` и загрузчик `bootstrap-fok.ps1` в пакет не входят и на FOK до окна отсутствуют. Место на узле: `C:/ngrok-window/bootstrap/run-bootstrap.cmd` 92 байта, sha256 5C418F089CE73C18585A2823743BBFB6339D2DBAEAA76015A2A3ECFE8F447CD7, и `C:/ngrok-window/bootstrap/bootstrap-fok.ps1` 12873 байта, sha256 0840530084CDF26C8EA9B4EE28A8BB2DA99AAAE4CBCD7E2537D3C804FCDE34B8; оба доставляются с laptop_2 из main репозитория при подготовке окна. Третий файл — валидатор конфигурации: источник `tools/validate-fok-config.ps1` в main, 1559 байт, sha256 C1C01335C6A61934085EF7E7F6D52E3B7DA50CA2B9D711AE0440A80EED8DC7EE, доставляется тем же порядком в `C:/ngrok-window/tools/validate-fok-config.ps1`. Отпечатки сняты с main на момент версии 1.5.21; в окне они сверяются заново на узле через `Get-FileHash -Algorithm SHA256` по доставленным копиям, и расхождение — стоп с докладом: доставлен не тот файл.
+Откуда берутся три файла, которых нет в пакете. Запускатор `run-bootstrap.cmd` и загрузчик `bootstrap-fok.ps1` в пакет не входят и на FOK до окна отсутствуют. Место на узле: `C:/ngrok-window/bootstrap/run-bootstrap.cmd` 92 байта, sha256 5C418F089CE73C18585A2823743BBFB6339D2DBAEAA76015A2A3ECFE8F447CD7, и `C:/ngrok-window/bootstrap/bootstrap-fok.ps1` 12873 байта, sha256 0840530084CDF26C8EA9B4EE28A8BB2DA99AAAE4CBCD7E2537D3C804FCDE34B8; оба доставляются с laptop_2 из main репозитория при подготовке окна. Третий файл — валидатор конфигурации: источник `tools/validate-fok-config.ps1` в main, 1559 байт, sha256 C1C01335C6A61934085EF7E7F6D52E3B7DA50CA2B9D711AE0440A80EED8DC7EE, доставляется тем же порядком в `C:/ngrok-window/tools/validate-fok-config.ps1`. Одного этого файла мало: валидатору нужны ещё два, раскладка ниже. Отпечатки сняты с main на момент версии 1.5.21; в окне они сверяются заново на узле через `Get-FileHash -Algorithm SHA256` по доставленным копиям, и расхождение — стоп с докладом: доставлен не тот файл.
+
+Раскладка валидатора. Валидатор `tools/validate-fok-config.ps1` не работает сам по себе: он считает корень репозитория как два уровня вверх от собственного пути и берёт оттуда `config/schema.json` и `installer/fok/config-validate.ps1`, а на отсутствие второго отвечает кодом 2 со строкой `CHECK lib=absent`. Поэтому на узел доставляются три файла с сохранением относительных путей, иначе валидатор ищет их не там: `C:\ngrok-window\tools\validate-fok-config.ps1` 1559 байт, sha256 `C1C01335C6A61934085EF7E7F6D52E3B7DA50CA2B9D711AE0440A80EED8DC7EE`; `C:\ngrok-window\config\schema.json` 12548 байт, sha256 `0240E9E7466033E73590AC6DBFFC850BAB88C25AF5CC7B5341714601893B1033`; `C:\ngrok-window\installer\fok\config-validate.ps1` 13208 байт, sha256 `6AB4A082235A0AFDCB0300D498D229A41D843E75727B56787015F869C8EC23F3`. Фактическая раскладка на узле повторяет репозиторий: корень `C:\ngrok-window`, в нём `tools\validate-fok-config.ps1`, `config\schema.json` и `installer\fok\config-validate.ps1`; корень, который валидатор вычисляет сам, равен `C:\ngrok-window`, и оба относительных пути сходятся. Отпечаток валидатора снят с main, отпечатки схемы и правил сняты с пакета `dist/fok-installer-20261230203344.zip` по записям `config/schema.json` с источником `config/schema.json` и `config-validate.ps1` с источником `installer/fok/config-validate.ps1`; в окне все три сверяются на узле через `Get-FileHash -Algorithm SHA256` до запуска, расхождение — стоп с докладом.
+
+Доставка снятия. Снятие идёт скриптом `C:\ngrok-window\bootstrap\uninstall-fok.ps1`, и рядом с ним обязан лежать `C:\ngrok-window\bootstrap\common.psm1` той же ревизии: `uninstall-fok.ps1` импортирует модуль из своего каталога и останавливает службы через `Stop-PerplService` из него, без модуля скрипт не стартует. Оба файла входят в пакет, отпечатки сняты с записей `files.json` пакета `dist/fok-installer-20261230203344.zip`, собранного из `source_commit` `b57f0284e26e9af6d85ac742a1796e851e954419`: `uninstall-fok.ps1` 22216 байт, sha256 `FD8BAC525C3D66FEBCAD90D612B83F5935A11600590C1B2C7717994711BD5AA4`, источник `installer/fok/uninstall-fok.ps1`; `common.psm1` 62358 байт, sha256 `8C24143ABFB603D42CC1FB06D7FF76D10C0BC36522F5FD0E335F14F3DD79B6BF`, источник `installer/fok/common.psm1`. Модуль ничего не подгружает: в нём нет ни одного `Import-Module` и ни одного подключения внешнего скрипта через точку, он самодостаточен и требует только PowerShell 5.1 и системных программ `nssm.exe`, `taskkill`, `sc.exe`, поэтому рядом нужны ровно два файла. В окне оба отпечатка сверяются на узле через `Get-FileHash -Algorithm SHA256` до старта снятия, расхождение — стоп с докладом; проверка наличия модуля и `Stop-PerplService` в А.5 стоит отдельно и раньше запуска.
 
 Предусловия команды шага 2, все четыре обязательны:
 
 1. Файл `C:\\Perpl_onprem\\config\\node.json` существует.
 2. Это полная копия образца конфигурации узла с заполненными значениями, а не сам `config\\example.json`: путь, переданный в `-ConfigPath`, оканчивается на `node.json`.
-3. Файл проходит валидатор конфигурации: `powershell -ExecutionPolicy Bypass -File tools\\validate-fok-config.ps1 -Config C:\\Perpl_onprem\\config\\node.json` даёт код 0.
+3. Файл проходит валидатор конфигурации: `powershell -ExecutionPolicy Bypass -File C:\\ngrok-window\\tools\\validate-fok-config.ps1 -Config C:\\Perpl_onprem\\config\\node.json` даёт код 0.
 4. Поле `tunnel.tcp_remote_addr` заполнено зарезервированным адресом в виде host:port; пустое поле модуль 11 отвергает ошибкой точки подготовки.
 
 Признак успеха складывается из пяти фактов, все обязательны:
@@ -254,6 +264,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Что означает красное и куда смотреть: по каждому критерию запись в отчёте несёт код и причину, а разбор идёт по журналу шага `acceptance-82` и журналу модуля, который создаёт проверяемое: службы — 08-prefect, 09-engine, 09-bridge, 09-limit, 10-watchdogs, 11-tunnel; публичный вход и токен — 11-tunnel и 09-bridge; хранилище и ключ модели — 06-agentsecrets и 07-secrets; каталог и проба ключа — 12-catalog. Критерий W82-07 с `model_alive=false` красным не является, но означает, что движок поднят без ключа модели, и это отдельная строка доклада. Критерий W82-11 сверен с кодом: модуль приёмки сам запускает пробу от учётки `perpl_svc` через `ProcessStartInfo` с `UserName`/`Password` (`installer/fok/modules/91-acceptance-82.ps1:112`, вызов на `:629`) и считает секреты, прочитанные из хранилища (счётчик `vault:true`); если счётчик равен нулю, критерий красный по коду `owner_vault_login_absent` (`:656`, тест `tests/test_acceptance_82.py:169`). Отсюда одно истинное требование: на время приёмки 8.2 вход владельца в хранилище должен быть выполнен, а оператор не вводит ничего — пробу запускает модуль, вход нужен хранилищу, а не оператору. Требование к окну: вход владельца в хранилище выполняется до старта установки шага 2. Если вход в окне невозможен, критерий W82-11 помечается после-оконной проверкой: красный по нему разбирается отдельно от красных окна, остальные двенадцать критериев читаются как обычно. Противоречия с условием «оператор по ходу окна ничего не вводит» нет: владелец и оператор — разные роли, и вход владельца в хранилище вводом оператора не является.
 
+Решение по входу в хранилище — решение архитектора по поручению владельца, 30.12.2026, вариант 1. Первый прогон установки засчитывается с кодом 3 только при ровно одном красном критерии W82-11 с причиной `owner_vault_login_absent` и при отсутствии других красных; второй красный или красный W82-11 с другой причиной — обычный красный результат, а не зачтённый. Предоконная проверка на копии обязательна: до окна тот же сценарий приёмки прогоняется на копии, чтобы красное по W82-11 было ожидаемым и единственным, а не выяснялось в окне. После входа владельца в хранилище приёмка перезапускается повторным запуском загрузчика и обязана дать тринадцать зелёных критериев; меньше тринадцати — красный результат. Сохранёнными учётными данными владельца из хранилища вход не выполняется, пока владелец не скажет прямо: до этого момента такие данные не используются. Если для приёмки хватает секрета, созданного самой установкой, вопрос входа снимается и отдельных действий не требует. Иначе окно заканчивается установкой с кодом 3 и одним входом владельца, и в докладе стоит строка «осталось владельцу: один вход в хранилище». Кодовые факты по этому решению — в докладе окна: где считается счётчик `vault:true`, где ставится причина `owner_vault_login_absent` и как повторный запуск загрузчика обходит уже зелёные шаги.
+
 Живая проверка W82-08 независимым аудитором. Решением владельца от 30.12.2026 в окно вписана живая проверка публичного пути с настоящим токеном моста: её выполняет независимый аудитор после шага туннеля и поднятия моста, до закрытия окна. Условие владельца — оператор по ходу окна ничего не вводит: токен проверка берёт сама из машинной переменной `MCP_BEARER` либо из хранилища узла, значение не печатается. Аудитору передаются только коды ответов. Успех — код 200 получен на публичном пути с токеном при 401 без токена. Этой проверкой закрывается последний непроверенный пункт находки 2.3 аудита.
 
 Откат: красная приёмка 8.2 не откатывает шаг — стек остаётся на месте, установщик завершается кодом 3 с сообщением `Приёмка красная, стек оставлен без отката`. Решение по красным записям принимает владелец, полное снятие установки делается шагом 3, ручное удаление служб и каталогов не применяется.
@@ -319,7 +331,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 9. Финальная установка: после негативных сценариев шаг 2 выполнен на FOK ещё раз заданием `perpl-window-install`, приёмка 8.2 зелёная, стек стоит и работает; продукт в конце окна остаётся установленным.
 10. Учётка установки: все прогоны шага 2 шли под административной учёткой `fok_ai` с паролем из хранилища laptop_2, под SYSTEM не было ни одного прогона, безвредная проверка `ACCOUNT_PROBE ok` получена до окна (раздел 3.3), значения пароля нет ни в файлах, ни в выводе.
 11. Страховка канала: и в задании установки, и в задании 2:35 решение принималось по живому каналу — служба `perpl-ngrok-fok` работает и API 4040 показывает зарезервированный адрес, — а не по журналу; записи обеих проверок из `C:/ngrok-window/window.log` приложены к докладу.
-12. Порядок окна соблюдён: отчёт приёмки 8.2 прочитан до снятия, критерий W82-11 при невозможности входа владельца в хранилище помечен после-оконной проверкой, снятие шло автономным заданием, и канал после него поднят проверкой живого канала.
+12. Порядок окна соблюдён: отчёт приёмки 8.2 прочитан до снятия, критерий W82-11 разобран по решению по входу в хранилище: первый прогон с кодом 3 только при ровно одном красном W82-11 с `owner_vault_login_absent`, после входа владельца приёмка перезапущена повторным запуском загрузчика, снятие шло автономным заданием, и канал после него поднят проверкой живого канала.
 
 Частичный результат окном не закрывается: каждый шаг либо подтверждён, либо доложен как невыполненный с причиной и владельцем решения.
 
@@ -345,6 +357,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 Модулей установки восемнадцать, шаг ограничителя `modules\09-limit.ps1` идёт после моста. Регистрация развёртываний — второй шаг внутри `modules\08-prefect.ps1`, отдельного модуля нет: пул `perpl-process` до старта воркера, пятнадцать развёртываний и девять расписаний из манифеста `prefect.yaml`, ожидаемое множество из манифеста, откат только добавленного шагом. Снятие установки убирает `prefect.yaml` из корня, фиксированный список путей вырос до двадцати пяти. Критериев приёмки тринадцать: к одиннадцати добавились W82-12 и W82-13.
 
 ## 12. История
+
+1.5.22 — 2026-12-31 — правки по заказу архитектора и по решению по входу в хранилище. Замки заданий: установка и снятие держат файлы-замки в каталоге окна, А.4 считает замок установки устаревшим после 2:20 плюс 5 минут, замок снятия — после 1:00 плюс 5 минут, устаревший замок пишется в журнал с моментом создания и причиной и страховку не блокирует, А.3 и А.5 заменяют оставшийся замок свежим с записью в журнал. Доставка снятия: рядом с `uninstall-fok.ps1` в `C:/ngrok-window/bootstrap` доставляется `common.psm1` той же ревизии, отпечатки обоих файлов сняты с `files.json` пакета, по коду подтверждено, что модуль ничего не подгружает. Валидатор: три файла с сохранением относительных путей и полными путями на узле, в предусловии 3 полный путь вызова. Проба учётки переписана по рецепту P4E: временная локальная учётка `perpl_probe`, обычный пользователь, случайный пароль только в памяти, `whoami`, удаление учётки и профиля в finally, успех `ACCOUNT_PROBE ok`. Решение по входу в хранилище вписано как решение архитектора по поручению владельца 30.12.2026, вариант 1. Предоконные факты площадки внесены в раздел 3.3, добавлен раздел 3.5 «Риски канала». Добавлен раздел А.9 с полными командами регистрации пяти заданий и раздел А.10 с набором сухого прогона.
 
 1.5.21 — 2026-12-30 — правки по вердикту P4E и по заказу архитектора. Установка больше не идёт под SYSTEM: задание `perpl-window-install` регистрируется под административной учёткой узла `fok_ai` с паролем из хранилища laptop_2, RunLevel Highest, без S4U, потому что проба W82-11 запускает процесс через `ProcessStartInfo` с `UserName`/`Password` (`91-acceptance-82.ps1:112`, вызов `:629`), а из LocalSystem это `CreateProcessWithLogonW` не работает, и секреты DPAPI текущего пользователя (`07-secrets.ps1:63`) под SYSTEM недоступны; до окна безвредное задание доказывает запуск процесса с явными учётными данными и переход DPAPI из сессии в задание. Страховка возврата доступа переведена с журнала на живой канал: служба `perpl-ngrok-fok` работает и API 4040 показывает зарезервированный адрес — действий нет, иначе служба останавливается и поднимается временный агент; та же проверка выполняется в конце задания установки, потому что при коде 3 `throw` уходит раньше записи `install-fok.complete` (`install-fok.ps1:308-314` против `:333`), а при таймауте `taskkill` идёт без отката; срок 2:35 остаётся второй страховкой. Временный агент, его задания и `C:/ngrok-window` живут до конца всего окна, снятие идёт автономным заданием и после него канал поднимает та же проверка; переход канала получил ожидание, пять попыток занять адрес, проверку API 4046 и возврат прежнего агента на том же адресе. Порядок окна изменён: установка, отчёт 8.2, W82-08, пробы 7.1, проверка 8.1, снятие, негативные сценарии, финальная установка с зелёной приёмкой — потому что снятие удаляет `state/install` вместе с отчётом. Перезагрузка проводится только при доказанном автозапуске VanyaVPN без входа пользователя, RDP 5189 записан первым резервным путём, остановка агента и запуск установки сведены в одно задание. Записаны точные места на узле и отпечатки трёх файлов, которых нет в пакете: `run-bootstrap.cmd` 92 байта, `bootstrap-fok.ps1` 12873 байта, `tools/validate-fok-config.ps1` 1559 байт. Требование чистого корня получило исключение для `config/node.json`, устаревшая строка про пересборку шага 1 убрана. Противоречие W82-11 снято сверкой с кодом: вход владельца в хранилище нужен на время приёмки, оператор при этом ничего не вводит, а при невозможности входа критерий помечается после-оконной проверкой. Добавлено приложение А с полными текстами временных скриптов окна.
 
@@ -398,11 +412,40 @@ $script:AgentCfg = Join-Path $script:WindowDir 'agent.yml'
 $script:PrevExe = 'C:\ngrok-mgmt\ngrok.exe'
 $script:PrevCfg = Join-Path $script:WindowDir 'agent-4040.yml'
 $script:WindowLog = Join-Path $script:WindowDir 'window.log'
+$script:InstallLock = Join-Path $script:WindowDir 'window-install.lock'
+$script:UninstallLock = Join-Path $script:WindowDir 'window-uninstall.lock'
+# A lock left after a hard crash must not block the window: the stale limits are the outer limits
+# of the tasks plus a 5 minute margin. Install: 2:20 + 5 min. Uninstall: 1:00 + 5 min.
+$script:InstallLockStaleSec = 8700
+$script:UninstallLockStaleSec = 3900
 
 function Say([string]$Message) {
     $line = 'WINDOW ' + (Get-Date).ToString('s') + ' ' + $Message
     Add-Content -LiteralPath $script:WindowLog -Value $line
     Write-Output $line
+}
+
+# The lock file carries the moment of creation in its own timestamp.
+function Get-LockAgeSec([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return -1 }
+    $item = Get-Item -LiteralPath $Path
+    return [int]((Get-Date) - $item.LastWriteTime).TotalSeconds
+}
+
+# Set-ActionLock replaces a remaining lock with a fresh one and writes the moment of the previous
+# lock and the reason to the journal: a lock left after a hard crash is no reason not to start.
+function Set-ActionLock([string]$Path, [int]$StaleSec) {
+    $age = Get-LockAgeSec -Path $Path
+    if ($age -ge 0) {
+        $created = (Get-Item -LiteralPath $Path).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+        if ($age -ge $StaleSec) {
+            Say ('lock: ' + $Path + ' created ' + $created + ', age ' + [string]$age + ' s, older than the task limit with the margin, left after a hard crash, replaced with a fresh one')
+        } else {
+            Say ('lock: ' + $Path + ' created ' + $created + ', age ' + [string]$age + ' s, replaced with a fresh one at start')
+        }
+    }
+    New-Item -ItemType File -Path $Path -Force | Out-Null
+    Say ('lock: ' + $Path + ' created')
 }
 
 function Get-WindowAddr {
@@ -427,15 +470,15 @@ function Test-AgentApi([int]$Port, [string]$Addr) {
 
 function Wait-AgentStopped([string]$ExePath, [int]$Seconds) {
     for ($i = 0; $i -lt $Seconds; $i++) {
-        if ((Get-AgentProcess -ExePath $ExePath).Count -eq 0) { return $true }
+        if (@(Get-AgentProcess -ExePath $ExePath).Count -eq 0) { return $true }
         Start-Sleep -Seconds 1
     }
-    return ((Get-AgentProcess -ExePath $ExePath).Count -eq 0)
+    return (@(Get-AgentProcess -ExePath $ExePath).Count -eq 0)
 }
 
 function Start-WindowAgent {
     $addr = Get-WindowAddr
-    if ((Get-AgentProcess -ExePath $script:AgentExe).Count -gt 0) { Say 'window agent already running'; return }
+    if (@(Get-AgentProcess -ExePath $script:AgentExe).Count -gt 0) { Say 'window agent already running'; return }
     $argv = @('--config', $script:AgentCfg, 'tcp', '127.0.0.1:5985', '--url', $addr)
     Start-Process -FilePath $script:AgentExe -ArgumentList $argv -WindowStyle Hidden
     for ($i = 0; $i -lt 30; $i++) {
@@ -446,21 +489,27 @@ function Start-WindowAgent {
 }
 
 function Stop-WindowAgent {
-    foreach ($p in (Get-AgentProcess -ExePath $script:AgentExe)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($p in @(Get-AgentProcess -ExePath $script:AgentExe)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     if (-not (Wait-AgentStopped -ExePath $script:AgentExe -Seconds 30)) { throw 'window agent process did not exit in 30 s' }
     Say 'window agent stopped'
 }
 
 function Start-PrevAgent {
+    param([int]$Attempts = 5, [int]$PauseSec = 10)
     $addr = Get-WindowAddr
     if (-not (Test-Path -LiteralPath $script:PrevExe)) { throw ('previous agent binary not found: ' + $script:PrevExe) }
     $argv = @('--config', $script:PrevCfg, 'tcp', '127.0.0.1:5985', '--url', $addr)
-    Start-Process -FilePath $script:PrevExe -ArgumentList $argv -WindowStyle Hidden
-    for ($i = 0; $i -lt 30; $i++) {
-        if (Test-AgentApi -Port 4040 -Addr $addr) { Say 'previous agent returned on the same address'; return }
-        Start-Sleep -Seconds 2
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try { Stop-WindowAgent } catch { Say ('return: window agent stop failed, attempt ' + $i + ': ' + $_.Exception.Message) }
+        Start-Process -FilePath $script:PrevExe -ArgumentList $argv -WindowStyle Hidden
+        for ($w = 0; $w -lt 30; $w++) {
+            if (Test-AgentApi -Port 4040 -Addr $addr) { Say ('previous agent returned on the same address, attempt ' + $i); return }
+            Start-Sleep -Seconds 2
+        }
+        Say ('return: attempt ' + $i + ' did not bring the previous agent up')
+        Start-Sleep -Seconds $PauseSec
     }
-    throw 'previous agent did not return on the same address in 60 s'
+    throw 'previous agent did not return on the same address'
 }
 
 function Test-LiveChannel {
@@ -471,13 +520,42 @@ function Test-LiveChannel {
 }
 
 function Repair-Channel {
+    param([int]$Attempts = 5, [int]$PauseSec = 10)
+    $addr = Get-WindowAddr
     if (Test-LiveChannel) { Say 'channel alive: service perpl-ngrok-fok holds the reserved address, no action'; return }
     $svc = Get-Service -Name 'perpl-ngrok-fok' -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -eq 'Running') {
+    if ($svc -and $svc.Status -ne 'Stopped') {
         Stop-Service -Name 'perpl-ngrok-fok' -Force
-        Say 'service perpl-ngrok-fok stopped: it does not hold the reserved address'
+        Say ('service perpl-ngrok-fok stopped from state ' + [string]$svc.Status + ': it does not hold the reserved address')
     }
-    Start-WindowAgent
+    $wd = Get-Service -Name 'perpl-watchdog-fok' -ErrorAction SilentlyContinue
+    $wdWasRunning = $false
+    if ($wd -and $wd.Status -eq 'Running') {
+        $wdWasRunning = $true
+        Stop-Service -Name 'perpl-watchdog-fok' -Force
+        Say 'watchdog perpl-watchdog-fok stopped for the repair: it restarts the tunnel'
+    }
+    try {
+        for ($i = 1; $i -le $Attempts; $i++) {
+            try { Stop-WindowAgent } catch { Say ('repair: window agent stop failed, attempt ' + $i + ': ' + $_.Exception.Message) }
+            try {
+                Start-WindowAgent
+                if (Test-AgentApi -Port 4046 -Addr $addr) { Say ('repair: window agent holds the reserved address, attempt ' + $i); return }
+                Say ('repair: attempt ' + $i + ' brought no tunnel on the reserved address')
+            } catch { Say ('repair: attempt ' + $i + ' failed: ' + $_.Exception.Message) }
+            Start-Sleep -Seconds $PauseSec
+        }
+        throw 'repair: the window agent did not take the reserved address'
+    } finally {
+        if ($wdWasRunning) {
+            Start-Service -Name 'perpl-watchdog-fok'
+            Say 'watchdog perpl-watchdog-fok started again after the repair'
+        } elseif ($wd) {
+            Say ('watchdog perpl-watchdog-fok left as it was: ' + [string]$wd.Status)
+        } else {
+            Say 'watchdog perpl-watchdog-fok is absent on the node'
+        }
+    }
 }
 ```
 
@@ -492,7 +570,7 @@ function Repair-Channel {
 param([int]$Attempts = 5, [int]$PauseSec = 10)
 . 'C:\ngrok-window\perpl-window-lib.ps1'
 $addr = Get-WindowAddr
-$prev = Get-AgentProcess -ExePath 'C:\ngrok-mgmt\ngrok.exe'
+$prev = @(Get-AgentProcess -ExePath 'C:\ngrok-mgmt\ngrok.exe')
 Say ('move: previous agents found ' + $prev.Count)
 foreach ($p in $prev) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 if (-not (Wait-AgentStopped -ExePath 'C:\ngrok-mgmt\ngrok.exe' -Seconds 30)) { throw 'previous agent did not exit in 30 s' }
@@ -500,6 +578,9 @@ Say 'move: previous agent stopped, waiting for the address to become free'
 Start-Sleep -Seconds 15
 $ok = $false
 for ($i = 1; $i -le $Attempts; $i++) {
+    try {
+        Stop-WindowAgent
+    } catch { Say ('move: window agent stop failed, attempt ' + $i + ': ' + $_.Exception.Message) }
     try {
         Start-WindowAgent
         if (Test-AgentApi -Port 4046 -Addr $addr) { $ok = $true; Say ('move: window agent took the address, attempt ' + $i); break }
@@ -516,33 +597,46 @@ Say 'move: channel moved, the same address serves'
 
 ### А.3 perpl-window-install.ps1
 
-Установка одним заданием: остановка временного агента, ожидание освобождения адреса, запуск загрузчика с выводом в файл, таймаут 2 часа и проверка живого канала сразу по окончании.
+Установка одним заданием: остановка временного агента, ожидание освобождения адреса, запуск загрузчика с выводом в файл, внешний предел 2:20 и проверка живого канала в finally — она идёт при успехе, при ошибке и при таймауте одинаково.
 
 ```powershell
 #requires -Version 5.1
 # perpl-window-install.ps1 - action of the task perpl-window-install, runs as the node admin account.
 # Stop of the window agent, wait, install and the live channel check live in one task on purpose.
+# The channel repair sits in finally: it runs on success, on failure and on timeout alike.
 . 'C:\ngrok-window\perpl-window-lib.ps1'
 $addr = Get-WindowAddr
 $cmd = 'C:\ngrok-window\bootstrap\run-bootstrap.cmd'
 $out = 'C:\ngrok-window\bootstrap-out.log'
 if (-not (Test-Path -LiteralPath $cmd)) { throw ('bootstrap launcher not found: ' + $cmd) }
-Say ('install: starting as ' + [string]$env:USERNAME)
-Stop-WindowAgent
-for ($i = 0; $i -lt 30; $i++) {
-    if (-not (Test-AgentApi -Port 4046 -Addr $addr)) { break }
-    Start-Sleep -Seconds 2
+# 2:20 is the outer limit of the installation: the inner limit of the bootstrap equals it and
+# covers everything except the download, so the outer limit cannot be shorter than the inner one.
+$limitSec = 8400
+$repairError = $null
+Set-ActionLock -Path $script:InstallLock -StaleSec $script:InstallLockStaleSec
+try {
+    Say ('install: starting as ' + [string]$env:USERNAME)
+    Stop-WindowAgent
+    for ($i = 0; $i -lt 30; $i++) {
+        if (-not (Test-AgentApi -Port 4046 -Addr $addr)) { break }
+        Start-Sleep -Seconds 2
+    }
+    Say 'install: window agent stopped, reserved address released'
+    $proc = Start-Process -FilePath $cmd -ArgumentList @('-ConfigPath', 'C:\Perpl_onprem\config\node.json') -RedirectStandardOutput $out -RedirectStandardError ($out + '.err') -PassThru -NoNewWindow
+    # PS 5.1 returns an empty ExitCode when the handle is not cached before the wait.
+    $null = $proc.Handle
+    if (-not $proc.WaitForExit($limitSec * 1000)) {
+        Say ('install: bootstrap did not finish in ' + [string]($limitSec / 60) + ' minutes, killing the process tree')
+        & taskkill.exe /T /F /PID $proc.Id | Out-Null
+        Say 'install: timeout, exit code unknown'
+    } else {
+        Say ('install: bootstrap exit=' + $proc.ExitCode)
+    }
+} finally {
+    Remove-Item -LiteralPath $script:InstallLock -Force -ErrorAction SilentlyContinue
+    try { Repair-Channel } catch { $repairError = $_.Exception.Message; Say ('install: channel repair failed: ' + $repairError) }
 }
-Say 'install: window agent stopped, reserved address released'
-$proc = Start-Process -FilePath $cmd -ArgumentList @('-ConfigPath', 'C:\Perpl_onprem\config\node.json') -RedirectStandardOutput $out -RedirectStandardError ($out + '.err') -PassThru -NoNewWindow
-if (-not $proc.WaitForExit(7200 * 1000)) {
-    Say 'install: bootstrap did not finish in 2 hours, killing the process tree'
-    & taskkill.exe /T /F /PID $proc.Id | Out-Null
-    Say 'install: timeout, exit code unknown'
-} else {
-    Say ('install: bootstrap exit=' + $proc.ExitCode)
-}
-Repair-Channel
+if ($repairError) { throw ('install finished, channel repair failed: ' + $repairError) }
 Say 'install: done'
 ```
 
@@ -553,7 +647,23 @@ Say 'install: done'
 ```powershell
 #requires -Version 5.1
 # perpl-window-restore.ps1 - the 2:35 insurance. Decides by the live channel, never by the journal.
+# While a fresh lock is in place, this script does nothing: the installation or the uninstall runs.
 . 'C:\ngrok-window\perpl-window-lib.ps1'
+# A lock left after a hard crash must not block the 2:35 insurance: a lock older than the task
+# limit with a 5 minute margin is stale, the journal gets its moment and the reason, and the live
+# channel check goes on. A fresh lock means the work is running: no action.
+foreach ($pair in @(@($script:InstallLock, $script:InstallLockStaleSec), @($script:UninstallLock, $script:UninstallLockStaleSec))) {
+    $lock = [string]$pair[0]
+    $staleSec = [int]$pair[1]
+    if (-not (Test-Path -LiteralPath $lock)) { continue }
+    $age = Get-LockAgeSec -Path $lock
+    $created = (Get-Item -LiteralPath $lock).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')
+    if ($age -lt $staleSec) {
+        Say ('restore: ' + $lock + ' created ' + $created + ', age ' + [string]$age + ' s, installation or uninstall is running, no action')
+        exit 0
+    }
+    Say ('restore: ' + $lock + ' created ' + $created + ', age ' + [string]$age + ' s, older than the task limit with the margin, stale after a hard crash, ignored, the live channel check goes on')
+}
 Say 'restore: live channel check'
 Repair-Channel
 Say 'restore: check finished'
@@ -569,18 +679,34 @@ Say 'restore: check finished'
 # Uninstall removes the stack services, so the channel dies; the live channel check restores it afterwards.
 . 'C:\ngrok-window\perpl-window-lib.ps1'
 $script = 'C:\ngrok-window\bootstrap\uninstall-fok.ps1'
+$module = 'C:\ngrok-window\bootstrap\common.psm1'
 $out = 'C:\ngrok-window\uninstall-out.log'
 if (-not (Test-Path -LiteralPath $script)) { throw ('uninstall script not found: ' + $script) }
-Say ('uninstall: starting as ' + [string]$env:USERNAME)
-$proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) -RedirectStandardOutput $out -RedirectStandardError ($out + '.err') -PassThru -NoNewWindow
-if (-not $proc.WaitForExit(3600 * 1000)) {
-    Say 'uninstall: did not finish in 1 hour, killing the process tree'
-    & taskkill.exe /T /F /PID $proc.Id | Out-Null
-    Say 'uninstall: timeout, exit code unknown'
-} else {
-    Say ('uninstall: exit=' + $proc.ExitCode)
+# uninstall-fok.ps1 imports common.psm1 from its own directory and stops services through
+# Stop-PerplService: without the module next to it the script cannot even start.
+if (-not (Test-Path -LiteralPath $module)) { throw ('common.psm1 not delivered next to the uninstall script: ' + $module) }
+Import-Module -Name $module -Force
+if (-not (Get-Command -Name 'Stop-PerplService' -ErrorAction SilentlyContinue)) { throw 'Stop-PerplService is absent in the delivered common.psm1' }
+Say 'uninstall: common.psm1 imported, Stop-PerplService is present'
+$repairError = $null
+Set-ActionLock -Path $script:UninstallLock -StaleSec $script:UninstallLockStaleSec
+try {
+    Say ('uninstall: starting as ' + [string]$env:USERNAME)
+    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) -RedirectStandardOutput $out -RedirectStandardError ($out + '.err') -PassThru -NoNewWindow
+    # PS 5.1 returns an empty ExitCode when the handle is not cached before the wait.
+    $null = $proc.Handle
+    if (-not $proc.WaitForExit(3600 * 1000)) {
+        Say 'uninstall: did not finish in 1 hour, killing the process tree'
+        & taskkill.exe /T /F /PID $proc.Id | Out-Null
+        Say 'uninstall: timeout, exit code unknown'
+    } else {
+        Say ('uninstall: exit=' + $proc.ExitCode)
+    }
+} finally {
+    Remove-Item -LiteralPath $script:UninstallLock -Force -ErrorAction SilentlyContinue
+    try { Repair-Channel } catch { $repairError = $_.Exception.Message; Say ('uninstall: channel repair failed: ' + $repairError) }
 }
-Repair-Channel
+if ($repairError) { throw ('uninstall finished, channel repair failed: ' + $repairError) }
 Say 'uninstall: done'
 ```
 
@@ -603,14 +729,15 @@ Say 'tunnel: autostart action finished'
 
 ### А.7 perpl-window-account-probe.ps1
 
-Безвредная проверка до окна: из задания под административной учёткой узла запускается процесс с явными учётными данными — тот же путь, которым приёмка W82-11 запускает пробу ключа. Успех — строка `ACCOUNT_PROBE ok`. Пароль в файлах не лежит: он подготовлен как DPAPI-блок текущего пользователя и удаляется самим скриптом.
+Безвредная проверка до окна: задание под административной учёткой узла создаёт временную локальную учётку `perpl_probe` с обычными правами пользователя и случайным паролем, который живёт только в памяти, запускает от неё процесс с явными учётными данными — тем же путём, которым приёмка W82-11 запускает пробу ключа — и в finally удаляет учётку и её профиль. Успех — строка `ACCOUNT_PROBE ok`. Ни один сохранённый пароль не используется: пароль узла в этой проверке не участвует вообще.
 
 ```powershell
 #requires -Version 5.1
 # perpl-window-account-probe.ps1 - harmless pre-window check of the node admin account.
-# Proves that a task under this account can start a process with explicit credentials
-# and that DPAPI CurrentUser survives the jump from a session into a task.
-param([string]$Blob = 'C:\ngrok-window\account-check.bin', [string]$UserName = 'fok_ai')
+# A temporary local account perpl_probe with an ordinary user role and a random password that lives
+# only in memory: the script proves that a process started with explicit credentials works under
+# this account, then removes the account and its profile. No stored password is used at all.
+param([string]$ProbeUser = 'perpl_probe')
 $ErrorActionPreference = 'Stop'
 $log = 'C:\ngrok-window\account-probe.log'
 function Say([string]$m) {
@@ -618,17 +745,28 @@ function Say([string]$m) {
     Add-Content -LiteralPath $log -Value $line
     Write-Output $line
 }
-if (-not (Test-Path -LiteralPath $Blob)) { Say 'ACCOUNT_PROBE fail: blob not found'; exit 2 }
-Add-Type -AssemblyName System.Security
+$code = 1
+$created = $false
+# 24 random bytes give a 32 character password: it exists only as a secure string in this process.
+$bytes = New-Object byte[] 24
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$plain = [Convert]::ToBase64String($bytes)
+$secure = ConvertTo-SecureString $plain -AsPlainText -Force
 try {
-    $bytes = [System.IO.File]::ReadAllBytes($Blob)
-    $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-    $plain = [System.Text.Encoding]::UTF8.GetString($plainBytes)
-    $secure = ConvertTo-SecureString $plain -AsPlainText -Force
+    $left = Get-LocalUser -Name $ProbeUser -ErrorAction SilentlyContinue
+    if ($left) {
+        Remove-LocalUser -Name $ProbeUser -ErrorAction Stop
+        Say ('probe: leftover account ' + $ProbeUser + ' removed before the check')
+    }
+    New-LocalUser -Name $ProbeUser -Password $secure -AccountNeverExpires -PasswordNeverExpires -ErrorAction Stop | Out-Null
+    $created = $true
+    Add-LocalGroupMember -Group 'Users' -Member $ProbeUser -ErrorAction Stop
+    Say ('probe: temporary local account ' + $ProbeUser + ' created as an ordinary user')
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = (Join-Path $env:SystemRoot 'System32\cmd.exe')
-    $psi.Arguments = '/c echo ACCOUNT_PROBE child ok'
-    $psi.UserName = $UserName
+    $psi.Arguments = '/c whoami'
+    $psi.UserName = $ProbeUser
     $psi.Password = $secure
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
@@ -636,18 +774,39 @@ try {
     $child = [System.Diagnostics.Process]::Start($psi)
     $text = $child.StandardOutput.ReadToEnd()
     $child.WaitForExit(30000) | Out-Null
-    if ($child.ExitCode -eq 0 -and $text -match 'ACCOUNT_PROBE child ok') { Say 'ACCOUNT_PROBE ok'; exit 0 }
-    Say ('ACCOUNT_PROBE fail: exit ' + $child.ExitCode)
-    exit 1
+    $who = $text.Trim()
+    Say ('probe: whoami returned ' + $who)
+    if ($child.ExitCode -eq 0 -and $who -match ($ProbeUser + '$')) {
+        Say 'ACCOUNT_PROBE ok'
+        $code = 0
+    } else {
+        Say ('ACCOUNT_PROBE fail: exit ' + [string]$child.ExitCode + ', whoami ' + $who)
+    }
 } catch {
     Say ('ACCOUNT_PROBE fail: ' + $_.Exception.Message)
-    exit 1
 } finally {
-    Remove-Item -LiteralPath $Blob -Force -ErrorAction SilentlyContinue
+    if ($created) {
+        try {
+            Remove-LocalUser -Name $ProbeUser -ErrorAction Stop
+            Say ('probe: temporary account ' + $ProbeUser + ' removed')
+        } catch {
+            Say ('probe: account removal failed: ' + $_.Exception.Message)
+        }
+        $profile = Join-Path 'C:\Users' $ProbeUser
+        if (Test-Path -LiteralPath $profile) {
+            try {
+                Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction Stop
+                Say ('probe: profile ' + $profile + ' removed')
+            } catch {
+                Say ('probe: profile removal failed: ' + $_.Exception.Message)
+            }
+        }
+    }
 }
+exit $code
 ```
 
-Подготовка блока выполняется до окна в сессии под той же учёткой узла: пароль берётся из хранилища laptop_2, шифруется DPAPI текущего пользователя и пишется в `C:/ngrok-window/account-check.bin`; в консоль и в файлы значение не попадает, а сам блок удаляет проверка. Без строки `ACCOUNT_PROBE ok` окно не начинается: под SYSTEM приёмка 8.2 красная по W82-11, и причина разобрана в разделе 3.4, пункт 5.
+Проверка сама себя убирает: учётка `perpl_probe` создаётся в начале и удаляется в finally при любом исходе, вместе с профилем `C:\Users\perpl_probe`, если он появился; пароль существует только как защищённая строка в памяти процесса и в файлы, журнал и консоль не попадает. Учётка узла `fok_ai` и её сохранённый пароль в проверке не участвуют, поэтому проверку можно гонять до окна сколько нужно. Успех — ровно строка `ACCOUNT_PROBE ok`; без неё окно не начинается: под SYSTEM приёмка 8.2 красная по W82-11, и причина разобрана в разделе 3.4, пункт 5.
 
 ### А.8 Конфигурации агентов
 
@@ -664,3 +823,51 @@ version: 3
 agent:
   web_addr: 127.0.0.1:4040
 ```
+
+### А.9 Команды регистрации заданий окна
+
+Полные команды всех пяти заданий: регистрация идёт с laptop_2 из elevated PowerShell 5.1, пароль учётки узла читается из хранилища laptop_2 в память как `$pw` и передаётся только в регистрацию — в файлы и в вывод он не попадает. Задание установки, снятия и пробы учётки стартуют рукой через `Start-ScheduledTask`, у них триггера нет; автозапуск есть только у задания туннеля. Задание страховки регистрируется заново прямо перед каждой установкой, поэтому 2:35 отсчитывается от момента регистрации, и снимается после каждого входа в окно.
+
+```powershell
+# Registration of the five window tasks: elevated PowerShell 5.1 on laptop_2.
+# The password of the node account fok_ai is read from the laptop_2 vault into memory as $pw
+# and passed to the registration only: it is never written to a file and never printed.
+$nodeUser = 'fok_ai'
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+
+# 1. perpl-window-tunnel: autostart of the temporary agent, SYSTEM, boot plus 15 seconds.
+$trg = New-ScheduledTaskTrigger -AtStartup
+$trg.Delay = 'PT15S'
+$act = New-ScheduledTaskAction -Execute 'C:\ngrok-window\perpl-window-tunnel.cmd'
+Register-ScheduledTask -TaskName 'perpl-window-tunnel' -Action $act -Trigger $trg -Settings $set -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+
+# 2. perpl-window-install: the installation, node admin account, highest rights, no S4U:
+# the task stores the password and logs on with it. Started by hand with Start-ScheduledTask.
+$act = New-ScheduledTaskAction -Execute $psExe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-install.ps1'
+Register-ScheduledTask -TaskName 'perpl-window-install' -Action $act -Settings $set -User $nodeUser -Password $pw -RunLevel Highest -Force | Out-Null
+
+# 3. perpl-window-restore: the 2:35 insurance, registered anew right before every installation,
+# so 2:35 counts from this registration. Removed after every entry into the window.
+$act = New-ScheduledTaskAction -Execute $psExe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-restore.ps1'
+$trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(155)
+Register-ScheduledTask -TaskName 'perpl-window-restore' -Action $act -Trigger $trg -Settings $set -User $nodeUser -Password $pw -RunLevel Highest -Force | Out-Null
+
+# 4. perpl-window-uninstall: the removal, node admin account. Started by hand.
+$act = New-ScheduledTaskAction -Execute $psExe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-uninstall.ps1'
+Register-ScheduledTask -TaskName 'perpl-window-uninstall' -Action $act -Settings $set -User $nodeUser -Password $pw -RunLevel Highest -Force | Out-Null
+
+# 5. perpl-window-account-probe: the harmless account check before the window. Started by hand.
+$act = New-ScheduledTaskAction -Execute $psExe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-account-probe.ps1'
+Register-ScheduledTask -TaskName 'perpl-window-account-probe' -Action $act -Settings $set -User $nodeUser -Password $pw -RunLevel Highest -Force | Out-Null
+```
+
+Снятие задания страховки после входа в окно — отдельная команда, она же стоит в протоколе окна: `Unregister-ScheduledTask -TaskName 'perpl-window-restore' -Confirm:$false`. Задание туннеля, задание установки, задание снятия и задание пробы живут до конца окна и снимаются вместе с каталогом `C:/ngrok-window` последним действием окна.
+
+### А.10 Сухой прогон скриптов окна
+
+Набор сухого прогона лежит в репозитории: `tools/window-dryrun.ps1`. Он читает блоки А.1-А.5 этого документа, переносит их в песочницу `%TEMP%\perpl-window-dryrun-*`, подменяет пути `C:\ngrok-window` и `C:\Perpl_onprem` на песочницу и подменяет внешний мир заглушками в своём процессе: `Get-CimInstance`, `Invoke-WebRequest`, `Start-Process`, `Stop-Process`, `Get-Service`, `Stop-Service`, `Start-Service`, `Start-Sleep`. Ни установщик, ни снятие, ни nssm, ни ngrok, ни одна служба при этом не запускаются: проверяется только ход выполнения скриптов. Рядом в песочнице лежат заглушки `bootstrap\common.psm1` с `Stop-PerplService` и `bootstrap\uninstall-fok.ps1` — импорт в А.5 проверяется по ним, поэтому сломанная проверка импорта видна здесь же.
+
+Запуск на узле с PowerShell 5.1: `powershell -ExecutionPolicy Bypass -File tools\window-dryrun.ps1`. Каждый случай печатает одну строку `DRYRUN PASS <случай>` или `DRYRUN FAIL <случай>: <причина>`, итог — `DRYRUN RESULT ok cases=6` либо `DRYRUN RESULT fail cases=<число>`, код возврата 0 или 1. Шесть случаев: загрузка библиотеки и чтение адреса, переход канала, установка с замком и снятием замка, страховка при свежем замке, страховка при устаревшем замке, снятие с проверкой импорта модуля. Песочница удаляется в конце, ключ `-Keep` оставляет её для разбора.
+
+Живой прогон набора выполняет архитектор на laptop_2 отдельно, вывод уходит P4E вместе с этой версией.

@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 199. Со связью: 147. Без связи, под исключением: 52.
+Модулей в карте модулей: 200. Со связью: 148. Без связи, под исключением: 52.
 
 Документов в реестре: 75. Продуктовых: 46. Служебных: 29.
 
@@ -232,6 +232,7 @@
 | `installer/fok/bootstrap-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/bootstrap-fok.ps1` | `docs/perpl-razbor-token-v-remote-url.md` | полный путь |
 | `installer/fok/config-validate.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
+| `installer/fok/config-validate.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/config-validate.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
 | `installer/fok/config-validate.ps1` | `docs/perpl-progon-shag20-dva-tsikla-perestanovki.md` | уникальное имя файла |
 | `installer/fok/install-fok.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
@@ -500,6 +501,7 @@
 | `tools/watchdog-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-paket-4200-auth-plan.md` | полный путь |
+| `tools/window-dryrun.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 
 ## Исключения по модулям
 
@@ -581,7 +583,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 15 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 17 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
