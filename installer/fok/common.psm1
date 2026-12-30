@@ -1010,6 +1010,37 @@ function Assert-PerplSecretReadable {
     return 'readable'
 }
 
+# П38 (вердикт P4E 30.12.2026): адрес управляющего туннеля выбирается сверкой
+# public_url с зарезервированным адресом из конфигурации узла, а не «первый в
+# списке». Причин две. Первая: на машине может работать не один агент ngrok —
+# окно установки держит временного агента, у владельца бывают свои, — и первый
+# туннель локального API не обязан быть туннелем службы. Вторая: молчаливая
+# запись чужого адреса в state\ops\fok-ngrok-endpoint.txt не отличима от
+# успеха, а обнаруживается только потерей управления площадкой после
+# перезапуска. Живой случай 30.12.2026: модуль 11 брал первый туннель списка.
+# Возвращает адрес или $null; с -ThrowIfUnmatched при непустом списке без
+# совпадения отказывает и перечисляет найденные адреса.
+function Select-PerplTunnelAddress {
+    param(
+        [Parameter(Mandatory = $false)][AllowEmptyCollection()][object[]]$Tunnels = @(),
+        [Parameter(Mandatory = $true)][string]$RemoteAddr,
+        [switch]$ThrowIfUnmatched
+    )
+    $want = ('tcp://' + $RemoteAddr).ToLowerInvariant()
+    $seen = @()
+    foreach ($t in @($Tunnels)) {
+        if ($null -eq $t) { continue }
+        $url = [string]$t.public_url
+        if ([string]::IsNullOrWhiteSpace($url)) { continue }
+        if ($url.ToLowerInvariant() -eq $want) { return $url }
+        $seen += $url
+    }
+    if ($ThrowIfUnmatched -and $seen.Count -gt 0) {
+        throw ("локальный API ngrok не отдал туннель зарезервированного адреса " + $want + ": найдены " + ($seen -join ', ') + ". Записывать в endpoint-файл чужой адрес нельзя: проверьте, что служба туннеля поднялась и локальный API на 4040 принадлежит её агенту.")
+    }
+    return $null
+}
+
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
@@ -1017,4 +1048,4 @@ Export-ModuleMember -Function `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
-    Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText
+    Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress

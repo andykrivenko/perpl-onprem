@@ -69,20 +69,28 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     # чтением SDDL внутри помощника, откат — восстановлением прежнего SDDL.
     $tunnelCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-fok' -Account 'perpl_svc'
 
-    # Ждём локальный API ngrok и снимаем адрес туннеля.
+    # Ждём локальный API ngrok и снимаем адрес туннеля. Адрес выбирается
+    # сверкой с зарезервированным адресом из конфигурации узла, а не «первый в
+    # списке»: на машине может работать другой агент ngrok, и молчаливая запись
+    # его адреса в state\ops\fok-ngrok-endpoint.txt не отличима от успеха
+    # (П38, вердикт P4E 30.12.2026).
     $endpoint = $null
+    $seenTunnels = @()
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 2
         try {
             $r = Invoke-WebRequest -Uri 'http://127.0.0.1:4040/api/tunnels' -UseBasicParsing -TimeoutSec 5
-            $tunnels = (($r.Content | ConvertFrom-Json).tunnels)
-            if (@($tunnels).Count -ge 1) {
-                $endpoint = @($tunnels)[0].public_url
-                break
-            }
+            $seenTunnels = @((($r.Content | ConvertFrom-Json).tunnels))
+            $endpoint = Select-PerplTunnelAddress -Tunnels $seenTunnels -RemoteAddr $remoteAddr
+            if ($endpoint) { break }
         } catch { continue }
     }
-    if (-not $endpoint) { throw 'локальный API ngrok (4040) не отдал туннель за 60 c' }
+    if (-not $endpoint) {
+        # Чужой туннель на 4040 не превращается в запись случайного адреса:
+        # отказ с перечнем найденных адресов, а не подмена адреса службы.
+        $null = Select-PerplTunnelAddress -Tunnels $seenTunnels -RemoteAddr $remoteAddr -ThrowIfUnmatched
+        throw 'локальный API ngrok (4040) не отдал туннель за 60 c'
+    }
     Set-Content -Path (Join-Path $script:Root 'state\ops\fok-ngrok-endpoint.txt') -Value $endpoint -Encoding ASCII
 
     # --- Второй туннель: публичный вход стека (дизайн, раздел 4 п.10 и п.12) ---
