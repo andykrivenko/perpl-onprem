@@ -1,5 +1,11 @@
 # Changelog документов стека Perpl_onprem
 
+[tools/build-fok-package.ps1 - 2026-12-30]
+Находка аудита шага 22 Н7 закрыта: в список рантайм-инструментов пакета добавлены stamp-lines.js и prefect-schedules.py. Причина: обёртки bin\start-opencode-inner.cmd и bin\start-prefect-schedules.cmd зовут эти файлы из tools, а сборщик их не перечислял, поэтому пересобранный пакет не содержал инструментов и службы движка и расписаний не стартовали бы на чистом узле. Комментарий у списка объясняет причину и фиксирует, что имена сверяются тестом с обёртками. Красный прогон на сборщике до правки: 1 failed, 155 deselected, сообщение «сборщик не несёт инструмент prefect-schedules.py». Зелёный после правки: 1 passed, 156 deselected; tests/test_fok_modules.py целиком 156 passed.
+
+[tests/test_fok_modules.py - 2026-12-30]
+Тест к находке Н7: test_runtime_tools_named_by_wrappers_are_shipped берёт имена инструментов из самих обёрток bin\*.cmd регулярным выражением по tools\<имя>, требует наличия stamp-lines.js и prefect-schedules.py и сверяет каждое найденное имя со списком сборщика, поэтому новая обёртка с новым инструментом не проскочит молча. Красный прогон на сборщике до правки: 1 failed, 155 deselected. Зелёный после правки: 1 passed; tests/test_fok_modules.py целиком 156 passed.
+
 [installer/fok/modules/06-agentsecrets.ps1 - 2026-12-30]
 Находка аудита шага 22 Н4 закрыта по варианту А архитектора: перенос исходников API хранилища в модуль 06 с откатом, порядок модулей не менялся. Причина: пакет несёт дерево as-server-src с описью as-server-src\files.json, а 07-secrets.ps1:318-321 требует <Root>\releases\as-server-src\agentsecrets-server-main, копирования не было, и чистая установка падала на шаге secrets ещё до Н2. Добавлены функции Get-PerplApiSourceInventory и Add-PerplApiSourceTree: размер и sha256 каждого файла сверяются с описью, есть чтение обратно после копирования, запрет выхода имени за пределы дерева, при ошибке внутри цикла скопированное удаляется, откат регистрируется одной записью на файлы и созданные каталоги. В теле шага появился раздел 3 до initdb с проверкой agentsecrets-server-main\requirements.txt, разделы 3-6 стали 4-7. Файл остаётся чистым ASCII. Красный прогон отбора новых проверок на коде до правки: 6 failed, 7 passed, 142 deselected. Зелёный после правки: tests/test_fok_modules.py 155 passed.
 

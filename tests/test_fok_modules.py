@@ -733,6 +733,20 @@ class TestPackageCarriers(unittest.TestCase):
         self.assertIn("$asSkipped += $rel", t)
         self.assertIn("as_server_src_skipped = @($asSkipped)", t)
 
+    def test_runtime_tools_named_by_wrappers_are_shipped(self):
+        # Находка Н7: обёртки bin зовут tools\stamp-lines.js и
+        # tools\prefect-schedules.py, а сборщик их не перечислял. Тест берёт
+        # имена из самих обёрток, поэтому новая обёртка не проскочит молча.
+        t = self.builder()
+        names = set()
+        for cmd in (ROOT / "bin").glob("*.cmd"):
+            for m in re.finditer(r"tools[\\/]([A-Za-z0-9_.\-]+\.(?:js|py|ps1))", cmd.read_text(encoding="utf-8", errors="replace")):
+                names.add(m.group(1))
+        self.assertIn("stamp-lines.js", names)
+        self.assertIn("prefect-schedules.py", names)
+        for name in sorted(names):
+            self.assertIn("'" + name + "'", t, "сборщик не несёт инструмент " + name)
+
     def test_builder_takes_opaque_sidecar_from_live_stack_bin(self):
         # Решение архитектора 29.12.2026: opaque-sidecar.exe входит в пакет из
         # bin живого стека, путь задаётся параметром, а ожидаемые размер и

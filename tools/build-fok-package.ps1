@@ -84,8 +84,11 @@ foreach ($f in Get-ChildItem (Join-Path $RepoRoot 'bin') -Recurse -File) {
     $items += @{ src = "bin\$rel"; dst = "bin\$rel" }
 }
 
-# Рантайм-инструменты, которые нужны узлу сразу после установки.
-foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template')) {
+# Рантайм-инструменты, которые нужны узлу сразу после установки. stamp-lines.js
+# и prefect-schedules.py зовут обёртки bin\start-opencode-inner.cmd и
+# bin\start-prefect-schedules.cmd, без них эти службы не стартуют (находка
+# аудита шага 22 Н7). Список сверяется тестом с именами из обёрток.
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py')) {
     $p = Join-Path $RepoRoot "tools\$t"
     if (Test-Path $p) { $items += @{ src = "tools\$t"; dst = "tools\$t" } }
 }
