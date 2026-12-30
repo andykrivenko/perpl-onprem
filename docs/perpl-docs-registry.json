@@ -1,11 +1,26 @@
 {
-  "registry_version": "2.25.131",
-  "generated": "2026-12-30T15:46:00Z",
+  "registry_version": "2.25.132",
+  "generated": "2026-12-30T15:50:12Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
   "rule": "любое изменение зарегистрированного документа выпускается с поднятой версией и записью в changelog",
   "documents": [
+    {
+      "id": "perpl-model-dannyh",
+      "file": "perpl-model-dannyh.md",
+      "title": "Модель данных Perpl_onprem: хранилища, миграции, копии и срок хранения",
+      "version": "1.0.0",
+      "registered": "2026-12-30",
+      "revised": "2026-12-30",
+      "size": 19586,
+      "sha256": "0F132445FE44CF11269F526724BD74AAE0868BBBBF86F14293E14AB1E4DA395B",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
+    },
     {
       "id": "kontur",
       "file": "kontur.md",

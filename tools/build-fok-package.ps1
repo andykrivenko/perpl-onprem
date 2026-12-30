@@ -202,7 +202,7 @@ foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin
 # отсутствовали, поэтому шаг 09-limit на чистой машине не поднимал службу.
 # Состав связки сверяется тестом по графу require, а не по памяти списка.
 $limiterTools = @('mcp-limit.js', 'bridge-plugin.js', 'bridge-policy.js', 'delivery-fields.js', 'delivery-attempts.js', 'plugin-guard.js', 'plugin-thread.js', 'session-map.js')
-foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py') + $limiterTools) {
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py', 'prefect-db-schema.py') + $limiterTools) {
     if ($trackedFiles -notcontains "tools/$t") { throw "инструмент пакета не под контролем git: tools\$t" }
     $p = Join-Path $RepoRoot "tools\$t"
     if (-not (Test-Path $p)) { throw "нет инструмента пакета: tools\$t" }
