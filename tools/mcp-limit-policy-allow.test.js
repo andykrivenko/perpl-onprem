@@ -110,7 +110,8 @@ function start(port, upPort, dir) {
     LIMIT_DELIVERY_ATTEMPTS_DIR: path.join(dir, 'delivery-attempts'),
     LIMIT_POLICY_MODE: 'enforce',
     LIMIT_POLICY: policyFile(dir),
-    LIMIT_POLICY_JOURNAL: path.join(dir, 'policy-denials.jsonl')
+    LIMIT_POLICY_JOURNAL: path.join(dir, 'policy-denials.jsonl'),
+    LIMIT_ACCESS_JOURNAL: path.join(dir, 'access-decisions.jsonl')
   });
   return spawn(process.execPath, [SCRIPT], { env: env, stdio: 'ignore' });
 }

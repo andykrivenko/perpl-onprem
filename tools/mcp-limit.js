@@ -2,6 +2,9 @@
 const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
+const bridgePlugin = require('./bridge-plugin.js');
+const deliveryFields = require('./delivery-fields.js').deliveryFields;
+const deliveryAttempts = require('./delivery-attempts.js');
 
 const CFG = {
   listen: parseInt(process.env.LIMIT_LISTEN || '8099', 10),
@@ -13,6 +16,16 @@ const CFG = {
 };
 CFG.statePath = process.env.LIMIT_STATE || 'C:\\Perpl_onprem\\state\\limit-state.json';
 CFG.flushMs = (function () { const v = parseInt(process.env.LIMIT_FLUSH_MS || '5000', 10); return (isFinite(v) && v > 0) ? v : 5000; })();
+// Attempt numbers of delivery keys live next to the journal they describe:
+// one file per service instance, no sharing between processes.
+CFG.deliveryAttemptsDir = process.env.LIMIT_DELIVERY_ATTEMPTS_DIR || 'C:\\Perpl_onprem\\state\\delivery-attempts';
+const ATTEMPTS = deliveryAttempts.open(CFG.deliveryAttemptsDir);
+// Check of the plugin record and of the conversation binding on the same call
+// path, off by default: without the flag the bridge behaves exactly as before.
+CFG.pluginMode = (process.env.PLUGIN_POLICY_MODE || 'off').toLowerCase();
+CFG.pluginRegistry = process.env.PLUGIN_REGISTRY || 'C:\\Perpl_onprem\\state\\plugins\\registry.json';
+CFG.pluginJournal = process.env.PLUGIN_JOURNAL || 'C:\\Perpl_onprem\\state\\plugin-denials.jsonl';
+CFG.pluginJournalMax = (function () { const v = parseInt(process.env.PLUGIN_JOURNAL_MAX || '5242880', 10); return (isFinite(v) && v > 0) ? v : 5242880; })();
 
 const DEFAULTS = { requests_per_minute: 60, burst: 30, call_bytes: 2097152, concurrent: 8, mode: 'count' };
 const WINDOW_MS = 60000;
@@ -340,6 +353,26 @@ const server = http.createServer(function (req, res) {
             if (!stepA && pA._meta && typeof pA._meta.step === 'string') { stepA = pA._meta.step; }
           }
         } catch (eA) { if (capA < CAPA) { clsA = 'unclassified_body_not_json'; } }
+        // Check of the plugin record and of the conversation binding on the same
+        // call path, off by default: without the flag nothing here runs.
+        let pluginDeny = null;
+        if (bridgePlugin.isEnforce(CFG.pluginMode) && clsA === 'rpc' && String(req.method || '') === 'POST') {
+          try {
+            const jP = JSON.parse(Buffer.concat(chA).toString('utf8'));
+            const pl = bridgePlugin.requestCoordinates(jP, req.headers);
+            const pd = bridgePlugin.decide(pl, {
+              pluginRegistry: bridgePlugin.loadRegistry(CFG.pluginRegistry),
+              sessionRegistry: bridgePlugin.loadSessions(CFG.reg),
+              owner: bridgePlugin.ownerOf(req.headers),
+              now: new Date()
+            });
+            if (!pd.allow) {
+              pluginDeny = { code: pd.code, reason: pd.reason };
+              bridgePlugin.journalRefusal(CFG.pluginJournal, pd, pl, { maxBytes: CFG.pluginJournalMax });
+              journal({ ts: new Date().toISOString(), who: pd.who, role: 'caller', action: 'plugin', object: pl.object, decision: pd.code, result: 'rejected', session: id.label, tool: pl.tool, step: '', reason: pd.reason, ...dm });
+            }
+          } catch (ePl) {}
+        }
         const pathA = String(req.url || '').split('?')[0];
         const methA = String(req.method || '');
         if (clsA === 'unclassified_empty_body') {
@@ -357,6 +390,7 @@ const server = http.createServer(function (req, res) {
         const modeA = (polA && typeof polA.mode === 'string') ? polA.mode : 'none';
         let denyA = (modeA === 'enforce') && !dA.allow;
         if (clsA.indexOf('unclassified') === 0) { denyA = true; dA.allow = false; dA.reason = 'unclassified: ' + clsA; }
+        if (pluginDeny) { denyA = true; dA.allow = false; dA.reason = 'plugin: ' + pluginDeny.code; req.__perplPluginDeny = pluginDeny; }
         req.__perplChunks = chA; try { if (clsA === 'rpc') { const bT = Buffer.concat(chA).toString('utf8'); req.__perplBody = sbSessionBody(bT, toolA, tokA); sbDedupe(req, bT, toolA, tokA); } } catch (eSB) {} req.__perplDeny = denyA; req.__perplReason = dA.reason || '';
         journalAccess({
           ts: new Date().toISOString(), who: id.key, session: id.label, level: lvlA,
@@ -368,9 +402,10 @@ token_fp: tokA ? tokenFp(tokA) : '', has_token: !!tokA, tool: toolA, object: obj
     })();
   } catch (eAcc) {}
 
-  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || '') });
+  const dm = deliveryFields(req.headers, ATTEMPTS, now);
+  journalMark({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'mark', result: 'seen', session: id.label, category: categoryOf(id), method: req.method, path: req.url, clen: String(req.headers['content-length'] || ''), ...dm });
   if (limitName) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, retry_after: retryAfter, limit_value: L.limits[limitName] });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: limitName, result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, retry_after: retryAfter, limit_value: L.limits[limitName], ...dm });
     if (mode === 'enforce') {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(retryAfter) });
       res.end(JSON.stringify({ error: 'rate_limited', limit: limitName, retry_after: retryAfter }));
@@ -402,7 +437,7 @@ token_fp: tokA ? tokenFp(tokA) : '', has_token: !!tokA, tool: toolA, object: obj
     bytes += chunk.length;
     if (bytes > L.limits.call_bytes && !blocked) {
       blocked = true;
-      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, bytes: bytes, limit_value: L.limits.call_bytes });
+      journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'call_bytes', result: mode === 'enforce' ? 'rejected' : 'would_reject', session: id.label, bytes: bytes, limit_value: L.limits.call_bytes, ...dm });
       if (mode === 'enforce') {
         res.writeHead(413, { 'Content-Type': 'application/json', 'Connection': 'close' });
         res.end(JSON.stringify({ error: 'too_large', limit: 'call_bytes', limit_value: L.limits.call_bytes }));
@@ -428,7 +463,7 @@ token_fp: tokA ? tokenFp(tokA) : '', has_token: !!tokA, tool: toolA, object: obj
     pres.pipe(res); sbTap(pres, req);
   });
   preq.on('error', function (e) {
-    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, error: String(e && e.message ? e.message : e).slice(0, 200) });
+    journal({ ts: new Date().toISOString(), who: id.key, role: 'caller', action: 'call', object: object, decision: 'upstream_error', result: 'failed', session: id.label, error: String(e && e.message ? e.message : e).slice(0, 200), ...dm });
     try { if (!res.writableEnded) { if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); } res.end(JSON.stringify({ error: 'upstream_unavailable' })); } } catch (e2) {}
     done();
   });
@@ -440,7 +475,11 @@ token_fp: tokA ? tokenFp(tokA) : '', has_token: !!tokA, tool: toolA, object: obj
       try {
         if (!res.headersSent && !res.writableEnded) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32003, message: 'forbidden by access policy', reason: req.__perplReason || 'denied' } }));
+          if (req.__perplPluginDeny) {
+            res.end(JSON.stringify({ error: 'plugin_denied', code: req.__perplPluginDeny.code, reason: req.__perplPluginDeny.reason }));
+          } else {
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32003, message: 'forbidden by access policy', reason: req.__perplReason || 'denied' } }));
+          }
         }
       } catch (eD2) {}
       return;
