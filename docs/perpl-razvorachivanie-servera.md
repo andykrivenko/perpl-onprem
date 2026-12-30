@@ -1,6 +1,6 @@
 # Разворачивание стека Perpl_onprem на новом сервере
 
-Версия 1.0.11 от 30.12.2026.
+Версия 1.0.13 от 30.12.2026.
 
 Изменение 25.12.2026: хранилище восстановлено 25.12.2026 пакетами 1-4, версия поднята до 1.0.10; отпечаток записи реестра исправлен по фактическому файлу; пункты 9 и 10 приводятся к факту по итогам шагов 2-4 первого часа.
 
@@ -21,7 +21,7 @@ if (-not (Get-WSManInstance -ResourceURI winrm/config/Listener -SelectorSet @{Ad
 }
 # 3. Правило файрвола только для адреса laptop_2
 Remove-NetFirewallRule -DisplayName 'WinRM from laptop_2' -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName 'WinRM from laptop_2' -Direction Inbound -Protocol TCP -LocalPort 5985 -RemoteAddress 87.121.115.207 -Action Allow | Out-Null
+New-NetFirewallRule -DisplayName 'WinRM from laptop_2' -Direction Inbound -Protocol TCP -LocalPort 5985 -RemoteAddress <внешний адрес laptop_2> -Action Allow | Out-Null
 # 4. Широкий доступ из локальной подсети выключить
 Disable-NetFirewallRule -DisplayName 'WINRM-HTTP-In-TCP' -ErrorAction SilentlyContinue
 Disable-NetFirewallRule -DisplayName 'WINRM-HTTP-In-TCP-PUBLIC' -ErrorAction SilentlyContinue
@@ -35,7 +35,7 @@ winrm enumerate winrm/config/Listener
 
 - шаг 1: команда Get-Service WinRM показывает Status Running и StartType Automatic;
 - шаг 2: winrm enumerate показывает листенер с Transport HTTP, Port 5985, Enabled true;
-- шаг 3: Get-NetFirewallRule показывает Enabled True, Direction Inbound, Action Allow и адрес 87.121.115.207;
+- шаг 3: Get-NetFirewallRule показывает Enabled True, Direction Inbound, Action Allow и адрес, совпадающий с внешним адресом laptop_2;
 - шаг 4: широкие правила WINRM-HTTP-In-TCP и WINRM-HTTP-In-TCP-PUBLIC переходят в состояние Disabled;
 - шаг 5: с laptop_2 проверка порта 5985 заканчивается успехом. Живой факт 24.12.2026: соединение установлено за 23 мс.
 
@@ -97,7 +97,7 @@ winrm enumerate winrm/config/Listener
 
 - ALIAS сервера (для FOK — FOK), он входит в имена секретов вида PERPL_WINRM_USER_ALIAS и PERPL_WINRM_PASSWORD_ALIAS;
 - адрес сервера и порт WinRM (5985);
-- адрес laptop_2 для правила файрвола (87.121.115.207);
+- адрес laptop_2 для правила файрвола (в документе не публикуется, берётся из состояния узла);
 - каталог установки стека на новом сервере;
 - ветка или релиз репозитория для скачивания;
 - имена секретов нового узла — те же, что на текущем узле.
