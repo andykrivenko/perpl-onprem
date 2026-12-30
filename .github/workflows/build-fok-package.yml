@@ -118,6 +118,49 @@ jobs:
           }
           Write-Host "пакет проверен: $($lock.bundle_file), $size байт, $hash, записей в архиве $($names.Count)"
 
+      - name: Prove the package is byte-reproducible
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content (Join-Path 'dist' 'bundle.lock.json') -Raw | ConvertFrom-Json
+          $first = Join-Path 'dist' $lock.bundle_file
+          $firstHash = (Get-FileHash $first -Algorithm SHA256).Hash
+          $firstSize = (Get-Item $first).Length
+          $saved = Join-Path $env:RUNNER_TEMP 'first-build.zip'
+          Copy-Item $first $saved -Force
+          $root = Join-Path $env:RUNNER_TEMP 'builder-gate'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-fok-package.ps1 -VaultBin (Join-Path $root 'vault-bin') -AsServerSrc (Join-Path $root 'as-server-src') -OpaqueSidecar (Join-Path $root 'opaque-sidecar.exe') -ServicesLock (Join-Path $root 'lock\services-good.json')
+          if ($LASTEXITCODE -ne 0) { throw "вторая сборка завершилась с кодом $LASTEXITCODE" }
+          $second = Get-ChildItem dist -Filter 'fok-installer-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $secondHash = (Get-FileHash $second.FullName -Algorithm SHA256).Hash
+          $sizeDiff = $second.Length -ne $firstSize
+          $hashDiff = $secondHash -ne $firstHash
+          if ($sizeDiff -or $hashDiff) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            function Get-ZipIndex($path) {
+              $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+              try {
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                foreach ($entry in $zip.Entries) {
+                  $stream = $entry.Open()
+                  try { $h = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() }
+                  "$($entry.FullName)|$($entry.Length)|$($entry.LastWriteTime.ToString('o'))|$h"
+                }
+              } finally { $zip.Dispose() }
+            }
+            $firstIndex = @(Get-ZipIndex $saved)
+            $secondIndex = @(Get-ZipIndex $second.FullName)
+            Write-Host "записей в архиве: первая сборка $($firstIndex.Count), вторая $($secondIndex.Count)"
+            foreach ($d in @(Compare-Object @($firstIndex | ForEach-Object { $_.Split('|')[0] }) @($secondIndex | ForEach-Object { $_.Split('|')[0] }) | Select-Object -First 10)) {
+              Write-Host ("состав " + $d.SideIndicator + ' ' + $d.InputObject)
+            }
+            foreach ($d in @(Compare-Object $firstIndex $secondIndex | Select-Object -First 16)) {
+              Write-Host ("запись " + $d.SideIndicator + ' ' + $d.InputObject)
+            }
+            throw "пакет не воспроизводится: размер $firstSize против $($second.Length), отпечаток $firstHash против $secondHash"
+          }
+          Write-Host "пакет воспроизводится побайтово: $firstHash, $firstSize байт, две сборки"
+
   # ---------------------------------------------------------------------------
   # PowerShell-тесты на Windows.
   #

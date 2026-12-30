@@ -20,6 +20,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Запись в JSON обязана быть воспроизводимой: ConvertTo-Json перебирает ключи
+# обычной хеш-таблицы в порядке хеш-корзин, а он в .NET разный в разных
+# процессах. Живой прогон 30.12 дал три разных отпечатка одного и того же JSON
+# из пяти запусков, поэтому пакет расходился по байтам при неизменном
+# содержимом. Перед записью строки описей переводятся в таблицы с постоянным
+# порядком ключей по ординалу; набор полей сохраняется полностью.
+function ConvertTo-StableRows($rows) {
+    $out = @()
+    foreach ($row in @($rows)) {
+        $keys = [string[]]@($row.Keys)
+        [array]::Sort($keys, [System.StringComparer]::Ordinal)
+        $stable = [ordered]@{}
+        foreach ($key in $keys) { $stable[$key] = $row[$key] }
+        $out += $stable
+    }
+    , $out
+}
+
 $staging = Join-Path $RepoRoot 'dist\staging'
 $dist = Join-Path $RepoRoot 'dist'
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
@@ -181,6 +199,7 @@ if ($vaultFiles.Count -gt 0) {
         opaque_sidecar_source = $OpaqueSidecar
         files = @($vaultFiles)
     }
+    $inventory['files'] = ConvertTo-StableRows $vaultFiles
     $inventory | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $invDir 'files.json') -Encoding UTF8
     Write-Host ("опись бинарников хранилища: agentsecrets-svc\\files.json, файлов " + $vaultFiles.Count)
 }
@@ -193,6 +212,7 @@ if ($asInventory.Count -gt 0) {
         source = $AsServerSrc
         files = @($asInventory)
     }
+    $asInv['files'] = ConvertTo-StableRows $asInventory
     $asInv | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $asInvDir 'files.json') -Encoding UTF8
     Write-Host ("опись исходников API хранилища: as-server-src\\files.json, файлов " + $asInventory.Count)
     if ($asSkipped.Count -gt 0) { Write-Host ("исключено из дерева исходников: " + ($asSkipped -join ', ')) }
@@ -208,6 +228,16 @@ foreach ($name in $m.entries.PSObject.Properties.Name) {
     if ($st -ne 'locked') { $pending += "$name(status=$st)" }
 }
 if ($pending.Count -gt 0) { throw "манифест не залочен: $($pending -join ', ')" }
+
+# Пакет обязан воспроизводиться побайтово: Compress-Archive пишет время файла в
+# заголовок записи и в центральный каталог, поэтому один и тот же набор файлов
+# без фиксации даёт разные байты при равном размере. Дата одна на всё дерево,
+# меняется только заголовок, содержимое файлов не трогается.
+$zipStamp = [datetime]::new(2000, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+foreach ($entry in @(Get-ChildItem $staging -Recurse -Force | Sort-Object FullName -Descending)) {
+    $entry.LastWriteTimeUtc = $zipStamp
+}
+(Get-Item $staging).LastWriteTimeUtc = $zipStamp
 
 $stamp = Get-Date -Format 'yyyyMMddHHmmss'
 $bundleName = "fok-installer-$stamp.zip"
@@ -233,6 +263,8 @@ $lock = [ordered]@{
     as_server_src_files = @($asInventory)
     as_server_src_skipped = @($asSkipped)
 }
+$lock['agentsecrets_svc_files'] = ConvertTo-StableRows $vaultFiles
+$lock['as_server_src_files'] = ConvertTo-StableRows $asInventory
 $lock | ConvertTo-Json | Set-Content -Path (Join-Path $dist 'bundle.lock.json') -Encoding UTF8
 
 Remove-Item $staging -Recurse -Force
