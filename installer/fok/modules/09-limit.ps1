@@ -101,6 +101,27 @@ Invoke-PerplStep -Name 'limit' -Body {
     }
     $result.params = $paramsPath
 
+    # 4a) The access rules file. Fail-closed now refuses every call when the file
+    #     is absent or corrupt, so the installer lays the file down instead of
+    #     leaving the limiter without one. The example starts in observation
+    #     (mode none): decisions are written, calls pass. Enforce is the owner's
+    #     separate documented step after the live window, not an installer
+    #     decision, because it needs real identities. An existing file is the
+    #     operator's and is never overwritten.
+    $policyPath = Join-Path $paramsDir 'access-policy.json'
+    if (Test-Path -LiteralPath $policyPath) {
+        $result.access_policy_created = $false
+    } else {
+        $policyExample = Join-Path $root 'config\limit-policy.example.json'
+        if (-not (Test-Path -LiteralPath $policyExample)) {
+            throw "limiter access policy example is absent: $policyExample. The package carries config\limit-policy.example.json."
+        }
+        Copy-Item -LiteralPath $policyExample -Destination $policyPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($policyPath)
+        $result.access_policy_created = $true
+    }
+    $result.access_policy = $policyPath
+
     # 5) The service: node.exe with the script path, restart on exit, logs under
     #    logs\ in the donor names.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
@@ -144,5 +165,28 @@ Invoke-PerplStep -Name 'limit' -Body {
     $answer = Wait-PerplHttpAnswer -Url $probe -TimeoutSec 120
     $result.readiness = $probe
     $result.readiness_status = $answer.code
+
+    # 7a) Closedness, proven live. A request without a token through the limiter
+    #     has to be refused: the limiter refuses with 403 by policy, the bridge
+    #     refuses with 401 by its token check. Any other answer, a 200 above all,
+    #     means the entry is open, and that is a defect of the step, not a policy
+    #     setting. This holds in observation mode too: the rules file exists and
+    #     the bridge still checks its token, so a pass-through answer is never
+    #     the expected one. Architecture decision of 30.12.2026: closedness is
+    #     proven by a refusal, not by one particular code.
+    $probeClosed = 'http://' + $bind + ':' + $port + '/mcp'
+    $closedCode = 0
+    try {
+        $null = Invoke-WebRequest -Uri $probeClosed -Method Post -Body '{"jsonrpc":"2.0","id":1,"method":"ping"}' -ContentType 'application/json' -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+        $closedCode = 200
+    } catch {
+        $resp = $_.Exception.Response
+        if ($resp -and $resp.StatusCode) { $closedCode = [int]$resp.StatusCode }
+    }
+    $result.closed_probe = $probeClosed
+    $result.closed_status = $closedCode
+    if ($closedCode -ne 401 -and $closedCode -ne 403) {
+        throw ("limiter entry is not closed: a request without a token answered $closedCode at $probeClosed instead of 401 or 403. A pass-through answer means the entry accepts callers without a token; the limiter refuses with 403 by policy and the bridge refuses with 401 by token, so neither code is a pass.")
+    }
     return $result
 }
