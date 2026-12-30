@@ -99,6 +99,28 @@ class TestKeyProbeParsing(unittest.TestCase):
         self.assertIn("vault:true", crit["expect"])
         self.assertIn("ok=True", crit["expect"])
 
+    def test_w82_09_names_the_engine_config_state(self):
+        # Наблюдение приёмки: файл целевой конфигурации движка читается с узла,
+        # а не из шаблона пакета, и его состояние попадает в отчёт. Красным оно
+        # не считается: конфигурацию ставит шаг 09-engine и падает сам, если
+        # запрета нет.
+        part = block("# --- W82-09", "# --- W82-10")
+        self.assertIn("Join-Path $script:Root 'config\\opencode.jsonc'", part)
+        self.assertIn("engine_config=", part)
+        self.assertIn("engine_config = $cfgShell", part)
+        self.assertNotIn("$f9 += 'engine_config", part, "наблюдение не делает критерий красным")
+
+    def test_w82_09_reads_the_shell_ban_as_a_pair(self):
+        # Запрет и разрешение берутся связками «действие, ресурс, эффект»:
+        # слово shell само по себе ничего не доказывает.
+        part = block("# --- W82-09", "# --- W82-10")
+        self.assertIn('"action"\\s*:\\s*"shell"', part)
+        self.assertIn('"resource"\\s*:\\s*"\\*"', part)
+        self.assertIn('"effect"\\s*:\\s*"deny"', part)
+        self.assertIn("prefect-run", part)
+        for state in ("closed", "closed_for_all", "open"):
+            self.assertIn("'" + state + "'", part)
+
 
 if __name__ == "__main__":
     unittest.main()
