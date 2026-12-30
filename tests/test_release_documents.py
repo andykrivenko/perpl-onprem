@@ -102,6 +102,26 @@ class TestReleasePassport(unittest.TestCase):
                     self.assertIsNone(artifact["sha256"])
                     self.assertIn(artifact["name"], by_name)
 
+    def test_keychain_auth_pair_comes_from_the_owner_build_lock(self):
+        # The keychain-auth condition is the only pair that comes from an owner
+        # build record instead of a vendor archive. It must stay equal to that
+        # record, and the note must say that the mandatory rebuild is compared
+        # against it rather than silently rewritten.
+        lock = json.loads((ROOT / "dist" / "bundle.lock.json").read_text(encoding="utf-8-sig"))
+        record = {f["name"]: f for f in lock["agentsecrets_svc_files"]}["keychain-auth.exe"]
+        entry = self.entries["keychain-auth"]
+        artifact = {a["name"]: a for a in self.passport["artifacts"]}["keychain-auth"]
+        for doc in (entry, artifact):
+            with self.subTest(doc=doc.get("note", "")[:20]):
+                self.assertEqual(doc["size_bytes"], record["size"])
+                self.assertEqual(doc["sha256"], record["sha256"])
+        self.assertEqual(artifact["size_bytes"], 8821760)
+        self.assertEqual(
+            artifact["sha256"], "21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE"
+        )
+        self.assertIn("20261229224009", artifact["note"])
+        self.assertIn("laptop_2", artifact["note"])
+
     def test_passport_carries_no_node_values(self):
         # Node values (roles, SIDs, paths, ports) belong to the node profile.
         text = PASSPORT.read_text(encoding="utf-8")

@@ -37,7 +37,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:VerifierVersion = '1.0.1'
+$script:VerifierVersion = '1.0.2'
 
 function Join-WinPath([string]$Base, [string]$Rel) {
     # Windows-style join that does not depend on the host separator: the live
@@ -133,6 +133,9 @@ function Get-InspectArtifactPlan($Passport, [string]$InstallRoot) {
             }
             'prefect' {
                 $reason = 'passport has no size or sha256 for this artifact; the install source fingerprint lives in install_sources'
+            }
+            'keychain-auth' {
+                $reason = 'passport pair describes agentsecrets-svc\keychain-auth.exe inside the package; module 06 compares it against the package inventory, so this reader has no separate installed path'
             }
             default {
                 $reason = 'passport has no size or sha256 for this artifact'

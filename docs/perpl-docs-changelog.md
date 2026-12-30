@@ -1,5 +1,23 @@
 # Changelog документов стека Perpl_onprem
 [releases/manifest.json - 2026-12-30]
+Пара условия keychain-auth внесена по решению архитектора: size_bytes 8821760, sha256 21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE, источник — замок реальной сборки 20261229224009 на laptop_2 с настоящими вендорными входами. В note добавлена оговорка: при обязательной пересборке пакета на laptop_2 значения обязаны совпасть с этой парой, расхождение становится красным и требует разбора, тихая правка запрещена. Отпечаток манифеста 0B6F216DB8463C306412B4B4B5BB3BAD06B1FB79801294C0F36E35DA2EABF3C7.
+
+[releases/manifest.lock.json - 2026-12-30]
+Замок пересчитан под манифест с парой keychain-auth: sha256 0B6F216DB8463C306412B4B4B5BB3BAD06B1FB79801294C0F36E35DA2EABF3C7, locked 2026-12-30T03:12:00Z.
+
+[tools/perpl-inspect-verify.ps1 - 2026-12-30]
+Версия 1.0.2: у keychain-auth причина долга больше не утверждает, что пары в паспорте нет, потому что пара появилась. Верификатор говорит, что пара описывает agentsecrets-svc\keychain-auth.exe внутри пакета, сверку ведёт модуль 06 по описи пакета, а отдельного установленного пути у читателя нет. Размер 27349, отпечаток FC61A9282B24586B6CC7526DE993B09149E396BB53BDB01CD434A5D06AF9CE5D.
+
+[tests/test_release_documents.py - 2026-12-30]
+Добавлен тест происхождения пары keychain-auth: значения паспорта и манифеста обязаны совпадать с записью keychain-auth.exe в dist/bundle.lock.json, а note обязан называть сборку 20261229224009 и laptop_2. Существующие тесты не менялись. Размер 6993, отпечаток B8F1BF8E7DAEEE9404E58B10FF2891893DE393C1A3D5DBCF0A0E2A1FA358020A.
+
+[perpl-pasport-reliza 3.1.0] - 2026-12-30
+Долг keychain-auth закрыт без живого узла: в поля условия внесена пара 8821760 и 21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE по замку реальной сборки 20261229224009 на laptop_2, с оговоркой об обязательной сверке при пересборке. passport_version поднят до 4. Размер 16117, отпечаток 642C88D4DEA65A864C1258B0806DB35F9E606839F67FA2314DE1C756858A18F4.
+
+[perpl-docs-index 2.12.116] - 2026-12-30
+Поднята версия оглавления из-за паспорта 3.1.0.
+
+[releases/manifest.json - 2026-12-30]
 Поля условия у prefect и agentsecrets-cli очищены решением архитектора: прежние пары описывали не условие установки. prefect: size_bytes и sha256 стали null, добавлены pypi_package, pypi_wheel_url, pypi_wheel_size_bytes 7050044 и pypi_wheel_sha256 C262001230A21A19879BAB3E89B7AFDF087B355C3D822A93E6F5D2FB723F7F68, note дополнен объяснением, что 108348 и 5E1AD141B6517CB807594569EC49414580EA5FC3E8176A63FA0A8FED0D9D9EF1 описывали установленный prefect.exe. agentsecrets-cli: size_bytes и sha256 стали null, note дополнен, что базовый бинарь laptop_2 остаётся долгом узла. Отпечаток манифеста CAB42412D472B784D5E5BAECB12E56EDA35D4C3CB969E2663EC8BA410FE6954A.
 
 [releases/manifest.lock.json - 2026-12-30]

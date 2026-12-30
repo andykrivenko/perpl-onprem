@@ -1,5 +1,5 @@
 {
-  "passport_version": 3,
+  "passport_version": 4,
   "release_id": null,
   "release_status": "DRAFT",
   "created": "2026-12-29",
@@ -78,9 +78,9 @@
       "version": "4.1.0",
       "version_status": "locked",
       "source_url": null,
-      "size_bytes": null,
-      "sha256": null,
-      "note": "Поставляется пакетом: agentsecrets-svc\\keychain-auth.exe с описью agentsecrets-svc\\files.json, отпечаток сверяет модуль 06 при установке. Вендор дистрибутив не публикует, поэтому source_url, size_bytes и sha256 пусты; версия 4.1.0 получена живым вердиктом doctor --check-only на laptop_2 26.12.2026."
+      "size_bytes": 8821760,
+      "sha256": "21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE",
+      "note": "Поставляется пакетом: agentsecrets-svc\\keychain-auth.exe с описью agentsecrets-svc\\files.json, отпечаток сверяет модуль 06 при установке. Вендор дистрибутив не публикует, поэтому source_url, size_bytes и sha256 пусты; версия 4.1.0 получена живым вердиктом doctor --check-only на laptop_2 26.12.2026. Пара 8821760 и 21CAC753787DE9FED5A442E2D8EDE3C9B9EBB7D5FE426A3F1F047BD2518725AE внесена решением архитектора 30.12.2026 по замку реальной сборки 20261229224009 на laptop_2: это настоящий бинарник владельца, а не заглушка воркфлоу. При обязательной пересборке пакета на laptop_2 в утреннем окне значения обязаны совпасть с этой парой; расхождение становится красным и требует разбора, тихая правка запрещена."
     },
     {
       "name": "prefect",
