@@ -201,7 +201,10 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
         try {
             $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
             $donorDeps = $lock.services
-            if ($donorDeps) { $n2 += 'donor_lock_compared: снимок сверен с замком донора, расхождения только пометкой' }
+            # Сверки с донором здесь нет и не заявляется: донор и цель различаются
+            # по дизайну, полной сверки не определено. Пометка говорит ровно то, что
+            # сделано: замок прочитан и доступен как свидетельство.
+            if ($donorDeps) { $n2 += 'donor_lock_read: замок донора прочитан; сверка зависимостей с донором не выполняется — донор и цель различаются по дизайну' }
         } catch { $n2 += 'donor_lock_unreadable: замок донора не разобран, сверка не выполнена' }
     } else { $n2 += 'donor_lock_absent: замок донора в пакете не найден' }
     $checks['W82-02'] = @{ ok = ($f2.Count -eq 0); fails = $f2; notes = $n2; snapshot = $snap }

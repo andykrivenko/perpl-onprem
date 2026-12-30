@@ -98,7 +98,7 @@ class TestAcceptanceFindsTheShippedLock(unittest.TestCase):
     def test_donor_lock_stays_a_reference_and_not_a_target(self):
         t = text(MODULE_91)
         block = t.split("$lockRoot = Join-Path", 1)[1]
-        self.assertIn("donor_lock_compared", block)
+        self.assertIn("donor_lock_read", block)
         self.assertIn("donor_lock_absent", block)
         self.assertNotIn("$f2 += 'donor_lock", block, "расхождение с донором остаётся пометкой")
 
