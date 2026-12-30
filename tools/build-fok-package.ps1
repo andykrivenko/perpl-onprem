@@ -93,6 +93,11 @@ $items = @(
     @{ src = 'installer\fok\install-fok.ps1';   dst = 'install-fok.ps1' },
     @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
     @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
+    # Запускатор загрузчика: одна строка, powershell -NoProfile -ExecutionPolicy Bypass
+    # -File bootstrap-fok.ps1. Нужен там, где политика исполнения узла запрещает
+    # .ps1 по двойному щелчку: сам загрузчик остаётся точкой входа и себя не
+    # перезапускает, запускатор только снимает вопрос политики и профиля.
+    @{ src = 'installer\fok\run-bootstrap.cmd'; dst = 'run-bootstrap.cmd' },
     @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
     @{ src = 'installer\fok\stack-lock.ps1';      dst = 'stack-lock.ps1' },
     # Замок служб стека — справка о доноре (laptop_2). Едет в пакет, потому что
