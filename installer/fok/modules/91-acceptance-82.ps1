@@ -193,6 +193,10 @@ Invoke-PerplStep -Name 'acceptance-82' -Body {
     if ($taken -eq 0) { $f2 += 'dependency_snapshot_missing' }
     # Замок донора — справка, не цель: расхождение с ним только пометка.
     $lockPath = Join-Path $env:PERPL_INSTALLER_DIR 'installer\fok\stack-services-lock.json'
+    # Замок едет в корень пакета (tools\build-fok-package.ps1); путь рядом с
+    # installer\fok оставлен для рабочего дерева, где файл лежит по месту репозитория.
+    $lockRoot = Join-Path $env:PERPL_INSTALLER_DIR 'stack-services-lock.json'
+    if (Test-Path -LiteralPath $lockRoot) { $lockPath = $lockRoot }
     if (Test-Path $lockPath) {
         try {
             $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json

@@ -124,6 +124,44 @@ try {
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ bridge_secret = $bridgeTokenName; present = $true; readability = $bridgeSecretState }
 
+# 5) Замок служб стека (stack-services-lock.json) — справка о доноре, а не источник
+#    значений: цели установки берутся из конфигурации и живых проверок, а с замком
+#    только сверяются пометкой. Функции чтения лежат в stack-lock.ps1 и до этой
+#    правки не вызывались ниоткуда: мёртвый код, заявленная сверка с донором не
+#    работала (находка аудита второго порядка). Отсутствие помощника или файла —
+#    запись info, а не отказ: справка о доноре для установки не обязательна, а
+#    валить установку из-за неё значило бы менять правило «значения не выдумываются»
+#    на правило «без справки не ставим». Битый или неполный файл — отказ до первого
+#    шага: справка, которой нельзя верить, хуже её отсутствия.
+$stackLockHelper = Join-Path $installerDir 'stack-lock.ps1'
+$stackLockHelperPresent = Test-Path -LiteralPath $stackLockHelper
+if ($stackLockHelperPresent) { . $stackLockHelper }
+$lockCandidates = @(
+    (Join-Path $installerDir 'stack-services-lock.json'),
+    (Join-Path $installerDir 'installer\fok\stack-services-lock.json')
+)
+$stackLockPath = $null
+foreach ($lc in $lockCandidates) {
+    if (Test-Path -LiteralPath $lc) { $stackLockPath = $lc; break }
+}
+if (-not $stackLockHelperPresent) {
+    Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ stack_lock = 'helper_absent'; path = $stackLockHelper }
+} elseif ($stackLockPath) {
+    try {
+        $stackLock = Read-PerplStackLock -Path $stackLockPath -RequireFields @{}
+    } catch {
+        Fail-BeforeStart $_.Exception.Message
+    }
+    Write-PerplJournal -Event info -Step 'bootstrap' -Data @{
+        stack_lock = 'present'
+        path = $stackLockPath
+        services = @($stackLock.doc.services).Count
+        ts = [string]$stackLock.doc.ts
+    }
+} else {
+    Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ stack_lock = 'absent'; candidates = $lockCandidates }
+}
+
 # --- Шаги ----------------------------------------------------------------
 
 # Порядок фиксирован дизайном (раздел 4). Каждый файл модуля сам вызывает

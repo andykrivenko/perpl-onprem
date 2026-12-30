@@ -84,6 +84,11 @@ $items = @(
     @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
     @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
     @{ src = 'installer\fok\stack-lock.ps1';      dst = 'stack-lock.ps1' },
+    # Замок служб стека — справка о доноре (laptop_2). Едет в пакет, потому что
+    # сверка с донором возможна только там, где файл есть: без него и предусловие
+    # установщика, и приёмка 8.2 видели бы «замок отсутствует» на каждом узле.
+    # Источник значений — конфигурация установщика, замок только сверяется.
+    @{ src = 'installer\fok\stack-services-lock.json'; dst = 'stack-services-lock.json' },
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
     @{ src = 'config\example.json'; dst = 'config\example.json' }
 )
