@@ -2607,3 +2607,57 @@ class TestLimiterStep(unittest.TestCase):
         self.assertIn("'mcp-limit'       = ", t)
         self.assertIn("component = 'mcp-limit'", t)
         self.assertIn("component = 'mcp-bridge'; exposure = 'local'; note = 'bridge listener on loopback", t)
+
+
+class TestPythonOnNodePathIsRecorded(unittest.TestCase):
+    """Приёмка фиксирует, что отдаёт where python на узле.
+
+    Закреплённый интерпретатор установщика лежит в releases\\python и на PATH
+    узла не попадает: службы и задачи зовут его абсолютным путём. На чистом
+    узле where python отдаёт заглушку Store в WindowsApps (нулевой файл, код
+    9009), и приёмка обязана записать этот факт в отчёт, а не молчать.
+    """
+
+    def test_acceptance_records_python_path_resolution(self):
+        text = module_text("90-acceptance.ps1")
+        self.assertIn("where.exe python", text)
+        self.assertIn("python_on_path=pinned", text)
+        self.assertIn("python_on_path=absent", text)
+        self.assertIn("else { $notes += \"python_on_path=$firstPy\" }", text)
+
+    def test_missing_path_entry_is_note_not_failure(self):
+        text = module_text("90-acceptance.ps1")
+        block = text.split("3а. python по PATH", 1)[1].split("# 4. Туннель", 1)[0]
+        self.assertNotIn("$fails +=", block)
+
+
+class TestBootstrapLauncher(unittest.TestCase):
+    """Однострочный запускатор загрузчика в пакете.
+
+    Политика исполнения узла может запрещать .ps1, поэтому рядом с загрузчиком
+    едет .cmd, который зовёт его с -NoProfile -ExecutionPolicy Bypass. Точка
+    входа остаётся bootstrap-fok.ps1: самоперезапуск загрузчика отклонён, и
+    запускатор его не изображает.
+    """
+
+    def setUp(self):
+        self.path = ROOT / "installer" / "fok" / "run-bootstrap.cmd"
+
+    def test_launcher_ships_in_the_repository(self):
+        self.assertTrue(self.path.exists())
+
+    def test_launcher_calls_bootstrap_with_policy_bypass(self):
+        text = self.path.read_text(encoding="utf-8")
+        self.assertIn(
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bootstrap-fok.ps1" %*',
+            text,
+        )
+
+    def test_launcher_is_part_of_the_package(self):
+        builder = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("installer\\fok\\run-bootstrap.cmd'; dst = 'run-bootstrap.cmd'", builder)
+
+    def test_launcher_does_not_start_a_second_bootstrap(self):
+        text = self.path.read_text(encoding="utf-8").lower()
+        self.assertNotIn("start ", text)
+        self.assertNotIn("-command", text)

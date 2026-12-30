@@ -49,6 +49,22 @@ Invoke-PerplStep -Name 'acceptance' -NoRollback -Body {
         if ($live -notmatch [regex]::Escape($c.expect)) { $fails += "component_version:$($c.name)=$live (манифест $($c.expect))" }
     }
 
+    # 3а. python по PATH. Установщик PATH узла не меняет, а службы и задачи зовут
+    #     интерпретатор по абсолютному пути, поэтому закреплённый python на PATH
+    #     оказаться не обязан — красным это не считаем. Факт всё равно пишем в
+    #     отчёт: на чистом узле путь ведёт к заглушке Store в WindowsApps (файл
+    #     нулевого размера, код выхода 9009), и приёмка должна видеть это сразу,
+    #     а не выяснять при первом запуске задачи.
+    $pinnedPython = Join-Path $script:Root 'releases\python\python.exe'
+    $wherePy = @(& where.exe python 2>$null)
+    if ($wherePy.Count -eq 0) {
+        $notes += 'python_on_path=absent'
+    } else {
+        $firstPy = ([string]$wherePy[0]).Trim()
+        if ($firstPy -eq $pinnedPython) { $notes += 'python_on_path=pinned' }
+        else { $notes += "python_on_path=$firstPy" }
+    }
+
     # 4. Туннель поднят, адрес записан.
     $endpointFile = Join-Path $script:Root 'state\ops\fok-ngrok-endpoint.txt'
     if (-not (Test-Path $endpointFile)) { $fails += 'endpoint_file_absent' }
