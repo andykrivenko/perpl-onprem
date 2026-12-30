@@ -1,0 +1,66 @@
+{
+  "revision": 1,
+  "generated": "2026-12-30",
+  "role": "машинный артефакт сборки: какие потоки каталога ядерные и попадают в пакет площадки, какие локальные и остаются только в репозитории",
+  "source": "письмо архитектора 30.12.2026, дополнение к задаче М: базовые процессы разделить на ядерные и локальные",
+  "criteria": {
+    "core": "нужен продукту на любой площадке, работает с самим стеком, цель и пути берёт из конфигурации узла",
+    "local": "обслуживает роль laptop_2 как узла-донора и разработки: зеркалирование, продвижение живых правок, дев-проверки, одноразовые миграции"
+  },
+  "core_catalog": [
+    "as-cli",
+    "cred-scan",
+    "perpl-asbackup-wire",
+    "perpl-asdoctor",
+    "perpl-catalogguard",
+    "perpl-db-backup",
+    "perpl-engsvc",
+    "perpl-filehash",
+    "perpl-guardcheck",
+    "perpl-heartbeat",
+    "perpl-history-cleanup",
+    "perpl-installer",
+    "perpl-key-probe",
+    "perpl-limiter-watchdog",
+    "perpl-limitstatus",
+    "perpl-params-edit",
+    "perpl-params-validate",
+    "perpl-params-view",
+    "perpl-preflight",
+    "perpl-public-probe",
+    "perpl-session",
+    "perpl-svclist",
+    "perpl-taskset"
+  ],
+  "local_catalog": [
+    "agentsecrets-webinput",
+    "as-seed",
+    "perpl-mirror",
+    "perpl-promote",
+    "perpl-refscan",
+    "perpl-staging"
+  ],
+  "core_deployments": [
+    "cred-scan",
+    "perpl-catalogguard",
+    "perpl-db-backup",
+    "perpl-guardcheck",
+    "perpl-heartbeat",
+    "perpl-history-cleanup",
+    "perpl-installer",
+    "perpl-key-probe",
+    "perpl-limiter-watchdog",
+    "perpl-params-validate",
+    "perpl-params-view",
+    "perpl-public-probe",
+    "perpl-session",
+    "perpl-session-audit",
+    "perpl-session-close"
+  ],
+  "decisions": {
+    "agentsecrets-webinput": "локальный: модуль 06-agentsecrets службу WebInput не ставит, в стеке служб её нет, на площадке секреты приходят машинными переменными через шаг 07. Проверено поиском по installer/fok и config.",
+    "as-cli": "ядерный по слову архитектора: переносится в пакет, службы не требует",
+    "core_deployments": "регистрируются в prefect.yaml: это ядерные потоки, у которых объявлена функция @flow. Ядерные скрипты без @flow (perpl-engsvc, perpl-svclist, perpl-limitstatus, perpl-filehash, perpl-asdoctor, perpl-params-edit, perpl-preflight, perpl-asbackup-wire, perpl-taskset, as-cli, agentsecrets-webinput) в пакет едут, но развёртываниями не становятся: у них нет функции потока",
+    "local_deployments": "ни одного: у локальных потоков функция @flow не объявлена, регистрировать нечего"
+  }
+}

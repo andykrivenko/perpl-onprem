@@ -1,7 +1,7 @@
 ﻿# 91-acceptance-82.ps1 — приёмка окна 8.2 (дизайн, раздел 6; чек-лист
 # installer/fok/acceptance-8.2-checklist.json, ревизия 4). Отдельный шаг после
 # 90-acceptance.ps1: ничего не ставит, только живые пробы. Одиннадцать
-# критериев W82-01..W82-11, у каждого свой набор кодов отказа из чек-листа.
+# критериев W82-01..W82-13, у каждого свой набор кодов отказа из чек-листа.
 # Отчёт — state\install\fok-acceptance-8.2.json, по критерию на запись.
 # Значения секретов не печатаются и в отчёт не попадают: только имена и длины.
 #
@@ -540,6 +540,130 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     }
     $checks['W82-11'] = @{ ok = ($f11.Count -eq 0); fails = $f11; notes = $n11 }
     $failsAll += $f11
+
+    # --- W82-12: прослойка процессов на постоянном сервере ---
+
+    # Критерий доказывает три вещи сразу: список развёртываний на постоянном
+    # сервере совпадает с манифестом узла, у плановых развёртываний есть
+    # расписания, и пул работы обслуживает живой работник. Обе стороны сравнения
+    # приходят от одного разборщика tools\prefect-deployments.py: манифест читает
+    # он же, поэтому формат таблиц командной строки в сравнение не попадает.
+    $f12 = @()
+    $n12 = @()
+    $tool12 = Join-Path $script:Root 'tools\prefect-deployments.py'
+    $manifest12 = Join-Path $script:Root 'prefect.yaml'
+    $py12 = Join-Path (Join-Path $script:Root ([string]$cfg.prefect.venv_dir)) 'Scripts\python.exe'
+    $prefect12 = @($cfg.services | Where-Object { [string]$_.name -eq 'perpl-prefect' }) | Select-Object -First 1
+    $pool12 = 'perpl-process'
+    if (-not (Test-Path $manifest12)) { $f12 += 'manifest_absent' }
+    elseif (-not (Test-Path $tool12)) { $f12 += 'deployments_tool_absent' }
+    elseif (-not (Test-Path $py12)) { $f12 += 'deployments_unreadable:нет python в окружении prefect' }
+    elseif (-not $prefect12) { $f12 += 'deployments_unreadable:в конфигурации нет службы perpl-prefect' }
+    else {
+        $bind12 = [string]$prefect12.bind
+        if ([string]::IsNullOrWhiteSpace($bind12)) { $bind12 = '127.0.0.1' }
+        $api12 = 'http://' + $bind12 + ':' + [int]$prefect12.port + '/api'
+        $client12 = Get-PerplPrefectClientEnv -ApiUrl $api12 -Home (Join-Path $script:Root 'state\prefect-home')
+        $argSnap = '"' + $tool12 + '" snapshot "' + $manifest12 + '"'
+        $argLive = '"' + $tool12 + '" registered'
+        $argPool = '"' + $tool12 + '" pool ' + $pool12
+        $snap = $null
+        $live = $null
+        $poolState = $null
+        try {
+            $snapRaw = (Invoke-PerplProcess -FilePath $py12 -Arguments $argSnap -WorkingDirectory $script:Root -TimeoutSec 300).stdout
+            $snap = $snapRaw | ConvertFrom-Json
+            $liveRaw = (Invoke-PerplProcess -FilePath $py12 -Arguments $argLive -WorkingDirectory $script:Root -TimeoutSec 300 -Environment $client12.variables -Secret $client12.secret).stdout
+            $live = $liveRaw | ConvertFrom-Json
+            $poolRaw = (Invoke-PerplProcess -FilePath $py12 -Arguments $argPool -WorkingDirectory $script:Root -TimeoutSec 300 -Environment $client12.variables -Secret $client12.secret).stdout
+            $poolState = $poolRaw | ConvertFrom-Json
+        } catch {
+            $f12 += ('deployments_unreadable:' + $_.Exception.Message)
+            $snap = $null
+            $live = $null
+            $poolState = $null
+        }
+        if ($snap -and $live) {
+            $want = @{}
+            foreach ($r in @($snap.deployments)) { if ($r) { $want[[string]$r.name] = $r } }
+            $have = @{}
+            foreach ($r in @($live.deployments)) { if ($r) { $have[[string]$r.name] = $r } }
+            $n12 += ('развёртываний в манифесте: ' + $want.Count + ', на сервере: ' + $have.Count)
+            if ($want.Count -eq 0) { $f12 += 'manifest_absent' }
+            foreach ($nm in @($want.Keys)) {
+                $w = $want[$nm]
+                $h = $have[$nm]
+                if (-not $h) { $f12 += ('deployment_absent:' + $nm); continue }
+                if ([string]$h.pool -ne [string]$w.pool) { $f12 += ('deployment_pool_mismatch:' + $nm) }
+                $wantCron = @($w.cron | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+                $haveCron = @($h.schedules | Where-Object { $_.cron } | ForEach-Object { [string]$_.cron })
+                foreach ($wc in $wantCron) {
+                    if ($haveCron -notcontains $wc) { $f12 += ('schedule_absent:' + $nm); break }
+                }
+                if ($wantCron.Count -eq 0 -and $haveCron.Count -gt 0) { $f12 += ('schedule_extra:' + $nm) }
+            }
+            foreach ($nm in @($have.Keys)) {
+                if (-not $want.ContainsKey($nm)) { $f12 += ('deployment_extra:' + $nm) }
+            }
+        }
+        if (-not $poolState) { $f12 += ('worker_pool_absent:' + $pool12) }
+        else {
+            if ([string]$poolState.type -ne 'process') { $f12 += ('worker_pool_type:' + [string]$poolState.type) }
+            if ($poolState.is_paused) { $f12 += 'worker_pool_paused' }
+            $workers = @($poolState.workers | Where-Object { $_ })
+            $online = @($workers | Where-Object { [string]$_.status -like '*ONLINE*' }).Count
+            $n12 += ('работников пула: ' + $workers.Count + ', в состоянии ONLINE: ' + $online)
+            if ($online -lt 1) { $f12 += ('worker_offline:' + $pool12) }
+        }
+    }
+    $checks['W82-12'] = @{ ok = ($f12.Count -eq 0); fails = $f12; notes = $n12 }
+    $failsAll += $f12
+
+    # --- W82-13: схема базы хранилища ---
+
+    # Установщик применяет миграции Django сразу после создания базы, но
+    # приёмка проверяет не его код возврата, а саму базу: таблицы либо есть,
+    # либо их нет. Имена таблиц взяты из моделей вендора (db_table в
+    # apps\secrets_app\models.py и apps\workspaces\models.py) и у Django.
+    $f13 = @()
+    $n13 = @()
+    $psql13 = Join-Path $script:Root 'releases\pgsql\bin\psql.exe'
+    $src13 = Join-Path $script:Root 'releases\as-server-src\agentsecrets-server-main'
+    $env13 = Join-Path $src13 '.env'
+    $db13 = Get-PerplApiDatabaseSetting -Path $env13 -Key 'POSTGRES_DB'
+    $role13 = Get-PerplApiDatabaseSetting -Path $env13 -Key 'POSTGRES_USER'
+    if (-not $db13) { $db13 = 'agentsecrets' }
+    if (-not $role13) { $role13 = 'postgres' }
+    $required13 = @('django_migrations', 'projects', 'secrets', 'secret_versions', 'workspaces', 'agent_tokens', 'audit_logs')
+    if (-not (Test-Path $psql13)) { $f13 += 'schema_unreadable:нет psql в releases\pgsql\bin' }
+    else {
+        $pw13 = Read-PerplSecretValue -Name 'POSTGRES_PASSWORD'
+        if ([string]::IsNullOrWhiteSpace($pw13)) { $f13 += 'schema_unreadable:пароль роли базы не найден в хранилище' }
+        else {
+            $args13 = '-X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $role13 + ' -d ' + $db13
+            $sql13 = "SELECT 'table=' || tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN (" + ((@($required13 | ForEach-Object { "'" + $_ + "'" })) -join ', ') + ');' + "`n" + 'SELECT ' + "'migrations=' || count(*) FROM django_migrations;"
+            try {
+                $null = Assert-PerplPostgresName -Name $db13 -Source 'POSTGRES_DB'
+                $null = Assert-PerplPostgresName -Name $role13 -Source 'POSTGRES_USER'
+                $r13 = Invoke-PerplPsqlScript -Psql $psql13 -Arguments $args13 -Root $script:Root -TimeoutSec 120 -Environment @{ 'PGPASSWORD' = $pw13 } -Secret $pw13 -Script $sql13
+                $lines13 = @($r13.stdout -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                $seen13 = @($lines13 | Where-Object { $_ -like 'table=*' } | ForEach-Object { $_.Substring(6) })
+                $mig13 = 0
+                foreach ($ln13 in @($lines13 | Where-Object { $_ -like 'migrations=*' })) {
+                    $mig13 = [int]($ln13.Substring(11).Trim())
+                }
+                foreach ($t13 in $required13) {
+                    if ($seen13 -notcontains $t13) { $f13 += ('table_absent:' + $t13) }
+                }
+                if ($mig13 -lt 1) { $f13 += 'migrations_absent' }
+                $n13 += ('база ' + $db13 + ': ключевых таблиц ' + $seen13.Count + ' из ' + $required13.Count + ', записей миграций ' + $mig13)
+            } catch {
+                $f13 += ('schema_unreadable:' + $_.Exception.Message)
+            }
+        }
+    }
+    $checks['W82-13'] = @{ ok = ($f13.Count -eq 0); fails = $f13; notes = $n13 }
+    $failsAll += $f13
 
     # --- Отчёт окна ---
 

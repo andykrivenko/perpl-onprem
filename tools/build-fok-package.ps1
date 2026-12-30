@@ -90,7 +90,12 @@ $items = @(
     # Источник значений — конфигурация установщика, замок только сверяется.
     @{ src = 'installer\fok\stack-services-lock.json'; dst = 'stack-services-lock.json' },
     @{ src = 'config\schema.json';  dst = 'config\schema.json' },
-    @{ src = 'config\example.json'; dst = 'config\example.json' }
+    @{ src = 'config\example.json'; dst = 'config\example.json' },
+    # Манифест развёртываний едет в корне пакета: шаг регистрации служб зовёт
+    # prefect deploy --all из каталога установки, и без манифеста на узле
+    # регистрировать нечего. До этой правки prefect.yaml в пакет не попадал,
+    # поэтому на чистой машине список развёртываний был пустым.
+    @{ src = 'prefect.yaml'; dst = 'prefect.yaml' }
 )
 # Модули: только файлы индекса git (Н6), по одному на .ps1.
 $modulePrefix = 'installer/fok/modules/'
@@ -114,6 +119,23 @@ foreach ($p in $reqFiles) {
     $items += @{ src = "requirements\$rel"; dst = "requirements\$rel" }
 }
 
+# Разделение потоков на ядерные и локальные — машинный артефакт сборки
+# (дополнение архитектора 30.12.2026 к задаче М). Локальные потоки обслуживают
+# роль laptop_2 как узла-донора и разработки и в пакет площадки не идут.
+# Неразделённый поток — отказ сборки, а не тихий пропуск: иначе новый локальный
+# поток уедет на площадку по умолчанию, никем не замеченный.
+$coreFlowsPath = Join-Path $RepoRoot 'build\fok-core-flows.json'
+if (-not (Test-Path $coreFlowsPath)) { throw "нет артефакта разделения потоков: $coreFlowsPath" }
+$coreDoc = Get-Content -LiteralPath $coreFlowsPath -Raw | ConvertFrom-Json
+$coreCatalog = @($coreDoc.core_catalog)
+$localCatalog = @($coreDoc.local_catalog)
+if ($coreCatalog.Count -eq 0) { throw 'артефакт разделения потоков пуст: build\fok-core-flows.json' }
+$catalogDirs = @($trackedFiles | Where-Object { $_.StartsWith('catalog/') } | ForEach-Object { ($_.Substring(8) -split '/')[0] } | Sort-Object -Unique)
+$unclassified = @($catalogDirs | Where-Object { ($coreCatalog -notcontains $_) -and ($localCatalog -notcontains $_) })
+if ($unclassified.Count -gt 0) { throw ("поток не разделён на ядерный и локальный: " + ($unclassified -join ', ')) }
+$missingCore = @($coreCatalog | Where-Object { $catalogDirs -notcontains $_ })
+if ($missingCore.Count -gt 0) { throw ("артефакт называет ядерным отсутствующий поток: " + ($missingCore -join ', ')) }
+
 # Каталог задач и обёртки переносятся как есть (дизайн, раздел 3). Состав — по
 # индексу git (Н6): посторонний файл в рабочем каталоге в пакет не попадёт.
 foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin/'; dst = 'bin' })) {
@@ -121,6 +143,10 @@ foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin
     if ($groupFiles.Count -eq 0) { throw ("каталог пуст в индексе git: " + $group.prefix) }
     foreach ($rel in $groupFiles) {
         $inner = $rel.Substring($group.prefix.Length) -replace '/', '\'
+        if ($group.prefix -eq 'catalog/') {
+            $top = $inner.Split([char]92)[0]
+            if ($coreCatalog -notcontains $top) { continue }
+        }
         $items += @{ src = "$($group.dst)\$inner"; dst = "$($group.dst)\$inner" }
     }
 }
@@ -131,7 +157,7 @@ foreach ($group in @(@{ prefix = 'catalog/'; dst = 'catalog' }, @{ prefix = 'bin
 # аудита шага 22 Н7). Список сверяется тестом с именами из обёрток.
 # Инструмент, которого нет в индексе git или нет на диске, — отказ сборки, а не
 # тихий пропуск: Н7 показал, чем кончается молчание списка.
-foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py')) {
+foreach ($t in @('watchdog-fok.ps1', 'start-ngrok-fok.ps1', 'start-ngrok-bridge-fok.ps1', 'ngrok-bridge-policy.yml.template', 'collect-versions-laptop2.ps1', 'prefect-vault.cmd.template', 'stamp-lines.js', 'prefect-schedules.py', 'prefect-deployments.py')) {
     if ($trackedFiles -notcontains "tools/$t") { throw "инструмент пакета не под контролем git: tools\$t" }
     $p = Join-Path $RepoRoot "tools\$t"
     if (-not (Test-Path $p)) { throw "нет инструмента пакета: tools\$t" }

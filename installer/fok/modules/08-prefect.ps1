@@ -125,6 +125,53 @@ function Install-PerplCmdService {
     return @{ name = $ServiceName; created = $true; status = $svc.Status.ToString() }
 }
 
+function Get-PerplPrefectClientEnv {
+    # Environment of a Prefect client call against the permanent server.
+    # The auth value is read from the vault here and travels only as the
+    # environment of the child process: it is never put on a command line and
+    # never printed, and -Secret masks it in any failure text.
+    param(
+        [Parameter(Mandatory=$true)][string]$ApiUrl,
+        [Parameter(Mandatory=$true)][string]$Home
+    )
+    $auth = Read-PerplSecretValue -Name 'PREFECT_API_AUTH_STRING'
+    if ([string]::IsNullOrWhiteSpace($auth)) {
+        throw 'vault secret PREFECT_API_AUTH_STRING has no value: module 07 creates it, and a client call without it answers 401'
+    }
+    return @{
+        variables = @{
+            'PREFECT_API_URL' = $ApiUrl
+            'PREFECT_HOME' = $Home
+            'PREFECT_API_AUTH_STRING' = $auth
+            'PYTHONUTF8' = '1'
+            'PYTHONIOENCODING' = 'utf-8'
+        }
+        secret = @($auth)
+    }
+}
+
+function Ensure-PerplWorkPool {
+    # Idempotent work pool. The worker is started with --pool after this call,
+    # and a worker started against a missing pool exits at once, so the pool is
+    # created here and proven by a read-back list, not by the create exit code
+    # alone. An existing pool is reported and left as is.
+    param(
+        [Parameter(Mandatory=$true)][string]$PrefectExe,
+        [Parameter(Mandatory=$true)][string]$PoolName,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory,
+        [Parameter(Mandatory=$true)][hashtable]$Client
+    )
+    $pattern = '(^|[^A-Za-z0-9_-])' + [regex]::Escape($PoolName) + '([^A-Za-z0-9_-]|$)'
+    $list = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
+    if ([bool]($list.stdout -match $pattern)) { return @{ name = $PoolName; created = $false } }
+    $null = Invoke-PerplProcess -FilePath $PrefectExe -Arguments ('work-pool create --type process ' + $PoolName) -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
+    $again = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
+    if (-not [bool]($again.stdout -match $pattern)) {
+        throw "work pool $PoolName did not appear after create: the read-back list has no such name"
+    }
+    return @{ name = $PoolName; created = $true }
+}
+
 Invoke-PerplStep -Name 'prefect' -Body {
     $root = $script:Root
     $result = @{}
@@ -279,17 +326,17 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $result.optional_markers_absent = $absentOptional
     $script:PerplOptionalMarkersAbsent = $absentOptional
 
-    # 6) Dispatcher first, then its worker, then a living answer from the API.
-    $started = @{}
-    foreach ($n in @('perpl-prefect', 'perpl-worker')) {
-        $started[$n] = (Start-PerplService -Name $n -TimeoutSec 240).started
-    }
-    $result.started = $started
-
+    # 6) Dispatcher first. The worker waits for its turn: it is started only
+    #    after the API answers and the work pool exists. A worker started
+    #    earlier polls a pool nobody created, exits, and nssm restarts it in a
+    #    loop while the install report shows a service that never took work.
     $port = [int]$svc['perpl-prefect'].port
     if ($port -lt 1) { throw 'installer config has no port for perpl-prefect' }
     $bind = [string]$svc['perpl-prefect'].bind
     if ([string]::IsNullOrWhiteSpace($bind)) { $bind = '127.0.0.1' }
+    $started = @{}
+    $started['perpl-prefect'] = (Start-PerplService -Name 'perpl-prefect' -TimeoutSec 240).started
+    $result.started = $started
 
     # 7) Readiness is measured on the protected API, not on the health page:
     #    /api/health answers 200 without credentials by design, so it proves
@@ -319,5 +366,111 @@ Invoke-PerplStep -Name 'prefect' -Body {
     }
     $result.readiness = $probe
     $result.readiness_status = 401
+
+    # 8) Work pool of the worker. The pool is the contract between the pool
+    #    name in prefect.yaml, the worker command line from the installer
+    #    config and the deployments the next step registers; it is created
+    #    here, before the worker, and proven by a read-back list.
+    $apiUrl = 'http://' + $bind + ':' + $port + '/api'
+    $prefectHome = Join-Path $root 'state\prefect-home'
+    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -Home $prefectHome
+    $pool = Ensure-PerplWorkPool -PrefectExe $prefectExe -PoolName 'perpl-process' -WorkingDirectory $root -Client $client
+    $result.work_pool = $pool.name
+    $result.work_pool_created = $pool.created
+
+    # 9) Worker last: it polls a pool that exists behind a protected API that
+    #    answers. Its command line comes from the installer config, so the pool
+    #    named there and the pool created here must be the same, or the worker
+    #    takes no work from the deployments of this node while the report looks
+    #    green.
+    $wc = [string]$svc['perpl-worker'].arguments
+    if ($wc -notmatch [regex]::Escape('--pool ' + $pool.name)) {
+        throw "perpl-worker command line does not poll work pool $($pool.name): a worker on another pool takes no work from the deployments of this node"
+    }
+    $started['perpl-worker'] = (Start-PerplService -Name 'perpl-worker' -TimeoutSec 240).started
+    $result.started = $started
+    return $result
+}
+
+Invoke-PerplStep -Name 'deployments' -Body {
+    # Registration of the process layer (architect task M, item b): every
+    # deployment declared by prefect.yaml is registered on the permanent
+    # server and proven by a read-back. The manifest is the single source: the
+    # expected set is read from the same file the server is filled from, so a
+    # hand edit of one side cannot pass as a match.
+    $root = $script:Root
+    $result = @{}
+    $manifest = Join-Path $root 'prefect.yaml'
+    if (-not (Test-Path -LiteralPath $manifest)) {
+        throw "deployment manifest is absent: $manifest. Module 12 copies it from the package; its absence at this step is a wrong step order."
+    }
+    $svc = @{}
+    foreach ($s in @($cfg.services)) { $svc[[string]$s.name] = $s }
+    foreach ($n in @('perpl-prefect', 'perpl-worker')) {
+        if (-not $svc.ContainsKey($n)) { throw "installer config has no service $n" }
+    }
+    $port = [int]$svc['perpl-prefect'].port
+    if ($port -lt 1) { throw 'installer config has no port for perpl-prefect' }
+    $bind = [string]$svc['perpl-prefect'].bind
+    if ([string]::IsNullOrWhiteSpace($bind)) { $bind = '127.0.0.1' }
+    $venvRel = [string]$cfg.prefect.venv_dir
+    if ([string]::IsNullOrWhiteSpace($venvRel)) { throw 'installer config has no prefect.venv_dir' }
+    $venv = Join-Path $root $venvRel
+    $venvPy = Join-Path $venv 'Scripts\python.exe'
+    $prefectExe = Join-Path $venv 'Scripts\prefect.exe'
+    if (-not (Test-Path -LiteralPath $prefectExe)) {
+        throw "prefect CLI is absent: $prefectExe. Module 08 builds the venv earlier; its absence at this step is a wrong step order."
+    }
+    $tool = Join-Path $root 'tools\prefect-deployments.py'
+    if (-not (Test-Path -LiteralPath $tool)) {
+        throw "deployment snapshot tool is absent: $tool. The package carries tools\prefect-deployments.py; without it the manifest cannot be checked against the server."
+    }
+    $apiUrl = 'http://' + $bind + ':' + $port + '/api'
+    $prefectHome = Join-Path $root 'state\prefect-home'
+    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -Home $prefectHome
+
+    # 1) Expected set from the manifest, read by the same tool the acceptance
+    #    uses, so both sides of the comparison come from one reader.
+    $snap = Invoke-PerplProcess -FilePath $venvPy -Arguments ('"' + $tool + '" snapshot "' + $manifest + '"') -WorkingDirectory $root -TimeoutSec 300 -Secret $client.secret
+    $expected = @(($snap.stdout | ConvertFrom-Json).deployments | ForEach-Object { [string]$_.name })
+    if ($expected.Count -eq 0) { throw "deployment manifest names no deployments: $manifest" }
+    $result.manifest_deployments = $expected.Count
+
+    # 2) What the server holds before this step touches it. Rollback removes
+    #    only what this step added: a deployment that lived here before the
+    #    install is not ours to delete.
+    $pre = Invoke-PerplProcess -FilePath $venvPy -Arguments ('"' + $tool + '" registered') -WorkingDirectory $root -TimeoutSec 300 -Environment $client.variables -Secret $client.secret
+    $before = @(($pre.stdout | ConvertFrom-Json).deployments | ForEach-Object { [string]$_.name })
+    $result.registered_before = $before.Count
+    Register-PerplRollback -Undo {
+        param($p)
+        $env = Get-PerplPrefectClientEnv -ApiUrl $p.apiUrl -Home $p.home
+        $arg = '"' + $p.tool + '" delete --names ' + ($p.names -join ',')
+        if (@($p.before).Count -gt 0) { $arg += ' --except ' + (@($p.before) -join ',') }
+        $null = Invoke-PerplProcess -FilePath $p.python -Arguments $arg -WorkingDirectory $p.root -TimeoutSec 900 -Environment $env.variables -Secret $env.secret
+    } -UndoArgs @(@{ tool = $tool; python = $venvPy; root = $root; apiUrl = $apiUrl; home = $prefectHome; names = $expected; before = $before })
+
+    # 3) Registration. --no-prompt is required: the command asks questions in
+    #    an interactive terminal and the installer has none. The auth value
+    #    reaches the child as environment only, never as an argument.
+    $deploy = Invoke-PerplProcess -FilePath $prefectExe -Arguments '--no-prompt deploy --all' -WorkingDirectory $root -TimeoutSec 3600 -Environment $client.variables -Secret $client.secret
+    $result.deploy_exit = $deploy.exit
+
+    # 4) Read-back: the list on the server must be exactly the manifest. A
+    #    missing name means the deployment does not exist and its schedule
+    #    never fires; an extra name means the server drifted from the file.
+    $reg = Invoke-PerplProcess -FilePath $venvPy -Arguments ('"' + $tool + '" registered') -WorkingDirectory $root -TimeoutSec 300 -Environment $client.variables -Secret $client.secret
+    $rows = @(($reg.stdout | ConvertFrom-Json).deployments)
+    $now = @($rows | ForEach-Object { [string]$_.name })
+    $missing = @($expected | Where-Object { $now -notcontains $_ })
+    $extra = @($now | Where-Object { $expected -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        throw ("deployments are not registered: " + ($missing -join ', '))
+    }
+    if ($extra.Count -gt 0) {
+        throw ("the server holds deployments outside the manifest: " + ($extra -join ', '))
+    }
+    $result.registered = $now.Count
+    $result.registered_names = $now
     return $result
 }
