@@ -2,9 +2,11 @@
 
 Решение владельца от 30.12.2026: адрес зарезервированного TCP-туннеля ngrok
 берётся из конфигурации установки (поле tunnel.tcp_remote_addr), а не задаётся
-руками на узле. Поля нет — поведение прежнее: ngrok выдаёт адрес при каждом
-старте. Поле есть — шаг 11 кладёт адрес в окружение службы, а обёртка передаёт
-его агенту как --url tcp://<адрес>.
+руками на узле. Поле задано — шаг 11 кладёт адрес в окружение службы, а обёртка
+передаёт его агенту как --url tcp://<адрес>. Поле пустое или отсутствует —
+именованный отказ точки подготовки (provisioning fault) и в шаге 11, и в обёртке:
+прежнее поведение со случайным адресом означало потерю удалённого управления
+площадкой после каждого перезапуска службы (блокер E, П32).
 
 Флаг --url, а не --remote-addr: в справке ngrok агента раздел ngrok tcp
 помечает --remote-addr устаревшим и указывает --url. Это отклонение от буквы
@@ -164,6 +166,17 @@ class TestTunnelStepPublishesAddress:
             "форма host:port проверяется выражением, а не доверием к входу"
         )
 
+    def test_empty_field_stops_the_step_as_a_provisioning_fault(self):
+        t = _module_text()
+        start = t.index("if ([string]::IsNullOrWhiteSpace($remoteAddr)) {")
+        block = t[start:t.index("\n    }\n", start)]
+        assert "throw" in block, "пустой адрес обязан остановить шаг, а не оставить случайный"
+        assert "provisioning fault" in block, "отказ обязан быть назван точкой подготовки"
+        assert "tunnel.tcp_remote_addr" in block, "сообщение обязано называть поле конфигурации"
+        assert "bootstrap-fok.ps1 -ConfigPath" in block, "сообщение обязано называть путь доставки"
+        fallback = t.index("& $ngrok") if "& $ngrok" in t else None
+        assert fallback is None, "в модуле нет запуска без адреса"
+
     def test_wrong_form_stops_the_step_with_explanation(self):
         t = _module_text()
         start = t.index("if ($remoteAddr -notmatch ")
@@ -174,7 +187,7 @@ class TestTunnelStepPublishesAddress:
 
 
 class TestWrapperPassesAddressToAgent:
-    """Обёртка службы: без переменной прежняя команда, с переменной — --url."""
+    """Обёртка службы: без переменной отказ, с переменной — --url."""
 
     def test_wrapper_reads_address_from_process_environment(self):
         t = _wrapper_text()
@@ -236,25 +249,37 @@ class TestWrapperPassesAddressToAgent:
                 check=False,
                 env=env,
             )
-            assert run.returncode == 0, (run.stdout or "") + (run.stderr or "")
-            assert args_file.exists(), "подставной агент не запускался"
-            return [
-                line for line in args_file.read_text(encoding="utf-8").splitlines() if line
-            ]
+            output = (run.stdout or "") + (run.stderr or "")
+            args = []
+            if args_file.exists():
+                args = [
+                    line for line in args_file.read_text(encoding="utf-8").splitlines() if line
+                ]
+            return run.returncode, output, args
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_absent_address_keeps_current_command(self):
-        args = self.run_wrapper(None)
-        assert args[:2] == ["tcp", "5985"], args
-        assert "--url" not in args, f"без адреса флага --url быть не должно: {args}"
-        assert "--remote-addr" not in args, args
-        assert "--log-format" in args and "logfmt" in args, args
+    def test_absent_address_stops_the_wrapper_with_a_named_error(self):
+        # Блокер E, П32: случайный адрес больше не выдаётся молча. Обёртка обязана
+        # отказать названной ошибкой и не запускать агент вовсе.
+        rc, output, args = self.run_wrapper(None)
+        assert rc != 0, output
+        assert "NGROK_TCP_REMOTE_ADDR_NOT_SET" in output, output
+        assert "provisioning fault" in output, output
+        assert args == [], f"агент не должен запускаться без адреса: {args}"
+
+    def test_empty_address_is_the_same_refusal(self):
+        rc, output, args = self.run_wrapper("")
+        assert rc != 0, output
+        assert "NGROK_TCP_REMOTE_ADDR_NOT_SET" in output, output
+        assert args == [], f"пустая переменная — тот же отказ: {args}"
 
     def test_present_address_goes_as_url(self):
-        args = self.run_wrapper("1.tcp.eu.ngrok.io:14332")
+        rc, output, args = self.run_wrapper("1.tcp.eu.ngrok.io:14332")
+        assert rc == 0, output
         assert args[:2] == ["tcp", "5985"], args
         assert "--url" in args, f"адрес обязан уйти флагом --url: {args}"
         assert args[args.index("--url") + 1] == "tcp://1.tcp.eu.ngrok.io:14332", args
         assert "--remote-addr" not in args, args
+        assert "--log-format" in args and "logfmt" in args, args
 

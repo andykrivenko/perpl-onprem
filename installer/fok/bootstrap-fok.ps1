@@ -10,15 +10,34 @@
 #   DEEPSEEK_API_KEY, NGROK_AUTHTOKEN — дальше в установщик.
 # Значения не печатаются и не пишутся в файлы.
 #
-# Запуск: powershell -ExecutionPolicy Bypass -File bootstrap-fok.ps1
+# Запуск: powershell -ExecutionPolicy Bypass -File bootstrap-fok.ps1 -ConfigPath C:\Perpl_onprem\config\node.json
+#
+# Конфигурация узла: файл с параметрами площадки, включая зарезервированный адрес
+# туннеля управления (поле tunnel.tcp_remote_addr). Файл живёт на узле вне
+# репозитория и передаётся установщику параметром -ConfigPath. Без него установщик
+# берёт пример из пакета, где адрес пуст, и шаг 11 отказывает именованной ошибкой
+# точки подготовки (provisioning fault), а не запускает туннель со случайным
+# адресом (блокер E, П32).
 
 param(
     [string]$Root = 'C:\Perpl_onprem',
     [string]$Repo = 'andykrivenko/perpl-onprem',
-    [string]$ApiBase = 'https://api.github.com'
+    [string]$ApiBase = 'https://api.github.com',
+    [string]$ConfigPath
 )
 
 $ErrorActionPreference = 'Continue'
+
+# Конфигурация узла проверяется до скачивания: отказ по отсутствующему файлу
+# должен стоить секунду, а не полную загрузку пакета. Код возврата 2 — отказ до
+# первого шага, состояние узла не тронуто (тот же смысл, что у установщика).
+if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        Write-Host ("bootstrap: конфигурация узла не найдена: " + $ConfigPath)
+        exit 2
+    }
+    $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
+}
 
 # TLS 1.2 явно: PS 5.1 без него не говорит с api.github.com.
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
@@ -137,8 +156,17 @@ try {
     # 4) Оркестратор, с таймаутом ожидания. Секреты уходят дальше переменными
     #    окружения, не аргументами.
     $env:PERPL_INSTALLER_DIR = $dst
+    # Конфигурация узла уходит установщику параметром, когда задана; секреты
+    # по-прежнему идут только переменными окружения, не аргументами.
+    $installArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File', $install, '-Root', $Root)
+    if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+        # Кавычки вокруг пути: Start-Process склеивает аргументы пробелом, и путь
+        # с пробелом без кавычек распался бы на два аргумента.
+        $installArgs += @('-ConfigPath', ('"' + $ConfigPath + '"'))
+        Write-Host ('bootstrap: конфигурация узла ' + $ConfigPath)
+    }
     $p = Start-Process -FilePath 'powershell.exe' `
-        -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', $install, '-Root', $Root) `
+        -ArgumentList $installArgs `
         -PassThru -NoNewWindow
     # Р2: объект процесса обязан удерживать дескриптор, иначе .ExitCode после
     # WaitForExit отдаёт пустое значение и провал установки выглядит как успех.

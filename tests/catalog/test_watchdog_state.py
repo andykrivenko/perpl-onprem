@@ -172,3 +172,80 @@ def test_failed_service_restart_is_reported_and_reverted(wd, tmp_path, monkeypat
     assert verdict == "restart_fail_reverted"
     assert "rc=1" in detail
     assert live.read_text(encoding="utf-8") == "// live\n"
+
+
+def test_a_damaged_working_file_restores_from_the_state_copy(wd, tmp_path, monkeypatch):
+    """Жёлтое F, П33: эталон — копия в state, а не сам рабочий файл.
+
+    При ссылке эталона на tools/mcp-limit.js порча рабочего файла означала бы
+    несовпадение хэша и восстановление не срабатывало бы: сторож ищет копию,
+    сверяет её отпечаток с записью и только потом возвращает файл. Здесь рабочий
+    файл испорчен, копия цела, и возврат обязан пройти из копии.
+    """
+    root = tmp_path
+    (root / "tools").mkdir()
+    (root / "state" / "tmp").mkdir(parents=True)
+    (root / "state" / "ops").mkdir(parents=True)
+    live = root / "tools" / "mcp-limit.js"
+    live.write_text("// damaged working file\n", encoding="utf-8")
+    copy = root / "state" / "ops" / "mcp-limit.last-good.js"
+    copy.write_text("// good copy of the limiter\n", encoding="utf-8")
+    good_sha = wd.sha(str(copy))
+    assert good_sha != wd.sha(str(live)), "файлы обязаны различаться, иначе тест ничего не проверяет"
+    lg = root / "state" / "params" / "limiter-last-good.json"
+    lg.parent.mkdir(parents=True)
+    lg.write_text(
+        json.dumps({"records": [{"source": "state/ops/mcp-limit.last-good.js", "sha256": good_sha}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(wd, "ROOT", str(root))
+    monkeypatch.setattr(wd, "LIVE", str(live))
+    monkeypatch.setattr(wd, "LG", str(lg))
+    monkeypatch.setattr(wd, "syntax", lambda p: 0)
+    monkeypatch.setattr(wd, "testport", lambda p: (True, "ok"))
+    monkeypatch.setattr(wd, "nssm_restart", lambda: (0, ""))
+    # Уборка резервной копии идёт через cmd /c del: на сборочной машине POSIX
+    # такого файла нет, поэтому вызов подменяется — проверяется возврат файла,
+    # а не уборка.
+    monkeypatch.setattr(wd.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(
+        wd,
+        "http",
+        lambda method, url, body=None, timeout=4, ua="perpl-watchdog-1": (
+            (200, json.dumps({"ok": True, "policy_mode": "none"}))
+            if url.endswith("/__limit/health")
+            else (401, json.dumps({"error": {"code": 401}}))
+        ),
+    )
+    verdict, detail = wd.do_restore(False, "20261230T000000Z")
+    assert verdict == "restore_applied", detail
+    assert live.read_text(encoding="utf-8") == "// good copy of the limiter\n", (
+        "рабочий файл возвращён из копии эталона"
+    )
+    assert detail == "mcp-limit.last-good.js", detail
+
+
+def test_a_tampered_copy_is_not_used_for_restore(wd, tmp_path, monkeypatch):
+    """Копия сверяется по хэшу: подменённый эталон восстановлением не становится."""
+    root = tmp_path
+    (root / "tools").mkdir()
+    (root / "state" / "tmp").mkdir(parents=True)
+    (root / "state" / "ops").mkdir(parents=True)
+    live = root / "tools" / "mcp-limit.js"
+    live.write_text("// damaged working file\n", encoding="utf-8")
+    copy = root / "state" / "ops" / "mcp-limit.last-good.js"
+    copy.write_text("// good copy of the limiter\n", encoding="utf-8")
+    lg = root / "state" / "params" / "limiter-last-good.json"
+    lg.parent.mkdir(parents=True)
+    lg.write_text(
+        json.dumps({"records": [{"source": "state/ops/mcp-limit.last-good.js", "sha256": "AB" * 32}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(wd, "ROOT", str(root))
+    monkeypatch.setattr(wd, "LIVE", str(live))
+    monkeypatch.setattr(wd, "LG", str(lg))
+    verdict, detail = wd.do_restore(False, "20261230T000000Z")
+    assert verdict == "no_verified_copy", (verdict, detail)
+    assert live.read_text(encoding="utf-8") == "// damaged working file\n", (
+        "без сверенной копии рабочий файл не трогается"
+    )

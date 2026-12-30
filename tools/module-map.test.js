@@ -142,6 +142,22 @@ test('a missing source of descriptions is red', () => {
   assert.deepStrictEqual(codes(result), ['unreadable manifests/module-map.json']);
 });
 
+// The gate report names the map and the source by the same strings on every
+// platform. Built with path.join they carried the platform separator, and the
+// three negative scenarios above went red on the Windows CI leg while staying
+// green on Linux: the defect was the same, the message differed. This test pins
+// the spelling itself, so the separator cannot come back through path.join.
+test('gate identifiers use slashes on every platform', () => {
+  assert.strictEqual(M.SOURCE_FILE, 'manifests/module-map.json');
+  assert.strictEqual(M.ARTIFACT_FILE, 'docs/module-map.md');
+  const dir = sourceTree();
+  fs.unlinkSync(path.join(dir, M.ARTIFACT_FILE));
+  const result = M.verify({ root: dir });
+  const ids = codes(result);
+  assert.deepStrictEqual(ids, ['artifact_missing docs/module-map.md']);
+  assert.ok(!ids.some((id) => id.includes('\\')), 'идентификатор не несёт разделитель платформы: ' + JSON.stringify(ids));
+});
+
 test('a duplicated entry is red', () => {
   const dir = sourceTree([
     { path: 'tools/one.ps1', role: 'установка', purpose: 'Первый инструмент.' },

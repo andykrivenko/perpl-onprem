@@ -17,8 +17,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const SOURCE_FILE = path.join('manifests', 'module-map.json');
-const ARTIFACT_FILE = path.join('docs', 'module-map.md');
+// The two paths are written with forward slashes and are not built with
+// path.join on purpose: they double as identifiers in the gate report. Built with
+// path.join they carried the platform separator, and the same defect was reported
+// as 'docs\module-map.md' on Windows against 'docs/module-map.md' on Linux, so the
+// negative scenarios of the gate went red on the Windows CI leg only. fs accepts
+// forward slashes on Windows, so one spelling serves both the file system and the
+// report.
+const SOURCE_FILE = 'manifests/module-map.json';
+const ARTIFACT_FILE = 'docs/module-map.md';
 const ROLES = ['установка', 'исполнение', 'контроль', 'документ'];
 
 // GROUPS is the collected scope. A directory that is not listed here stays

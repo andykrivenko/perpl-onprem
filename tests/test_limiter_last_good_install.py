@@ -1,9 +1,11 @@
 """Эталон сторожа ограничителя создаёт установка, а не человек.
 
-Поручение архитектора 30.12.2026, пункт П31, пункт 2. Сторож восстанавливает
-tools\\mcp-limit.js из записи limiter-last-good.json, и без этой записи первый
-цикл после установки видит только «эталона ещё нет»: восстанавливать нечего.
-Модуль 09-limit теперь сам кладёт запись с отпечатком установленного файла.
+Поручение архитектора 30.12.2026: пункт П31, пункт 2 — установка сама кладёт
+эталон сторожа; пункт П33 (жёлтое F) — эталон ссылается на отдельную копию в
+state\\ops, а не на рабочий файл tools\\mcp-limit.js. При ссылке на рабочий файл
+порча файла означала бы несовпадение хэша и восстановление не срабатывало бы.
+Модуль 09-limit кладёт рядом с записью limiter-last-good.json копию
+state\\ops\\mcp-limit.last-good.js и пишет в запись отпечаток этой копии.
 
 Три свойства проверяются здесь по тексту модуля, потому что PowerShell на
 сборочной машине нет и живой прогон шага невозможен:
@@ -51,13 +53,31 @@ def test_an_existing_record_is_never_overwritten() -> None:
     assert guard < write, "запись идёт только в ветке отсутствия файла"
 
 
-def test_the_record_holds_the_hash_of_the_installed_limiter_file() -> None:
+def test_the_copy_lives_in_state_ops_beside_the_record() -> None:
+    # П33: эталон — отдельная копия. Ссылка на рабочий файл означала бы, что при
+    # его порче хэш не совпадёт и восстанавливать будет нечего.
     text = module_text()
-    assert "(Get-FileHash -LiteralPath $limitScript -Algorithm SHA256).Hash" in text, (
-        "отпечаток берётся с установленного файла ограничителя"
+    assert "$lastGoodCopyDir = Join-Path $stateDir 'ops'" in text, (
+        "копия эталона лежит в state\\ops, рядом с прочими артефактами узла"
     )
-    assert "source = 'tools/mcp-limit.js'" in text, (
-        "путь в записи тот же, по которому сторож ищет копию"
+    assert "$lastGoodCopyPath = Join-Path $lastGoodCopyDir 'mcp-limit.last-good.js'" in text, (
+        "у копии своё имя: рабочий файл и эталон не один и тот же файл"
+    )
+    copy_at = text.index("Copy-Item -LiteralPath $limitScript -Destination $lastGoodCopyPath")
+    sha_at = text.index("(Get-FileHash -LiteralPath $lastGoodCopyPath -Algorithm SHA256).Hash")
+    assert copy_at < sha_at, "копия снимается до вычисления отпечатка: отпечаток принадлежит копии"
+
+
+def test_the_record_holds_the_hash_of_the_copy_not_the_working_file() -> None:
+    text = module_text()
+    assert "source = 'state/ops/mcp-limit.last-good.js'" in text, (
+        "путь в записи тот же, по которому сторож ищет копию: относительный от корня узла"
+    )
+    assert "source = 'tools/mcp-limit.js'" not in text, (
+        "рабочий файл не может быть эталоном самого себя (жёлтое F, П33)"
+    )
+    assert "(Get-FileHash -LiteralPath $lastGoodCopyPath -Algorithm SHA256).Hash" in text, (
+        "отпечаток берётся с копии эталона"
     )
     assert "$result.last_good_sha256 = $limitSha" in text, "отпечаток виден в итоге шага"
 
@@ -90,6 +110,9 @@ def test_the_new_file_is_rolled_back_like_the_other_files_of_the_step() -> None:
     block = text[start:start + 1400]
     assert "Register-PerplRollback" in block, "новый файл шага возвращается откатом"
     assert "-UndoArgs @($lastGoodPath)" in block
+    assert "-UndoArgs @($lastGoodCopyPath)" in block, (
+        "копия эталона — тоже новый файл шага и возвращается тем же откатом"
+    )
 
 
 def test_the_record_uses_the_fields_the_watchdog_reads() -> None:
@@ -100,6 +123,7 @@ def test_the_record_uses_the_fields_the_watchdog_reads() -> None:
     assert 'r.get("source")' in watchdog and 'r.get("sha256")' in watchdog, (
         "поля записи обязаны совпадать с тем, что читает сторож"
     )
-    sample = json.dumps({"records": [{"source": "tools/mcp-limit.js", "sha256": "AB" * 32}]})
+    sample = json.dumps({"records": [{"source": "state/ops/mcp-limit.last-good.js", "sha256": "AB" * 32}]})
     parsed = json.loads(sample)
-    assert parsed["records"][0]["source"].startswith("tools/"), "путь записи относительный"
+    assert not parsed["records"][0]["source"].startswith(("/", "C:")), "путь записи относительный"
+    assert parsed["records"][0]["source"].startswith("state/ops/"), "запись ссылается на копию эталона"
