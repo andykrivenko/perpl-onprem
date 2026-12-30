@@ -12,7 +12,7 @@ goto usage
 if "%~2"=="" goto usage
 if not exist "%ROOT%\catalog\%~2\flow.py" ( echo FLOW_NOT_FOUND %~2 & exit /b 3 )
 shift
-"%PY%" "%ROOT%\catalog\%~1\flow.py"
+call "%ROOT%\bin\prefect-vault.cmd" "%PY%" "%ROOT%\catalog\%~1\flow.py"
 exit /b %ERRORLEVEL%
 :test
 if "%~2"=="" goto usage
