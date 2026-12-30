@@ -1044,6 +1044,8 @@ class TestNodeProfileWriter(unittest.TestCase):
                 [pwsh, "-NoProfile", "-File", str(path)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=180,
                 check=False,
             )
@@ -1345,6 +1347,8 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
             [pwsh, "-NoProfile", "-Command", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             check=False,
             env=env,
@@ -1525,7 +1529,7 @@ $out | ForEach-Object { $_.ToString() }
         for name, value in flags.items():
             if value:
                 argv.append("-" + name)
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
         return proc.stdout + proc.stderr, root
 
     def test_real_removal_reaches_a_true_clean_state(self):
