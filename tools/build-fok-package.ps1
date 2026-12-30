@@ -93,11 +93,12 @@ $items = @(
     @{ src = 'installer\fok\install-fok.ps1';   dst = 'install-fok.ps1' },
     @{ src = 'installer\fok\common.psm1';       dst = 'common.psm1' },
     @{ src = 'installer\fok\uninstall-fok.ps1'; dst = 'uninstall-fok.ps1' },
-    # Запускатор загрузчика: одна строка, powershell -NoProfile -ExecutionPolicy Bypass
-    # -File bootstrap-fok.ps1. Нужен там, где политика исполнения узла запрещает
-    # .ps1 по двойному щелчку: сам загрузчик остаётся точкой входа и себя не
-    # перезапускает, запускатор только снимает вопрос политики и профиля.
-    @{ src = 'installer\fok\run-bootstrap.cmd'; dst = 'run-bootstrap.cmd' },
+    # Запускатор в пакет не едет: run-bootstrap.cmd зовёт bootstrap-fok.ps1,
+    # которого в пакете нет (он лежит в репозитории), и получался круг — загрузчик
+    # скачивает пакет с GitHub, а пакет зовёт файл, доступный только из
+    # репозитория. Находка P4E 30.12.2026 (пункт 5). Точка входа — загрузчик из
+    # репозитория или сети, он же собирает пакет; запускатор остаётся в
+    # репозитории рядом с ним, для узлов с запретом .ps1 по двойному щелчку.
     @{ src = 'installer\fok\config-validate.ps1'; dst = 'config-validate.ps1' },
     @{ src = 'installer\fok\stack-lock.ps1';      dst = 'stack-lock.ps1' },
     # Замок служб стека — справка о доноре (laptop_2). Едет в пакет, потому что
@@ -276,6 +277,13 @@ foreach ($af in $asFiles) {
         continue
     }
     if ($af.Name -match '^\.env($|\.)' -and $af.Name -ne '.env.example') {
+        $asSkipped += $rel
+        continue
+    }
+    # Чужие идентификаторы проекта в пакет не едут: .agentsecrets/project.json и
+    # .vercel/repo.json принадлежат чужой рабочей области, а не стеку, и в
+    # исходниках API хранилища оказались случайно. Находка P4E 30.12.2026.
+    if ($rel -match '(^|[\\/])(\.agentsecrets|\.vercel)([\\/]|$)') {
         $asSkipped += $rel
         continue
     }

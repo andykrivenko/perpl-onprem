@@ -166,3 +166,13 @@ class TestGitFallback:
         text = builder_text()
         assert "& $gitExe -C $RepoRoot @GitArgs" in text, "вызов идёт через найденный бинарник"
         assert "& git -C $RepoRoot" not in text, "прямой вызов git из PATH оставил бы живой отказ"
+
+
+def test_as_server_src_foreign_project_ids_are_not_packed():
+    # Пункт «мелочи» P4E 30.12.2026: .agentsecrets/project.json и
+    # .vercel/repo.json — чужие идентификаторы, в пакет они не едут.
+    builder = BUILDER.read_text(encoding="utf-8-sig")
+    lines = [ln for ln in builder.splitlines() if "-match" in ln and ".agentsecrets" in ln]
+    assert len(lines) == 1
+    assert ".vercel" in lines[0]
+    assert "asSkipped" in lines[0] or "$asSkipped += $rel" in builder

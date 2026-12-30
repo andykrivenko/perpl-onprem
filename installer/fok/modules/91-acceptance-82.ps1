@@ -371,16 +371,42 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         $keyRecorded = $true
     } else {
         $h7 = @{ 'Content-Type' = 'application/json' }
-        $r7 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/session' -Headers $h7
+        # Живая форма движка 2.6.4 (проба 30.12.2026 на временном движке):
+        # сессия — POST /api/session под базовой авторизацией opencode:<пароль>
+        # (401 без пароля, 200 с паролем, id в data.id), сообщение — POST
+        # /api/session/<id>/prompt, ответ — запись type=assistant с частями
+        # content[].type=text в списке GET /api/session/<id>/message. Путь
+        # /session у 2.6.4 отвечает 405, прежняя проба сессии не создавала.
+        $pw7 = Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'
+        if (-not [string]::IsNullOrWhiteSpace($pw7)) {
+            $h7['Authorization'] = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('opencode:' + $pw7))
+        }
+        $r7 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/api/session' -Headers $h7 -Method 'POST' -Body '{}'
         $sid = ''
         if ($r7.code -eq 200 -and $r7.body) {
-            try { $sid = [string](($r7.body | ConvertFrom-Json).id) } catch { $sid = '' }
+            try { $sid = [string](($r7.body | ConvertFrom-Json).data.id) } catch { $sid = '' }
         }
         if (-not $sid) { $f7 += 'model_no_answer: сессия движка не создана' }
         else {
-            $body = '{"parts":[{"type":"text","text":"ответь одним словом: жив"}]}'
-            $r7b = Invoke-Perpl82Web -Uri ('http://127.0.0.1:4096/session/' + $sid + '/message') -Headers $h7 -TimeoutSec 120 -Method 'POST' -Body $body
-            if ($r7b.code -eq 200 -and -not [string]::IsNullOrWhiteSpace([string]$r7b.body)) { $modelAlive = $true }
+            $r7b = Invoke-Perpl82Web -Uri ('http://127.0.0.1:4096/api/session/' + $sid + '/prompt') -Headers $h7 -TimeoutSec 60 -Method 'POST' -Body '{"text":"ping"}'
+            if ($r7b.code -eq 200) {
+                $deadline7 = (Get-Date).AddSeconds(180)
+                while ((Get-Date) -lt $deadline7) {
+                    Start-Sleep -Seconds 3
+                    $r7c = Invoke-Perpl82Web -Uri ('http://127.0.0.1:4096/api/session/' + $sid + '/message') -Headers $h7 -TimeoutSec 60
+                    if ($r7c.code -ne 200 -or -not $r7c.body) { continue }
+                    $list7 = $null
+                    try { $list7 = ($r7c.body | ConvertFrom-Json).data } catch { $list7 = $null }
+                    foreach ($m7 in @($list7)) {
+                        if ([string]$m7.type -ne 'assistant') { continue }
+                        foreach ($part7 in @($m7.content)) {
+                            if ([string]$part7.type -eq 'text' -and -not [string]::IsNullOrWhiteSpace([string]$part7.text)) { $modelAlive = $true }
+                        }
+                    }
+                    if ($modelAlive) { break }
+                }
+            }
+        }
         }
         if (-not $modelAlive) {
             # Ключ доставлен, а модель молчит — красное; ключа нет — запись выше.
@@ -424,28 +450,42 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
 
     $f9 = @()
     $n9 = @()
-    # Целевая конфигурация движка: файл на месте, shell закрыт, разрешён только
-    # prefect-run.cmd. Живой ответ движка этого не показывает — он говорит, что
-    # движок поднят, но не с какими правами. Наблюдение, а не красное: конфигурацию
-    # ставит шаг 09-engine и он же падает, если запрета нет; приёмка лишь называет
-    # состояние файла, под которым движок работает, чтобы расхождение было видно в
-    # отчёте. Читается файл узла, а не шаблон пакета. Запрет берётся только в
-    # связке «действие shell, ресурс *, эффект deny», разрешение — в связке
-    # «действие shell, ресурс с prefect-run.cmd, эффект allow»: слово shell в
-    # файле без этих связок ничего не доказывает.
-    $cfgEngine = Join-Path $script:Root 'config\opencode.jsonc'
-    $cfgShell = 'absent'
-    if (-not (Test-Path -LiteralPath $cfgEngine)) {
-        $n9 += 'engine_config=absent'
-    } else {
-        $cfgText = ''
-        try { $cfgText = Get-Content -LiteralPath $cfgEngine -Raw } catch { $cfgText = '' }
-        $denyAll = ($cfgText -match '\{\s*"action"\s*:\s*"shell"\s*,\s*"resource"\s*:\s*"\*"\s*,\s*"effect"\s*:\s*"deny"\s*\}')
-        $allowRun = ($cfgText -match '\{\s*"action"\s*:\s*"shell"\s*,\s*"resource"\s*:\s*"[^"]*prefect-run\.cmd[^"]*"\s*,\s*"effect"\s*:\s*"allow"\s*\}')
-        if ($denyAll -and $allowRun) { $cfgShell = 'closed' }
-        elseif ($denyAll) { $cfgShell = 'closed_for_all' }
-        else { $cfgShell = 'open' }
+    # Целевая конфигурация движка проверяется по живому перечню источников:
+    # GET /api/config движка 2.6.4 отдаёт прочитанные источники, и в живой пробе
+    # 30.12.2026 первым в нём стоит C:\ProgramData\opencode\opencode.jsonc с уже
+    # разобранными permissions. Файл config\opencode.jsonc установки движок не
+    # читает, поэтому чтение его с диска давало ложное closed. Запрет берётся
+    # только в связке «действие shell, ресурс *, эффект deny», разрешение — в
+    # связке «действие shell, ресурс с prefect-run.cmd, эффект allow»: слово
+    # shell без этих связок ничего не доказывает. Отсутствие документа в перечне
+    # читаемых источников — отдельное состояние, а не закрытый запрет.
+    $cfgShell = 'unreadable'
+    $pw9 = Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'
+    $h9 = @{}
+    if (-not [string]::IsNullOrWhiteSpace($pw9)) {
+        $h9['Authorization'] = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('opencode:' + $pw9))
+    }
+    $r9c = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/api/config' -Headers $h9 -TimeoutSec 30
+    if ($r9c.code -eq 200 -and $r9c.body) {
+        $cfgShell = 'absent'
+        $src9 = $null
+        try { $src9 = @($r9c.body | ConvertFrom-Json) } catch { $src9 = $null }
+        $doc9 = @($src9 | Where-Object { [string]$_.type -eq 'document' -and ([string]$_.path) -match 'ProgramData\\opencode\\opencode\.jsonc$' })
+        if ($doc9.Count -gt 0) {
+            $denyAll = $false
+            $allowRun = $false
+            foreach ($perm9 in @($doc9[0].info.permissions)) {
+                if ([string]$perm9.action -ne 'shell') { continue }
+                if ([string]$perm9.resource -eq '*' -and [string]$perm9.effect -eq 'deny') { $denyAll = $true }
+                if (([string]$perm9.resource) -match 'prefect-run\.cmd' -and [string]$perm9.effect -eq 'allow') { $allowRun = $true }
+            }
+            if ($denyAll -and $allowRun) { $cfgShell = 'closed' }
+            elseif ($denyAll) { $cfgShell = 'closed_for_all' }
+            else { $cfgShell = 'open' }
+        }
         $n9 += ('engine_config=' + $cfgShell)
+    } else {
+        $n9 += 'engine_config=unreadable'
     }
     $r9 = Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/'
     if ($r9.code -eq 0) { $f9 += 'engine_no_answer' }

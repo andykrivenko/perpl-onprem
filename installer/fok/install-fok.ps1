@@ -250,7 +250,7 @@ $modules = @(
     'modules\13-profile.ps1',
     'modules\90-acceptance.ps1',
     # Окно 8.2 идёт отдельным шагом после окна 8.1: тринадцать критериев
-    # живых проб (чек-лист acceptance-8.2-checklist.json, ревизия 8).
+    # живых проб (чек-лист acceptance-8.2-checklist.json, ревизия 9).
     'modules\91-acceptance-82.ps1'
 )
 

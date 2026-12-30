@@ -133,6 +133,13 @@ def pick_copy(lg):
         if os.path.isfile(src) and sha(src) == str(r.get("sha256")):
             return src, r
     return None, None
+def nssm_restart():
+    # Результат перезапуска проверяется: NSSM отдаёт ненулевой код, когда служба
+    # не перезапустилась, и молчаливый пропуск оставил бы ограничитель на старом
+    # файле либо на новом без живой проверки. Находка аудита 30.12.2026.
+    p = subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+    out = (p.stdout or b"") + (p.stderr or b"")
+    return p.returncode, out.decode("utf-8", "replace").strip()
 def do_restore(dry, stamp):
     lg = json.loads(open(LG, "r", encoding="utf-8").read())
     src, rec = pick_copy(lg)
@@ -160,7 +167,10 @@ def do_restore(dry, stamp):
     if syntax(LIVE) != 0:
         shutil.copy2(bak, LIVE)
         return "syntax_fail_reverted", os.path.basename(bak)
-    subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+    rc, nout = nssm_restart()
+    if rc != 0:
+        shutil.copy2(bak, LIVE)
+        return "restart_fail_reverted", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
     d = None
     for i in range(12):
         time.sleep(1)
@@ -176,7 +186,9 @@ def do_restore(dry, stamp):
     good = (d is not None) and (d.get("ok") is True) and (c2 == 403) and ("-32003" in b2)
     if not good:
         shutil.copy2(bak, LIVE)
-        subprocess.run([NSSM, "restart", "perpl-limit"], capture_output=True)
+        rc, nout = nssm_restart()
+        if rc != 0:
+            return "restore_failed_restart_failed", (os.path.basename(bak) + " rc=" + str(rc) + " " + nout)[:200]
         return "restore_failed_reverted", os.path.basename(bak)
     subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
     return "restore_applied", os.path.basename(src)

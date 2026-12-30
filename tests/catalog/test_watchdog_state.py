@@ -142,3 +142,33 @@ def test_the_cycle_runs_under_the_lock(wd, state_file, monkeypatch):
     monkeypatch.setattr(wd, "_run_cycle", fake_cycle)
     wd.perpl_limiter_watchdog.fn()
     assert seen["free"] is False
+
+
+def test_failed_service_restart_is_reported_and_reverted(wd, tmp_path, monkeypatch):
+    """Отказ перезапуска службы не молчит: файл возвращается, причина в отчёте.
+
+    Находка P4E 30.12.2026 (блокер 3): результат nssm restart не проверялся, и
+    неудавшийся перезапуск выглядел как успешное восстановление.
+    """
+    root = tmp_path
+    (root / "tools").mkdir()
+    (root / "state" / "tmp").mkdir(parents=True)
+    live = root / "tools" / "mcp-limit.js"
+    live.write_text("// live\n", encoding="utf-8")
+    src = root / "ops" / "copy.js"
+    src.parent.mkdir()
+    src.write_text("// good\n", encoding="utf-8")
+    lg = root / "state" / "params" / "limiter-last-good.json"
+    lg.parent.mkdir(parents=True)
+    lg.write_text(json.dumps({"records": [{"source": "ops/copy.js", "sha256": "AA"}]}), encoding="utf-8")
+    monkeypatch.setattr(wd, "ROOT", str(root))
+    monkeypatch.setattr(wd, "LIVE", str(live))
+    monkeypatch.setattr(wd, "LG", str(lg))
+    monkeypatch.setattr(wd, "sha", lambda p: "AA")
+    monkeypatch.setattr(wd, "syntax", lambda p: 0)
+    monkeypatch.setattr(wd, "testport", lambda p: (True, "ok"))
+    monkeypatch.setattr(wd, "nssm_restart", lambda: (1, "service not found"))
+    verdict, detail = wd.do_restore(False, "20261230T000000Z")
+    assert verdict == "restart_fail_reverted"
+    assert "rc=1" in detail
+    assert live.read_text(encoding="utf-8") == "// live\n"

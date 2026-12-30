@@ -58,15 +58,16 @@ Invoke-PerplStep -Name 'engine' -Body {
     }
     $result.wrapper = $wrapper
 
-    # 1а. Target config of the engine in the node. The package carries
-    #     config\opencode.jsonc (built from the repository template
-    #     bootstrap\opencode.config.template.jsonc); it is laid into the node config
-    #     when the file is absent; an existing file is never touched, because it may
-    #     carry the owner's settings. The policy is read back after writing: a ban
-    #     that is not read from the file on disk is not a ban. The decision to use
-    #     the repository template with the shell ban is the architect's, 30.12.2026;
-    #     the laptop_2 config is a separate live change and is not touched here.
-    $cfgDest = Join-Path $root 'config\opencode.jsonc'
+    # 1а. Target config of the engine in the node. The engine reads its settings
+    #     from C:\ProgramData\opencode\opencode.jsonc: живой GET /api/config
+    #     движка 2.6.4 называет ровно этот документ первым в перечне читаемых
+    #     источников (проба 30.12.2026). Файл config\opencode.jsonc установки
+    #     движок не читает, поэтому запрет shell там ничего не запрещал. Пакет
+    #     везёт шаблон с запретом; он кладётся по пути движка, когда файла нет;
+    #     существующий файл не трогается, потому что в нём настройки владельца.
+    #     Политика читается обратно: непрочитанный запрет не запрет. Решение о
+    #     шаблоне репозитория с запретом shell — архитектора, 30.12.2026.
+    $cfgDest = Join-Path $env:ProgramData 'opencode\opencode.jsonc'
     if (Test-Path -LiteralPath $cfgDest) {
         $result.opencode_config = 'present'
     } else {
@@ -75,7 +76,7 @@ Invoke-PerplStep -Name 'engine' -Body {
         if (-not $pkgDir -or -not (Test-Path -LiteralPath $cfgSrc)) {
             throw "opencode config template is absent in the package: $cfgSrc. Without it the engine starts with no shell ban, so the step stops with the file instead of writing a half policy."
         }
-        $cfgDir = Join-Path $root 'config'
+        $cfgDir = Split-Path -Parent $cfgDest
         if (-not (Test-Path -LiteralPath $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
         Copy-Item -LiteralPath $cfgSrc -Destination $cfgDest -Force
         $cfgBack = Get-Content -LiteralPath $cfgDest -Raw
@@ -268,7 +269,7 @@ Invoke-PerplStep -Name 'engine' -Body {
     #    answer: the step is red, because the key was delivered and a silent
     #    model is a real failure, not a missing value.
     $api = 'http://' + $bind + ':' + $port
-    $result.model_probe = ($api + '/session')
+    $result.model_probe = ($api + '/api/session')
     if (-not $keyPresent) {
         $result.model_alive = $false
         $result.model_state = 'key_absent'
@@ -276,29 +277,59 @@ Invoke-PerplStep -Name 'engine' -Body {
         $script:PerplEngineModelWithoutKey = $true
         return $result
     }
-    try {
-        $session = Invoke-RestMethod -Uri ($api + '/session') -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 60
-    } catch {
-        throw "engine did not open a session for the model probe at $api/session while the key is in the store: $($_.Exception.Message)"
+    # Живая форма движка 2.6.4 (проба 30.12.2026, временный движок, не службы):
+    # сессия открывается POST /api/session под базовой авторизацией
+    # opencode:<OPENCODE_SERVER_PASSWORD> — без пароля 401, с паролем 200, id
+    # лежит в data.id; сообщение отправляется POST /api/session/<id>/prompt с
+    # телом {"text":...}; ответ приходит в списке GET /api/session/<id>/message
+    # записью type=assistant с частями content[].type=text, а неудачный вызов
+    # модели несёт error.message в той же записи. Путь /session у 2.6.4 отвечает
+    # 405, поэтому прежняя проба не могла ни открыть сессию, ни получить ответ.
+    $engineHeaders = @{}
+    $enginePw = Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'
+    if (-not [string]::IsNullOrWhiteSpace($enginePw)) {
+        $engineHeaders['Authorization'] = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes('opencode:' + $enginePw))
     }
-    $sid = [string]$session.id
+    try {
+        $session = Invoke-RestMethod -Uri ($api + '/api/session') -Method Post -Headers $engineHeaders -ContentType 'application/json' -Body '{}' -TimeoutSec 60
+    } catch {
+        throw "engine did not open a session for the model probe at $api/api/session while the key is in the store: $($_.Exception.Message)"
+    }
+    $sid = [string]$session.data.id
     if ([string]::IsNullOrWhiteSpace($sid)) {
-        throw "engine session answer carries no id: $api/session. The model probe cannot run without a session, and the key is in the store."
+        throw "engine session answer carries no id: $api/api/session. The model probe cannot run without a session, and the key is in the store."
+    }
+    try {
+        $null = Invoke-RestMethod -Uri ($api + '/api/session/' + $sid + '/prompt') -Method Post -Headers $engineHeaders -ContentType 'application/json' -Body '{"text":"ping"}' -TimeoutSec 60
+    } catch {
+        throw "engine did not accept the model probe message at $api/api/session/$sid/prompt while the key is in the store: $($_.Exception.Message)"
     }
     $answerText = ''
-    try {
-        $reply = Invoke-RestMethod -Uri ($api + '/session/' + $sid + '/message') -Method Post -ContentType 'application/json' -Body '{"parts":[{"type":"text","text":"ping"}]}' -TimeoutSec 180
-        foreach ($part in @($reply.parts)) {
-            if ([string]$part.type -eq 'text' -and -not [string]::IsNullOrWhiteSpace([string]$part.text)) { $answerText = [string]$part.text; break }
+    $engineError = ''
+    $deadline = (Get-Date).AddSeconds(180)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 3
+        $list = $null
+        try { $list = Invoke-RestMethod -Uri ($api + '/api/session/' + $sid + '/message') -Method Get -Headers $engineHeaders -TimeoutSec 60 } catch { $list = $null }
+        if (-not $list) { continue }
+        foreach ($msg in @($list.data)) {
+            if ([string]$msg.type -ne 'assistant') { continue }
+            if ($msg.error -and -not [string]::IsNullOrWhiteSpace([string]$msg.error.message)) { $engineError = [string]$msg.error.message }
+            foreach ($part in @($msg.content)) {
+                if ([string]$part.type -eq 'text' -and -not [string]::IsNullOrWhiteSpace([string]$part.text)) { $answerText = [string]$part.text }
+            }
         }
-    } catch {
-        throw "engine model did not answer at $api/session/$sid/message while the key is in the store: $($_.Exception.Message). A green install with a silent model is a real failure (design section 6 item 4)."
+        if (-not [string]::IsNullOrWhiteSpace($answerText)) { break }
+        if (-not [string]::IsNullOrWhiteSpace($engineError)) { break }
     }
     if ([string]::IsNullOrWhiteSpace($answerText)) {
-        throw "engine model returned no text answer at $api/session/$sid/message while the key is in the store: the key was delivered, so a silent model is a real failure, not a missing value."
+        if (-not [string]::IsNullOrWhiteSpace($engineError)) {
+            throw "engine model did not answer at $api/api/session/$sid while the key is in the store: $engineError. A green install with a silent model is a real failure (design section 6 item 4)."
+        }
+        throw "engine model returned no text answer at $api/api/session/$sid/message while the key is in the store: no assistant text within 180 s, the key was delivered, so a silent model is a real failure, not a missing value."
     }
     $result.model_alive = $true
     $result.model_state = 'answered'
-    try { $null = Invoke-RestMethod -Uri ($api + '/session/' + $sid) -Method Delete -TimeoutSec 60 } catch { }
+    try { $null = Invoke-RestMethod -Uri ($api + '/api/session/' + $sid) -Method Delete -Headers $engineHeaders -TimeoutSec 60 } catch { }
     return $result
 }

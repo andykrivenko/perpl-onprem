@@ -60,6 +60,25 @@ Invoke-PerplStep -Name 'catalog' -Body {
     $cfgSrc = Join-Path $pkgDir 'config'
     if (-not (Test-Path $cfgSrc)) { throw "каталог config в пакете не найден: $cfgSrc" }
     Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
+    # config\opencode.jsonc в корне установки — не конфигурация движка: движок
+    # читает C:\ProgramData\opencode\opencode.jsonc (модуль 09, живой перечень
+    # источников 30.12.2026). Остаток прежней установки отличается от шаблона
+    # пакета и раньше валил весь шаг 12 общей строкой конфликта — то есть чужой
+    # файл останавливал установку раньше, чем вступали правила 09-engine.
+    # Теперь отличие называется прямо и шаг не роняет: существующий файл не
+    # тронут, решение по нему — за 09-engine, как и записано в его отчёте.
+    $cfgOwnDst = Join-Path $script:Root 'config\opencode.jsonc'
+    $cfgOwnState = 'absent'
+    if (Test-Path -LiteralPath $cfgOwnDst) {
+        $cfgOwnSrc = Join-Path $cfgSrc 'opencode.jsonc'
+        if ((Test-Path -LiteralPath $cfgOwnSrc) -and ((Get-PerplFileHash -Path $cfgOwnSrc) -eq (Get-PerplFileHash -Path $cfgOwnDst))) {
+            $cfgOwnState = 'same'
+        } else {
+            $cfgOwnState = 'existing_untouched'
+            $conflicts = @($conflicts | Where-Object { $_ -notmatch '(^|\\)opencode\.jsonc$' })
+            Write-Host 'config\opencode.jsonc существует и отличается от шаблона пакета — существующий не тронут; движок читает C:\ProgramData\opencode\opencode.jsonc (шаг 09-engine)'
+        }
+    }
     # Манифест развёртываний лежит в корне пакета одним файлом, а шаг
     # регистрации читает его из корня установки. Правило то же, что у деревьев:
     # одинаковый файл пропускается, отличающийся — конфликт, а не молчаливая
@@ -97,5 +116,5 @@ Invoke-PerplStep -Name 'catalog' -Body {
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"
     }
-    return @{ copied = $copied.Count; catalog_entries = @(Get-ChildItem (Join-Path $script:Root 'catalog') -Directory -ErrorAction SilentlyContinue).Count; manifest = $manifestState }
+    return @{ copied = $copied.Count; catalog_entries = @(Get-ChildItem (Join-Path $script:Root 'catalog') -Directory -ErrorAction SilentlyContinue).Count; manifest = $manifestState; config_own = $cfgOwnState }
 }

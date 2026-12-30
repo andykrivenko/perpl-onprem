@@ -100,26 +100,42 @@ class TestKeyProbeParsing(unittest.TestCase):
         self.assertIn("ok=True", crit["expect"])
 
     def test_w82_09_names_the_engine_config_state(self):
-        # Наблюдение приёмки: файл целевой конфигурации движка читается с узла,
-        # а не из шаблона пакета, и его состояние попадает в отчёт. Красным оно
-        # не считается: конфигурацию ставит шаг 09-engine и падает сам, если
+        # Наблюдение приёмки: состояние целевой конфигурации движка берётся из
+        # живого перечня источников GET /api/config, а не из файла установки,
+        # который движок не читает (блокер 2 P4E 30.12.2026). Красным оно не
+        # считается: конфигурацию ставит шаг 09-engine и падает сам, если
         # запрета нет.
         part = block("# --- W82-09", "# --- W82-10")
-        self.assertIn("Join-Path $script:Root 'config\\opencode.jsonc'", part)
+        self.assertIn("Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/api/config'", part)
+        self.assertIn("$doc9[0].info.permissions", part)
+        self.assertIn("ProgramData", part)
+        self.assertNotIn("Join-Path $script:Root 'config\\opencode.jsonc'", part, "файл установки движок не читает")
         self.assertIn("engine_config=", part)
         self.assertIn("engine_config = $cfgShell", part)
         self.assertNotIn("$f9 += 'engine_config", part, "наблюдение не делает критерий красным")
 
     def test_w82_09_reads_the_shell_ban_as_a_pair(self):
         # Запрет и разрешение берутся связками «действие, ресурс, эффект»:
-        # слово shell само по себе ничего не доказывает.
+        # слово shell само по себе ничего не доказывает. Источник связок —
+        # разобранные permissions из живого ответа движка.
         part = block("# --- W82-09", "# --- W82-10")
-        self.assertIn('"action"\\s*:\\s*"shell"', part)
-        self.assertIn('"resource"\\s*:\\s*"\\*"', part)
-        self.assertIn('"effect"\\s*:\\s*"deny"', part)
-        self.assertIn("prefect-run", part)
+        self.assertIn("if ([string]$perm9.action -ne 'shell') { continue }", part)
+        self.assertIn("if ([string]$perm9.resource -eq '*' -and [string]$perm9.effect -eq 'deny')", part)
+        self.assertIn("if (([string]$perm9.resource) -match 'prefect-run\\.cmd' -and [string]$perm9.effect -eq 'allow')", part)
         for state in ("closed", "closed_for_all", "open"):
             self.assertIn("'" + state + "'", part)
+
+    def test_w82_07_uses_the_live_engine_session_api(self):
+        # Живая проба 30.12.2026: /session отвечает 405, сессия открывается
+        # POST /api/session под базовой авторизацией, сообщение — /prompt,
+        # ответ — список сообщений. Приёмка шла по неверному пути и сессии не
+        # создавала.
+        part = block("# --- W82-07", "# --- W82-08")
+        self.assertIn("Invoke-Perpl82Web -Uri 'http://127.0.0.1:4096/api/session' -Headers $h7 -Method 'POST'", part)
+        self.assertIn("Read-PerplSecretValue -Name 'OPENCODE_SERVER_PASSWORD'", part)
+        self.assertIn("http://127.0.0.1:4096/api/session/' + $sid + '/prompt'", part)
+        self.assertIn("http://127.0.0.1:4096/api/session/' + $sid + '/message'", part)
+        self.assertNotIn("-Uri 'http://127.0.0.1:4096/session'", part)
 
 
 if __name__ == "__main__":
