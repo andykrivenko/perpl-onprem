@@ -26,7 +26,7 @@
 # конфигурации, — красное svc_absent, а не тихая дорисовка цели модулем.
 # Учётка каждой службы — из её же записи в services.
 
-Invoke-PerplStep -Name 'acceptance-82' -Body {
+Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     $checks = [ordered]@{}
     $failsAll = @()
 
