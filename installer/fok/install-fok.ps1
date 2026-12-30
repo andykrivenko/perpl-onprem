@@ -147,21 +147,37 @@ foreach ($cp in @($cfg.ports_check)) {
 }
 Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ ports_free = $true; ports = @($cfg.ports_check) }
 
-# 4) Секрет моста уже в хранилище узла (находка аудита Н8). Хранилище — DPAPI
-#    CurrentUser, поэтому владелец вносит секрет до установки и под той же
-#    учёткой, из-под которой идёт установка. Без этой проверки установка
-#    доходила до шага туннеля, падала на отсутствии MCP_BEARER и откатывала всё
-#    сделанное, хотя решение владельца нужно было раньше и стоило одного шага.
+# 4) Секрет моста: хранилище узла или машинная переменная среды (находка аудита
+#    Н8 плюс решение владельца 30.12.2026). Хранилище — DPAPI CurrentUser, поэтому
+#    секрет в нём вносится до установки и под той же учёткой, из-под которой идёт
+#    установка. Второй путь — машинная переменная с тем же именем, что имя секрета:
+#    её владелец задаёт один раз на узел, шаг 07 читает её и кладёт значение в
+#    хранилище тем же форматом. Без этой проверки установка доходила до шага
+#    туннеля, падала на отсутствии MCP_BEARER и откатывала всё сделанное, хотя
+#    решение владельца нужно было раньше и стоило одного шага.
 $bridgeTokenName = [string]$cfg.secrets.bridge_token
 if ([string]::IsNullOrWhiteSpace($bridgeTokenName)) {
     Fail-BeforeStart 'в конфигурации установщика нет secrets.bridge_token'
 }
+$bridgeSecretSource = 'store'
 try {
     $bridgeSecretState = Assert-PerplSecretReadable -Root $Root -Name $bridgeTokenName
 } catch {
-    Fail-BeforeStart $_.Exception.Message
+    $storeError = $_.Exception.Message
+    $bridgeEnvValue = [Environment]::GetEnvironmentVariable($bridgeTokenName, 'Process')
+    $bridgeEnvScope = 'Process'
+    if ([string]::IsNullOrWhiteSpace($bridgeEnvValue)) {
+        $bridgeEnvValue = [Environment]::GetEnvironmentVariable($bridgeTokenName, 'Machine')
+        $bridgeEnvScope = 'Machine'
+    }
+    if ([string]::IsNullOrWhiteSpace($bridgeEnvValue)) {
+        Fail-BeforeStart ($storeError + '. Переменной ' + $bridgeTokenName + ' нет ни в окружении процесса, ни в машинном окружении: внесите секрет в хранилище узла через installer/secrets.py под учёткой установки либо задайте машинную переменную с этим именем')
+    }
+    # Значение не печатается и в журнал не идёт: шаг 07 положит его в хранилище.
+    $bridgeSecretState = ('env-' + $bridgeEnvScope)
+    $bridgeSecretSource = 'environment'
 }
-Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ bridge_secret = $bridgeTokenName; present = $true; readability = $bridgeSecretState }
+Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ bridge_secret = $bridgeTokenName; present = $true; source = $bridgeSecretSource; readability = $bridgeSecretState }
 
 # 5) Замок служб стека (stack-services-lock.json) — справка о доноре, а не источник
 #    значений: цели установки берутся из конфигурации и живых проверок, а с замком
