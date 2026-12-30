@@ -172,6 +172,14 @@
             "type": "string",
             "minLength": 1,
             "description": "Name of the environment variable that carries the port into the service wrapper (bin/start-mcp-bridge.cmd reads PERPL_MCP_PROXY_PORT); the service port is written into it"
+          },
+          "depend_on": {
+            "type": "array",
+            "description": "Services this service must start after. The installer applies the list with sc.exe config depend= once the last service of the stack exists, and window 8.2 acceptance compares the live snapshot with this same list, so the chain has one source: this configuration. RPCSS is the only non-stack name (Postgres). An empty list means no stack dependency.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }

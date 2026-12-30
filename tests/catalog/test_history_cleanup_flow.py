@@ -91,3 +91,50 @@ def test_zero_days_is_rejected_before_any_deletion(cleanup):
             asyncio.run(cleanup.perpl_history_cleanup.fn(3651))
         with pytest.raises(ValueError, match="от 1 до 5000"):
             asyncio.run(cleanup.perpl_history_cleanup.fn(14, 0))
+
+
+def test_pages_are_read_until_exhausted(cleanup):
+    # Находка аудита CODE 3: сервер Prefect 3.9.8 отдаёт не больше 200 записей за
+    # выборку и на 500 отвечает 422, поэтому история читается страницами.
+    class Client:
+        def __init__(self, pages):
+            self.pages = list(pages)
+            self.calls = []
+
+        async def read_flow_runs(self, limit=None, offset=0):
+            self.calls.append((limit, offset))
+            return self.pages.pop(0) if self.pages else []
+
+    client = Client([[1, 2, 3], [4, 5, 6], [7]])
+    assert asyncio.run(cleanup.read_all_flow_runs(client, 3)) == [1, 2, 3, 4, 5, 6, 7]
+    assert client.calls == [(3, 0), (3, 3), (3, 6)]
+
+
+def test_full_last_page_stops_on_the_empty_one(cleanup):
+    # Ровное число страниц: обход останавливается на пустой странице, а не
+    # зацикливается на последней полной.
+    class Client:
+        def __init__(self, pages):
+            self.pages = list(pages)
+            self.calls = []
+
+        async def read_flow_runs(self, limit=None, offset=0):
+            self.calls.append((limit, offset))
+            return self.pages.pop(0) if self.pages else []
+
+    client = Client([[1, 2], [3, 4], []])
+    assert asyncio.run(cleanup.read_all_flow_runs(client, 2)) == [1, 2, 3, 4]
+    assert len(client.calls) == 3
+
+
+def test_page_limit_never_exceeds_the_server_limit(cleanup):
+    import inspect
+
+    assert cleanup.SERVER_MAX_LIMIT == 200
+    default = inspect.signature(cleanup.perpl_history_cleanup.fn).parameters["limit"].default
+    assert default == cleanup.SERVER_MAX_LIMIT
+    with open(cleanup.__file__, "r", encoding="utf-8") as f:
+        text = f.read()
+    assert "limit > SERVER_MAX_LIMIT" in text
+    assert "read_flow_runs(limit=page_limit, offset=offset)" in text
+    assert "read_flow_runs(limit=limit)" not in text

@@ -13,17 +13,22 @@
 # эталон переписывается тем же коммитом, что и пин: иначе ворот сравнивает
 # живой перечень со старым продуктом.
 #
-# Цепочка зависимостей (W82-02) — целевая картина дизайна, раздел 6:
-# AgentSecretsPostgres -> AgentSecretsApi и AgentSecretsOpaque ->
-# AgentSecretsKeychain -> perpl-engine -> perpl-bridge -> perpl-prefect и
-# perpl-worker. Для perpl-ngrok-bridge дизайн порядок не детализирует, поэтому
-# проверяется только то, что служба зависит от perpl-bridge (туннель ведёт на
-# мост); это ограничение названо в отчёте строкой dependency_tunnel_note.
+# Цепочка зависимостей (W82-02) — из конфигурации установщика, services[].depend_on:
+# AgentSecretsPostgres (RPCSS) -> AgentSecretsApi и AgentSecretsOpaque ->
+# AgentSecretsKeychain -> perpl-engine -> perpl-bridge -> perpl-prefect,
+# perpl-worker и perpl-ngrok-bridge. Источник один: то же поле применяет
+# установщик в конце модуля 11, поэтому проверка и построение цепочки не могут
+# разойтись. Замок донора stack-services-lock.json цепочку не несёт (в нём
+# только Postgres -> RPCSS) и остаётся справкой. Для perpl-ngrok-bridge дизайн
+# порядок не детализирует, ожидание берётся из конфигурации наравне с
+# остальными, а пометка о дизайне остаётся в отчёте строкой dependency_tunnel_note.
 #
-# Состав окна — девять служб, все цели берутся из конфигурации (services), в том
-# числе служба туннеля perpl-ngrok-bridge. Ожидаемые имена перечислены ниже
-# константой по дизайну, раздел 6, и чек-листу W82-01: имя, которого нет в
-# конфигурации, — красное svc_absent, а не тихая дорисовка цели модулем.
+# Состав окна — десять служб (дизайн 1.0.4, раздел 6: «Состав служб окна —
+# десять»), все цели берутся из конфигурации (services), в том числе службы
+# ограничителя perpl-limit и туннеля perpl-ngrok-bridge. Ожидаемые имена
+# перечислены ниже константой по дизайну, раздел 6, и чек-листу W82-01: имя,
+# которого нет в конфигурации, — красное svc_absent, а не тихая дорисовка
+# цели модулем.
 # Учётка каждой службы — из её же записи в services.
 
 Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
@@ -130,10 +135,13 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
 
     # --- Цели окна ---
 
-    # Ожидаемые имена окна: дизайн, раздел 6, и чек-лист W82-01 (девять служб).
+    # Ожидаемые имена окна: дизайн 1.0.4, раздел 6, и чек-лист W82-01 (десять
+    # служб). Ограничитель perpl-limit входит в состав окна: его ставит модуль
+    # 09-limit, и W82-10 проверяет его живьём, поэтому состояние, тип запуска и
+    # учётка ограничителя проверяются здесь же, а не остаются вне ворот.
     $expectedNames = @(
         'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain',
-        'perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'perpl-ngrok-bridge'
+        'perpl-engine', 'perpl-bridge', 'perpl-limit', 'perpl-prefect', 'perpl-worker', 'perpl-ngrok-bridge'
     )
 
     # --- W82-01: состояние, тип запуска и учётка служб ---
@@ -167,16 +175,23 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     $f2 = @()
     $n2 = @()
     $snap = [ordered]@{}
-    $targetDeps = [ordered]@{
-        'AgentSecretsPostgres'   = @()
-        'AgentSecretsApi'        = @('AgentSecretsPostgres')
-        'AgentSecretsOpaque'     = @('AgentSecretsPostgres')
-        'AgentSecretsKeychain'   = @('AgentSecretsApi', 'AgentSecretsOpaque')
-        'perpl-engine'           = @('AgentSecretsKeychain')
-        'perpl-bridge'           = @('perpl-engine')
-        'perpl-prefect'          = @('perpl-bridge')
-        'perpl-worker'           = @('perpl-bridge')
-        'perpl-ngrok-bridge'     = @('perpl-bridge')
+    # Ожидание берётся из services[].depend_on той же конфигурации, по которой
+    # установщик строит цепочку (конец модуля 11). Список служб цепочки — девять
+    # имён дизайна: ограничитель perpl-limit в цепочку порядка старта не входит
+    # (дизайн порядок ограничителя не задаёт, в конфигурации у него пустой список).
+    $chainNames = @(
+        'AgentSecretsPostgres', 'AgentSecretsApi', 'AgentSecretsOpaque', 'AgentSecretsKeychain',
+        'perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'perpl-ngrok-bridge'
+    )
+    $targetDeps = [ordered]@{}
+    foreach ($n in $chainNames) {
+        $declared = $null
+        foreach ($s in @($cfg.services)) { if ([string]$s.name -eq $n) { $declared = $s } }
+        $want = @()
+        if ($declared -and ($declared.PSObject.Properties.Name -contains 'depend_on') -and $declared.depend_on) {
+            $want = @($declared.depend_on | ForEach-Object { [string]$_ })
+        }
+        $targetDeps[$n] = $want
     }
     $taken = 0
     foreach ($n in $targetDeps.Keys) {
@@ -187,9 +202,10 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         $taken++
         $want = @($targetDeps[$n] | Sort-Object)
         if ($n -eq 'perpl-ngrok-bridge') {
-            if (-not ($live -contains 'perpl-bridge')) { $f2 += ('dependency_diverges_from_target:' + $n) }
-            $n2 += 'dependency_tunnel_note: дизайн порядок туннеля не детализирует, проверено только наличие зависимости от perpl-bridge'
-            continue
+            # Дизайн порядок туннеля не детализирует: ожидание берётся из
+            # конфигурации наравне с остальными службами, а ограничение дизайна
+            # остаётся видимым в отчёте.
+            $n2 += 'dependency_tunnel_note: дизайн порядок туннеля не детализирует, ожидание взято из конфигурации установщика (services[].depend_on)'
         }
         if (($live -join ',') -ne ($want -join ',')) { $f2 += ('dependency_diverges_from_target:' + $n) }
     }

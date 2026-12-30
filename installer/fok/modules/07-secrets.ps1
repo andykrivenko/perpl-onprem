@@ -30,6 +30,12 @@
 # services are started at the end of the module with a readiness probe, because
 # the Api has nothing to connect to before the role and the database exist.
 #
+# The role password of the Api database also goes to the application .env of the
+# Api sources when the package carries none (it never does: the builder excludes
+# .env). That file is the vendor's own settings path for the running Api, and the
+# catalog flow perpl-db-backup reads it as well; access to it is cut with icacls.
+# Owner-delivered external values are still never written to a config file.
+#
 # Report: presence and length only. The value never goes to the journal.
 
 Add-Type -AssemblyName System.Security
@@ -508,6 +514,52 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         password_length = $dbPassword.Length
         password_fingerprint = $fingerprint
         verified = $roleConn
+    }
+
+    # 5a) Application .env of the Api. The vendor reads its settings through
+    #     python-decouple, which looks at the .env next to the application, and
+    #     the Api service starts with AppDirectory pointing at the Api sources,
+    #     so this file is where the running Api learns the role created above.
+    #     The catalog flow perpl-db-backup reads the same file (flow.py needs
+    #     POSTGRES_USER, POSTGRES_DB and POSTGRES_PASSWORD), while the package
+    #     carries no .env by design (tools\build-fok-package.ps1 excludes it and
+    #     only .env.example travels). Without the file a clean node gets neither
+    #     an Api that can authenticate nor a first backup that can start, so the
+    #     installer writes it once the role and the database are proven live.
+    #     Values are exactly the ones this step used, so the file and the role
+    #     cannot disagree. Access is cut to SYSTEM, Administrators and the
+    #     service account of the Api, the same icacls shape module 11 uses for
+    #     the bridge policy, because the file holds the role password. A node
+    #     that already has the file keeps its bytes: its values were read above
+    #     and the role was built to match, and rewriting would rotate settings
+    #     under a working Api. The password is never printed or journalled.
+    $apiAccount = [string]$svc['AgentSecretsApi'].account
+    if ([string]::IsNullOrWhiteSpace($apiAccount)) { throw 'installer config has no account for AgentSecretsApi' }
+    $envState = 'existing'
+    if (-not (Test-Path -LiteralPath $envFile)) {
+        $envText = 'POSTGRES_HOST=127.0.0.1' + "`r`n" +
+            'POSTGRES_PORT=5432' + "`r`n" +
+            'POSTGRES_DB=' + $dbName + "`r`n" +
+            'POSTGRES_USER=' + $dbRole + "`r`n" +
+            'POSTGRES_PASSWORD=' + $dbPassword + "`r`n"
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($envFile)
+        [System.IO.File]::WriteAllText($envFile, $envText, (New-Object System.Text.ASCIIEncoding))
+        & icacls $envFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ($apiAccount + ':(R)') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls of the application .env returned $LASTEXITCODE" }
+        $envState = 'written'
+    }
+    if ($envState -eq 'written') {
+        $envUser = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_USER'
+        $envDb = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_DB'
+        $envPw = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_PASSWORD'
+        if (($envUser -cne $dbRole) -or ($envDb -cne $dbName) -or ($envPw -cne $dbPassword)) {
+            throw 'read-back of the application .env written by this step does not match the role of this step'
+        }
+    }
+    $result.api_env = @{
+        state = $envState
+        path = $envFile
+        acl = 'system+administrators+api-account-read'
     }
 
     # 5b) Schema of the Api database. Django owns the schema and ships its

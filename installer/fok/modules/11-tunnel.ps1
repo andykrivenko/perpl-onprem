@@ -181,7 +181,43 @@ Invoke-PerplStep -Name 'tunnel' -Body {
     Set-Content -Path $publicEndpointPath -Value $publicLines -Encoding ASCII
     Register-PerplRollback -Undo { param($p) Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } -UndoArgs @($publicEndpointPath)
 
+    # 5) Порядок старта служб. Единый источник цепочки — конфигурация
+    #    установщика: services[].depend_on (поле объявлено в config\schema.json).
+    #    Ставится здесь, потому что последняя служба стека — perpl-ngrok-bridge —
+    #    создаётся в этом модуле, а sc.exe config depend= требует, чтобы служба
+    #    из списка уже существовала. Замок донора
+    #    installer\fok\stack-services-lock.json цепочку не несёт (в нём только
+    #    Postgres -> RPCSS), поэтому эталоном он быть не может и остаётся
+    #    справкой. Код возврата sc.exe запись не доказывает: после каждой службы
+    #    идёт обратное чтение qc, и шаг падает, если зависимости там нет.
+    $depsApplied = [ordered]@{}
+    $depFails = @()
+    foreach ($s in @($cfg.services)) {
+        $depSvc = [string]$s.name
+        if ([string]::IsNullOrWhiteSpace($depSvc)) { continue }
+        $want = @()
+        if ($s.PSObject.Properties.Name -contains 'depend_on' -and $s.depend_on) {
+            $want = @($s.depend_on | ForEach-Object { [string]$_ })
+        }
+        if ($want.Count -eq 0) { $depsApplied[$depSvc] = @(); continue }
+        $local = @()
+        if (-not (Get-Service -Name $depSvc -ErrorAction SilentlyContinue)) { $local += ('dependency_service_absent:' + $depSvc) }
+        foreach ($d in $want) {
+            if (-not (Get-Service -Name $d -ErrorAction SilentlyContinue)) { $local += ('dependency_target_absent:' + $depSvc + '/' + $d) }
+        }
+        if ($local.Count -gt 0) { $depFails += $local; continue }
+        & sc.exe config $depSvc 'depend=' ($want -join '/') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "sc.exe config depend= для $depSvc вернул $LASTEXITCODE" }
+        $qc = (& sc.exe qc $depSvc | Out-String)
+        foreach ($d in $want) {
+            if ($qc -notmatch [regex]::Escape($d)) { throw "обратное чтение sc.exe qc для $depSvc не показывает зависимость $d" }
+        }
+        $depsApplied[$depSvc] = $want
+    }
+    if ($depFails.Count -gt 0) { throw ('порядок старта не построен: ' + ($depFails -join ', ')) }
+
     return @{
+        dependencies = @{ applied = $depsApplied; count = @($depsApplied.Keys).Count }
         service_created = $created.created
         endpoint = $endpoint
         bridge_service_created = $createdBridge.created
