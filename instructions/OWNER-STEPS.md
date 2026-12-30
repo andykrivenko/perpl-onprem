@@ -36,8 +36,10 @@
 
 1. Зарезервировать TCP-адрес ngrok для управления площадкой (регион `eu`). Адрес
    выдаётся панелью ngrok и является постоянным: на нём держится удалённый доступ.
-2. Положить конфигурацию узла вне репозитория — файл с полем `tunnel.tcp_remote_addr`
-   в виде `host:port`. Образец формы — `docs/perpl-fok-runbook.md`, раздел 2.
+2. Положить конфигурацию узла вне репозитория — полную копию `config\example.json` из
+   пакета с заполненным полем `tunnel.tcp_remote_addr` в виде `host:port`; остальные
+   поля остаются как в образце, файл из одного-двух полей валидатор отвергает.
+   Образец формы — `docs/perpl-fok-runbook.md`, раздел 2.
 3. Запустить загрузчик с путём к этой конфигурации:
 
     powershell -ExecutionPolicy Bypass -File bootstrap-fok.ps1 -ConfigPath C:\Perpl_onprem\config\node.json
