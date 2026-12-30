@@ -12,7 +12,10 @@
 # The five profile variables are live-shape parity, not a vault path: the wrapper
 # bin\start-mcp-bridge.cmd carries no agentsecrets call (grep on 30.12.2026 gives
 # zero matches), so the bridge never reads the vault. The values stay exactly as
-# the live node has them, and no code depends on them beyond that parity.
+# the live node has them, and no code depends on them beyond that parity. The one
+# secret this step does read is the bridge token from the node store, given to the
+# service as MCP_PROXY_AUTH_TOKEN, so the proxy answers 401 to a token-less probe
+# instead of 406 and the watchdog does not restart a healthy bridge.
 #
 # The wrapper bin\start-mcp-bridge.cmd is portable between sites on purpose: it
 # takes the proxy port from the environment variable PERPL_MCP_PROXY_PORT and
@@ -178,6 +181,23 @@ Invoke-PerplStep -Name 'bridge' -Body {
         XDG_CONFIG_HOME = ($profile + '\.config')
     }
     $vars[$portVar] = [string]$port
+
+    # 6a) Proxy auth token: the same bridge secret step 11 puts into the ngrok
+    #    policy, read from the node store and given to the service. Without it a
+    #    probe without a token gets 406, and the watchdog counts only 200, 401,
+    #    403 and 405 as alive, so a healthy bridge would be restarted up to five
+    #    times per hour and the watchdog check of step 90 would go red and roll
+    #    the whole install back. With the token set the probe gets 401 and the
+    #    watchdog stays calm. Report: name and length only, never the value.
+    $tokenName = [string]$cfg.secrets.bridge_token
+    if ([string]::IsNullOrWhiteSpace($tokenName)) { throw 'installer config has no secrets.bridge_token' }
+    $tokenValue = Read-PerplSecretValue -Name $tokenName
+    if ([string]::IsNullOrWhiteSpace($tokenValue)) {
+        throw ("секрет моста $tokenName отсутствует в хранилище: без него мост отвечает 406 на пробу без токена, а сторож считает живым только 200, 401, 403 и 405, поэтому шаг останавливается")
+    }
+    $vars['MCP_PROXY_AUTH_TOKEN'] = $tokenValue
+    $result.proxy_token_name = $tokenName
+    $result.proxy_token_length = $tokenValue.Length
     $result.environment_records = (Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $name -Variables $vars).total
     $result.proxy_port_env = $portVar
     $result.proxy_port = $port
