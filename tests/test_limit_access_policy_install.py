@@ -119,3 +119,30 @@ def test_a_passing_answer_fails_the_step_in_observation_mode():
     assert "the bridge refuses with 401 by token" in block, (
         "отказ называет оба законных кода, чтобы разбор не искал третий"
     )
+
+
+def test_the_installer_lays_the_watchdog_manifest_down_once():
+    text = module_text()
+    assert "Join-Path $paramsDir 'limiter-watchdog-manifest.json'" in text, (
+        "манифест сторожа берётся из каталога параметров"
+    )
+    assert "Join-Path $root 'config\\limiter-watchdog-manifest.example.json'" in text, (
+        "образец манифеста приходит в пакете; без него цикл сторожа отказывает"
+    )
+    assert "Copy-Item -LiteralPath $manExample -Destination $manPath" in text
+    assert "$result.watchdog_manifest_created = $false" in text, (
+        "существующий манифест принадлежит оператору и не перезаписывается"
+    )
+    start = text.index("$manPath = Join-Path $paramsDir 'limiter-watchdog-manifest.json'")
+    block = text[start:text.index("$result.watchdog_manifest = $manPath", start)]
+    assert "Register-PerplRollback" in block, "созданный манифест обязан сниматься откатом шага"
+    assert "-UndoArgs @($manPath)" in block
+
+
+def test_the_watchdog_manifest_example_keeps_restore_disabled():
+    doc = json.loads((ROOT / "config" / "limiter-watchdog-manifest.example.json").read_text(encoding="utf-8"))
+    assert doc["version"] == 1, "поток сторожа пишет версию манифеста в запись журнала"
+    assert doc["restore_enabled"] is False, (
+        "право на возврат включается владельцем после живой пробы копии, а не установкой"
+    )
+    assert doc["consecutive_failures_to_restore"] == 3, "порог восстановления назван в образце явно"

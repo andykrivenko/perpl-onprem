@@ -192,8 +192,39 @@ def do_restore(dry, stamp):
         return "restore_failed_reverted", os.path.basename(bak)
     subprocess.run(["cmd", "/c", "del", "/q", bak], capture_output=True)
     return "restore_applied", os.path.basename(src)
+def read_doc(path, what):
+    """Прочитать документ цикла с проверкой наличия и разбора.
+
+    Возвращает пару: документ и пустую строку либо причину отказа вида
+    manifest_missing, manifest_unreadable, last_good_missing,
+    last_good_unreadable. Причина машинная, а не текст трейса: по ней
+    разбирают журнал и доклад, не гадая по стеку.
+
+    Живой повод 30.12.2026: и манифест, и эталон читались без проверки, и
+    пропажа любого из них давала трейс вместо названного отказа. Манифест
+    кладёт установка, поэтому его отсутствие — отказ развёртывания, а не
+    свойство цикла.
+    """
+    if not os.path.isfile(path):
+        return None, what + "_missing"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.loads(f.read())
+    except Exception:
+        return None, what + "_unreadable"
+    if not isinstance(doc, dict):
+        return None, what + "_unreadable"
+    return doc, ""
+
+
 def _run_cycle():
-    man = json.loads(open(MAN, "r", encoding="utf-8").read())
+    man, man_err = read_doc(MAN, "manifest")
+    if man_err:
+        # Красный отказ с явным текстом вместо трейса: без манифеста цикл не
+        # начинается, и владельцу нужен код отказа и путь, а не стек.
+        reason = man_err + ": " + MAN
+        print("RESULT fail " + man_err)
+        raise RuntimeError("limiter watchdog refused: " + reason + ". Манифест создаётся установкой, модуль 09-limit, по шаблону config/limiter-watchdog-manifest.example.json.")
     st = {"consecutive": 0, "cycles": 0, "restores": []}
     if os.path.isfile(STF):
         try:
@@ -221,8 +252,16 @@ def _run_cycle():
     if not d_ok:
         ok = False
     lsha = sha(LIVE)
-    lg = json.loads(open(LG, "r", encoding="utf-8").read())
-    match = any(str(r.get("sha256")) == lsha for r in lg.get("records", []))
+    lg, lg_err = read_doc(LG, "last_good")
+    if lg_err:
+        # Первый цикл после установки: эталона ещё нет. Это состояние, а не
+        # отказ: сверка помечается несостоявшейся, запись журнала и состояния
+        # остаются, чтобы отсутствие эталона было видно в наблюдении.
+        match = False
+        match_note = lg_err + ": эталона ещё нет"
+    else:
+        match = any(str(r.get("sha256")) == lsha for r in lg.get("records", []))
+        match_note = "" if match else "live_sha_not_in_last_good"
     st["consecutive"] = 0 if ok else int(st.get("consecutive", 0)) + 1
     st["cycles"] = int(st.get("cycles", 0)) + 1
     ts = now_s()
@@ -251,12 +290,17 @@ def _run_cycle():
     st["last_ts"] = ts
     st["last_status"] = "ok" if ok else "fail"
     st["last_live_sha"] = lsha
-    rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
+    rec = {"ts": ts, "status": "ok" if ok else "fail", "checks": checks, "live_sha": lsha, "live_size": os.path.getsize(LIVE), "last_good_match": match, "last_good_note": match_note, "consecutive": st["consecutive"], "cycle": st["cycles"], "action": action, "restore_detail": detail, "restore_enabled": bool(man.get("restore_enabled")), "dryrun": os.path.isfile(DRY), "manifest_version": man.get("version")}
     with open(JRN, "a", encoding="utf-8", newline="") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + chr(10))
     write_state_json(STF, st)
     print("WD cycle=" + str(st["cycles"]) + " status=" + rec["status"] + " consec=" + str(st["consecutive"]) + " match=" + str(match) + " action=" + action + " restore_enabled=" + str(rec["restore_enabled"]) + " dry=" + str(rec["dryrun"]))
     print("RESULT " + ("ok" if ok else "fail"))
+    if not ok:
+        # Красный цикл обязан быть падением прогона в Prefect, а не только
+        # строкой в журнале: иначе сторож молча копит отказы, а расписание
+        # остаётся зелёным. Строка RESULT остаётся для журнала и разбора.
+        raise RuntimeError("limiter watchdog cycle failed: " + " ".join([str(c.get("id")) + "=" + str(c.get("status")) for c in checks]))
 @flow
 def perpl_limiter_watchdog():
     """Один цикл сторожа под блокировкой: наложившиеся запуски не теряют счётчики."""

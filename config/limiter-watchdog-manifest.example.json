@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "restore_enabled": false,
+  "consecutive_failures_to_restore": 3
+}

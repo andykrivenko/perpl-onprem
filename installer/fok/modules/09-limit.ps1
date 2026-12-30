@@ -122,6 +122,27 @@ Invoke-PerplStep -Name 'limit' -Body {
     }
     $result.access_policy = $policyPath
 
+    # 4b) The watchdog manifest. The limiter watchdog flow refuses the cycle when
+    #     the manifest is absent, so the installer lays it down once from the
+    #     package example instead of leaving the watchdog without its input. The
+    #     example starts with restore disabled: an automatic restore needs copies
+    #     proven by a live run in the last-good record, and a fresh install has
+    #     none, so enabling the right is the owner's step after a live proof, not
+    #     an installer decision. An existing manifest is the operator's.
+    $manPath = Join-Path $paramsDir 'limiter-watchdog-manifest.json'
+    if (Test-Path -LiteralPath $manPath) {
+        $result.watchdog_manifest_created = $false
+    } else {
+        $manExample = Join-Path $root 'config\limiter-watchdog-manifest.example.json'
+        if (-not (Test-Path -LiteralPath $manExample)) {
+            throw "limiter watchdog manifest example is absent: $manExample. The package carries config\limiter-watchdog-manifest.example.json."
+        }
+        Copy-Item -LiteralPath $manExample -Destination $manPath
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($manPath)
+        $result.watchdog_manifest_created = $true
+    }
+    $result.watchdog_manifest = $manPath
+
     # 5) The service: node.exe with the script path, restart on exit, logs under
     #    logs\ in the donor names.
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
