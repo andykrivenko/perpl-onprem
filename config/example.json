@@ -114,6 +114,9 @@
   "package": {
     "agentsecrets_svc_dir": "agentsecrets-svc"
   },
+  "tunnel": {
+    "tcp_remote_addr": "11.tcp.eu.ngrok.io:22434"
+  },
   "secrets": {
     "deepseek_api_key": "DEEPSEEK_API_KEY",
     "ngrok_authtoken": "NGROK_AUTHTOKEN",

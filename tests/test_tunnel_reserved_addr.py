@@ -16,6 +16,7 @@
 набор ключевых слов и слово pattern отвергает как неизвестное.
 """
 
+import json
 import os
 import re
 import shutil
@@ -109,13 +110,23 @@ class TestSchemaDeclaresReservedAddress:
             f"{sorted(unknown)}"
         )
 
-    def test_sample_config_keeps_the_field_absent(self):
+    def test_sample_config_carries_the_reserved_fok_address(self):
+        # Класс «тест закреплял старое поведение»: раньше образец конфигурации
+        # намеренно шёл без адреса и получал динамический адрес ngrok. Решением
+        # архитектора от 30.12.2026 у владельца платный тариф и создан
+        # зарезервированный адрес 11.tcp.eu.ngrok.io:22434 (регион EU,
+        # Франкфурт, идентификатор ra_3OBhQKE96HKYg8LHCeoI973ci7E; адрес
+        # публичный, не секрет), поэтому пример FOK обязан нести его: иначе
+        # установка на FOK теряла бы вход после перезапуска агента.
         import json
 
         example = json.loads(EXAMPLE.read_text(encoding="utf-8-sig"))
-        assert "tunnel" not in example, (
-            "образец конфигурации остаётся без адреса: поведение по умолчанию прежнее"
-        )
+        addr = str((example.get("tunnel") or {}).get("tcp_remote_addr") or "")
+        assert addr, "в образце конфигурации нет tunnel.tcp_remote_addr"
+        assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}", addr), addr
+        host, port = addr.rsplit(":", 1)
+        assert "." in host, addr
+        assert 0 < int(port) < 65536, addr
 
 
 class TestTunnelStepPublishesAddress:
@@ -237,3 +248,4 @@ class TestWrapperPassesAddressToAgent:
         assert "--url" in args, f"адрес обязан уйти флагом --url: {args}"
         assert args[args.index("--url") + 1] == "tcp://1.tcp.eu.ngrok.io:14332", args
         assert "--remote-addr" not in args, args
+
