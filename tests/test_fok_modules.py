@@ -2160,7 +2160,7 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         )
         env = dict(os.environ)
         env["PROBE_DIR"] = str(made)
-        for _ in range(2):
+        for _ in range(3):
             subprocess.run(
                 [pwsh, "-NoProfile", "-Command", script],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False, env=env,
@@ -2173,8 +2173,15 @@ Invoke-PerplStep -Name 'stub-{ident}' -Body {{
         first = re.sub(r"[^0-9a-z]+", "-", Path(orchestrator_module_list()[0]).stem).strip("-")
         self.assertTrue([e for e in events if e["event"] == "fail"], "первый прогон должен быть красным")
         self.assertTrue([e for e in events if e["event"] == "rollback"], "красный шаг обязан откатить сделанное")
-        skips = [e for e in events if e["event"] == "skip"]
-        self.assertEqual(skips, [], f"после отката пропусков быть не должно: {skips}")
         runs = (made / f"runs-{first}.txt").read_text(encoding="utf-8").split()
         self.assertEqual(len(runs), 2, f"первый шаг обязан отработать дважды: {runs}")
-        self.assertEqual([e for e in events if e["event"] == "ok"][-1]["step"], "install-fok.complete")
+        # Третий запуск идёт по журналу, где откат уже погашен успешным повтором:
+        # шаги зелёные и пропускаются. Это правильное поведение, а не дыра, поэтому
+        # откат не должен запрещать пропуск навсегда.
+        completes = [i for i, e in enumerate(events) if e["step"] == "install-fok.complete" and e["event"] == "ok"]
+        self.assertEqual(len(completes), 2, f"установка обязана дойти до конца дважды: {completes}")
+        before = [e["step"] for e in events[:completes[0]] if e["event"] == "skip"]
+        self.assertEqual(before, [], f"до успешного повтора пропусков быть не должно: {before}")
+        after = [e["step"] for e in events[completes[0] + 1:] if e["event"] == "skip"]
+        self.assertEqual(len(after), len(orchestrator_module_list()), f"третий запуск обязан пропустить все шаги: {after}")
+        self.assertTrue(all(str(st).startswith("stub-") for st in after), after)
