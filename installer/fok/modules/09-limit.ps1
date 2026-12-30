@@ -209,5 +209,26 @@ Invoke-PerplStep -Name 'limit' -Body {
     if ($closedCode -ne 401 -and $closedCode -ne 403) {
         throw ("limiter entry is not closed: a request without a token answered $closedCode at $probeClosed instead of 401 or 403. A pass-through answer means the entry accepts callers without a token; the limiter refuses with 403 by policy and the bridge refuses with 401 by token, so neither code is a pass.")
     }
+
+    # 8) The last-good reference of the limiter watchdog. The watchdog restores
+    #    tools\mcp-limit.js from the copy recorded here, and the record is written
+    #    only after the live closedness proof above: that is the first copy known
+    #    to work, not a copy that merely lies in the package. An existing file
+    #    belongs to the operator and is never overwritten; a new file is rolled
+    #    back with the other files of the step. Written without a BOM, because the
+    #    watchdog reads it as UTF-8 JSON and a BOM breaks the parse.
+    $lastGoodPath = Join-Path $paramsDir 'limiter-last-good.json'
+    if (Test-Path -LiteralPath $lastGoodPath) {
+        $result.last_good_created = $false
+    } else {
+        $limitSha = (Get-FileHash -LiteralPath $limitScript -Algorithm SHA256).Hash
+        $lastGood = [ordered]@{ records = @([ordered]@{ source = 'tools/mcp-limit.js'; sha256 = $limitSha }) }
+        $lastGoodText = $lastGood | ConvertTo-Json -Depth 6
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($lastGoodPath, $lastGoodText, $utf8NoBom)
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($lastGoodPath)
+        $result.last_good_created = $true
+        $result.last_good_sha256 = $limitSha
+    }
     return $result
 }
