@@ -39,6 +39,7 @@ $global:dryFailures = 0
 $global:dryRoot = Join-Path $env:TEMP ('perpl-window-dryrun-' + (Get-Date).ToString('yyyyMMddHHmmss'))
 $global:dryWin = Join-Path $global:dryRoot 'ngrok-window'
 $global:dryPerpl = Join-Path $global:dryRoot 'Perpl_onprem'
+$global:dryMgmt = Join-Path $global:dryRoot 'ngrok-mgmt'
 $global:dryAddr = 'dryrun.example.invalid:443'
 
 function Write-Case([string]$Name, [bool]$Ok, [string]$Reason) {
@@ -71,12 +72,23 @@ function Get-DocBlock([string]$DocPath, [string]$Name) {
 function Convert-ToSandbox([string]$Text) {
     $t = $Text.Replace('C:\ngrok-window', $global:dryWin)
     $t = $t.Replace('C:\Perpl_onprem', $global:dryPerpl)
+    # The previous agent binary of the management directory takes part in the return scenario, so
+    # its path moves into the sandbox too and an empty file stands for the binary itself.
+    $t = $t.Replace('C:\ngrok-mgmt', $global:dryMgmt)
     return $t
 }
 
 # Stubs of the external world. The scripts and the library call these names, and a
 # function wins over a cmdlet, so the real host is never touched.
 $global:fakeProcs = @()
+# The failure modes of the scenarios below are switched by these flags. A script started by name runs
+# in its own scope, so a stub redefined on the fly does not reach it; a flag in the global scope does,
+# and every case sets its flag back to the normal value at its end.
+$global:dryApiMode = 'ok'
+$global:dryApiMiss = $false
+$global:dryWaitMode = 'ok'
+$null = New-Item -ItemType Directory -Path $global:dryMgmt -Force
+$null = New-Item -ItemType File -Path (Join-Path $global:dryMgmt 'ngrok.exe') -Force
 
 function Get-CimInstance {
     param([string]$ClassName, [string]$Filter)
@@ -85,6 +97,12 @@ function Get-CimInstance {
 
 function Invoke-WebRequest {
     param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec)
+    if ($global:dryApiMode -eq 'dead') { throw 'api 4040 is not answering' }
+    if ($global:dryApiMode -eq 'miss-once' -and $global:dryApiMiss -and $Uri -like '*4040*') {
+        $global:dryApiMiss = $false
+        throw 'api 4040 missed one answer'
+    }
+    if ($global:dryApiMode -eq 'window-only' -and $Uri -like '*4046*') { throw 'api 4046 is not answering' }
     $content = '{"tunnels":[{"public_url":"tcp://' + $global:dryAddr + '"}]}'
     return [pscustomobject]@{ Content = $content; StatusCode = 200 }
 }
@@ -104,7 +122,7 @@ function Start-Process {
     $obj | Add-Member NoteProperty Id (4242 + $global:fakeProcs.Count)
     $obj | Add-Member NoteProperty Handle 1
     $obj | Add-Member NoteProperty ExitCode 0
-    $obj | Add-Member ScriptMethod WaitForExit { param($ms) return $true }
+    $obj | Add-Member ScriptMethod WaitForExit { param($ms) if ($global:dryWaitMode -eq 'timeout') { return $false } return $true }
     return $obj
 }
 
@@ -251,10 +269,73 @@ try {
     Write-Case 'uninstall' $false $_.Exception.Message
 }
 
+# 7. The restore script: the tunnel service does not stop and the API gives no tunnel. The stop call
+#    must sit in try, the state is waited for, the process kill is tried, and the repair goes on with
+#    the window agent instead of dying on the stop (finding P4E of window 1.5.22).
+$global:dryApiMode = 'dead'
+$before = Get-Journal $journal
+try {
+    & $restore
+    $threw = $false
+    $message = ''
+} catch {
+    $threw = $true
+    $message = $_.Exception.Message
+}
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$okStop = $fresh.Contains('service perpl-ngrok-fok stop requested from state Running')
+$okGoOn = $fresh.Contains('service perpl-ngrok-fok is not stopped, the repair goes on without it')
+$okFail = $threw -and ($message -like '*did not take the reserved address*')
+Write-Case 'restore-service-not-stopped' ($okStop -and $okGoOn -and $okFail) ('stop in try ' + $okStop + ', go-on line ' + $okGoOn + ', repair failure ' + $okFail + ': ' + $message)
+$global:dryApiMode = 'ok'
+
+# 8. The restore script: one missed answer of API 4040 must not declare a healthy channel dead and
+#    must not stop the service (finding P4E of window 1.5.22).
+$global:dryApiMode = 'miss-once'
+$global:dryApiMiss = $true
+$before = Get-Journal $journal
+& $restore
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$okMiss = $fresh.Contains('live channel: API 4040 gave no tunnel on the reserved address, check 1 of 3')
+$okAlive = $fresh.Contains('channel alive')
+$okNoStop = -not $fresh.Contains('service perpl-ngrok-fok stop requested')
+Write-Case 'restore-one-missed-answer' ($okMiss -and $okAlive -and $okNoStop) ('missed answer line ' + $okMiss + ', alive line ' + $okAlive + ', no stop ' + $okNoStop)
+$global:dryApiMode = 'ok'
+
+# 9. The installation script: the bootstrap hits the outer limit. The timeout must be logged, the kill
+#    is best effort, and the channel check of the finally block still runs.
+$global:dryWaitMode = 'timeout'
+$before = Get-Journal $journal
+& $install
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$okLimit = $fresh.Contains('bootstrap did not finish in 140 minutes')
+$okTimeout = $fresh.Contains('install: timeout, exit code unknown')
+$okDone = $fresh.Contains('install: done')
+Write-Case 'install-timeout' ($okLimit -and $okTimeout -and $okDone) ('limit line ' + $okLimit + ', timeout line ' + $okTimeout + ', done line ' + $okDone)
+$global:dryWaitMode = 'ok'
+
+# 10. The move script: the window agent does not take the address, so the previous agent must come
+#     back on the same address and the script must fail with that reason.
+$global:dryApiMode = 'window-only'
+$before = Get-Journal $journal
+try {
+    & $move
+    $threw = $false
+    $message = ''
+} catch {
+    $threw = $true
+    $message = $_.Exception.Message
+}
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$okBack = $fresh.Contains('previous agent returned on the same address, attempt 1')
+$okFail = $threw -and ($message -like '*previous agent returned*')
+Write-Case 'move-previous-agent-return' ($okBack -and $okFail) ('return line ' + $okBack + ', move failure ' + $okFail + ': ' + $message)
+$global:dryApiMode = 'ok'
+
 if (-not $Keep) { Remove-Item -LiteralPath $global:dryRoot -Recurse -Force -ErrorAction SilentlyContinue }
 if ($global:dryFailures -gt 0) {
     Write-Output ('DRYRUN RESULT fail cases=' + $global:dryFailures)
     exit 1
 }
-Write-Output 'DRYRUN RESULT ok cases=6'
+Write-Output 'DRYRUN RESULT ok cases=10'
 exit 0

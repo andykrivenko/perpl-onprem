@@ -71,6 +71,10 @@ function Get-PerplStepStatus {
     # сделанное всеми прежними шагами, поэтому возобновление с пропуском после
     # отката запрещено. Иначе повторный запуск пропускал бы шаги, чьи артефакты
     # уже удалены, и падал бы на первом же обращении к ним.
+    # Пропуск статус не меняет (находка P4E по окну 1.5.22): раньше событие skip
+    # становилось последним событием шага, зелёный статус терялся, и третий запуск
+    # подряд выполнял шаг заново. Цель контракта: первый запуск выполняет, второй
+    # и третий пропускают.
     param([Parameter(Mandatory=$true)][string]$Step)
     if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $null }
     $last = $null
@@ -79,6 +83,7 @@ function Get-PerplStepStatus {
         try {
             $o = $line | ConvertFrom-Json
             if ([string]$o.event -eq 'rollback') { $last = $null; continue }
+            if ([string]$o.event -eq 'skip') { continue }
             if ($o.step -eq $Step) { $last = $o.event }
         } catch { continue }
     }
@@ -267,15 +272,77 @@ function Test-PerplPortFree {
     return ($null -eq $c -or @($c).Count -eq 0)
 }
 
+function Get-PerplServiceStepMap {
+    # Служба стека -> шаг, который её ставит. Нужна проверке портов: порт,
+    # занятый своей службой, чей шаг записан в журнале как ok, помехой не
+    # считается (находка P4E по окну 1.5.22: после красной приёмки кодом 3 свои
+    # службы держат 8099, 8100, 4096, 4200, 8000, 8790 и 4040, и повтор установки
+    # выходил кодом 2 на собственных портах). Имена сверены с модулями:
+    # 06-agentsecrets — AgentSecretsPostgres и AgentSecretsKeychain,
+    # 07-secrets — AgentSecretsApi и AgentSecretsOpaque,
+    # 08-prefect — perpl-prefect и perpl-worker,
+    # 09-bridge — perpl-bridge, 09-engine — perpl-engine, 09-limit — perpl-limit,
+    # 10-watchdogs — perpl-watchdog-fok,
+    # 11-tunnel — perpl-ngrok-fok и perpl-ngrok-bridge.
+    return @{
+        'AgentSecretsPostgres' = 'agentsecrets'
+        'AgentSecretsKeychain' = 'agentsecrets'
+        'AgentSecretsApi' = 'secrets'
+        'AgentSecretsOpaque' = 'secrets'
+        'perpl-prefect' = 'prefect'
+        'perpl-worker' = 'prefect'
+        'perpl-bridge' = 'bridge'
+        'perpl-engine' = 'engine'
+        'perpl-limit' = 'limit'
+        'perpl-watchdog-fok' = 'watchdogs'
+        'perpl-ngrok-fok' = 'tunnel'
+        'perpl-ngrok-bridge' = 'tunnel'
+    }
+}
+
+function Get-PerplPortHolderService {
+    # Служба, которой принадлежит слушающий процесс, или $null. Слушающий
+    # процесс часто не сама служба, а её дитя: NSSM запускает приложение
+    # дочерним процессом. Поэтому идём по родителям до четырёх уровней и ищем
+    # службу по любому из них. Пустой ответ значит «владелец чужой»: проверка
+    # портов остаётся запретом по умолчанию.
+    param([Parameter(Mandatory=$true)][int]$ProcessId)
+    $procId = $ProcessId
+    for ($i = 0; $i -lt 4; $i++) {
+        if ($procId -le 0) { break }
+        $svc = @(Get-CimInstance Win32_Service -Filter ('ProcessId=' + $procId) -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        if ($svc.Count -gt 0) { return [string]$svc[0].Name }
+        $proc = @(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $procId) -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        if ($proc.Count -eq 0) { break }
+        $procId = [int]$proc[0].ParentProcessId
+    }
+    return $null
+}
+
 function Assert-PerplPortFree {
     param(
         [Parameter(Mandatory=$true)][int]$Port,
-        [Parameter(Mandatory=$true)][string]$What
+        [Parameter(Mandatory=$true)][string]$What,
+        [hashtable]$OwnServices = @{}
     )
-    if (-not (Test-PerplPortFree -Port $Port)) {
-        $holders = (Get-NetTCPConnection -LocalPort $Port -State Listen | Select-Object -ExpandProperty OwningProcess -Unique) -join ','
-        throw "порт $Port занят (pid $holders), блокирует: $What"
+    if (Test-PerplPortFree -Port $Port) { return }
+    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    $holders = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($holders.Count -eq 0) { return }
+    # Своя служба стека с шагом ok порт не освобождает, но и помехой не является.
+    # Чужой процесс на порту остаётся отказом: иначе проверка перестала бы ловить
+    # конфликт с чужими службами узла.
+    $foreign = 0
+    foreach ($h in $holders) {
+        $svcKey = [string](Get-PerplPortHolderService -ProcessId ([int]$h))
+        if ([string]::IsNullOrWhiteSpace($svcKey)) { $foreign++; continue }
+        if (-not $OwnServices.ContainsKey($svcKey)) { $foreign++; continue }
+        $step = [string]$OwnServices[$svcKey]
+        if ($step -eq '' -or (Get-PerplStepStatus -Step $step) -ne 'ok') { $foreign++ }
     }
+    if ($foreign -eq 0) { return }
+    $holdersText = ($holders -join ',')
+    throw "порт $Port занят (pid $holdersText), блокирует: $What"
 }
 
 function Get-PerplNssm {
@@ -1044,7 +1111,7 @@ function Select-PerplTunnelAddress {
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
-    Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, `
+    Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
     Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `

@@ -139,9 +139,14 @@ Write-PerplJournal -Event info -Step 'bootstrap' -Data @{ manifest = 'locked' }
 #    стек их не занимает). Список портов берётся из конфигурации установщика:
 #    8099 ограничитель (публичный вход), 8100 мост, 4200 prefect, 4096 движок,
 #    4040 локальный API ngrok.
+#    Порт, занятый своей службой стека, чей шаг записан в журнале как ok, помехой
+#    не считается (находка P4E по окну 1.5.22: после красной приёмки кодом 3 стек
+#    живёт, свои службы держат порты, и повтор установки выходил кодом 2 на
+#    собственных портах). Чужой процесс на порту по-прежнему отказ.
+$portStepMap = Get-PerplServiceStepMap
 foreach ($cp in @($cfg.ports_check)) {
     try {
-        Assert-PerplPortFree -Port ([int]$cp) -What ('port ' + $cp)
+        Assert-PerplPortFree -Port ([int]$cp) -What ('port ' + $cp) -OwnServices $portStepMap
     } catch {
         Fail-BeforeStart $_.Exception.Message
     }
