@@ -2798,3 +2798,182 @@ class TestEngineTargetConfig(unittest.TestCase):
     def test_template_ships_in_the_package(self):
         builder = (ROOT / "tools" / "build-fok-package.ps1").read_text(encoding="utf-8-sig")
         self.assertIn("bootstrap\\opencode.config.template.jsonc'; dst = 'config\\opencode.jsonc'", builder)
+
+
+class SkipStatusAndPortOwnerTests(unittest.TestCase):
+    """Находки P4E по окну 1.5.22: пропуск не меняет статус, порт своей службы не блокер.
+
+    Оба дефекта подтверждены на живом прогоне 1.5.22: третий запуск повторял шаг,
+    потому что событие skip перезаписывало ok, а проверка портов отказывала на
+    портах, которые держат собственные службы стека после красной приёмки кодом 3.
+    """
+
+    COMMON = ROOT / "installer" / "fok" / "common.psm1"
+    INSTALLER = ROOT / "installer" / "fok" / "install-fok.ps1"
+
+    def test_skip_does_not_rewrite_the_ok_status(self):
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        rollback = "if ([string]$o.event -eq 'rollback') { $last = $null; continue }"
+        skip = "if ([string]$o.event -eq 'skip') { continue }"
+        step = "if ($o.step -eq $Step) { $last = $o.event }"
+        for line in (rollback, skip, step):
+            self.assertIn(line, t)
+        self.assertLess(t.index(rollback), t.index(skip))
+        self.assertLess(t.index(skip), t.index(step))
+        self.assertIn("Пропуск статус не меняет (находка P4E по окну 1.5.22)", t)
+
+    def test_service_step_map_names_every_stack_service(self):
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Get-PerplServiceStepMap {", t)
+        expected = {
+            "AgentSecretsPostgres": "agentsecrets",
+            "AgentSecretsKeychain": "agentsecrets",
+            "AgentSecretsApi": "secrets",
+            "AgentSecretsOpaque": "secrets",
+            "perpl-prefect": "prefect",
+            "perpl-worker": "prefect",
+            "perpl-bridge": "bridge",
+            "perpl-engine": "engine",
+            "perpl-limit": "limit",
+            "perpl-watchdog-fok": "watchdogs",
+            "perpl-ngrok-fok": "tunnel",
+            "perpl-ngrok-bridge": "tunnel",
+        }
+        for svc, step in expected.items():
+            self.assertIn("'%s' = '%s'" % (svc, step), t)
+        exported = t.split("Export-ModuleMember -Function")[1]
+        self.assertIn("Get-PerplServiceStepMap", exported)
+
+    def test_unknown_owner_stays_a_blocker(self):
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("if (-not $OwnServices.ContainsKey($svcKey)) { $foreign++; continue }", t)
+        self.assertIn("if ([string]::IsNullOrWhiteSpace($svcKey)) { $foreign++; continue }", t)
+        # Пустой ответ Get-CimInstance не должен превращаться в исключение о
+        # свойстве: иначе неизвестный владелец порта ломает проверку вместо отказа.
+        self.assertIn(
+            "-ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })", t
+        )
+
+    def test_port_check_keeps_the_refusal_text(self):
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn('throw "порт $Port занят (pid $holdersText), блокирует: $What"', t)
+        self.assertIn("[hashtable]$OwnServices = @{}", t)
+
+    def test_installer_hands_the_service_map_to_the_port_check(self):
+        head = self.INSTALLER.read_text(encoding="utf-8-sig")
+        self.assertIn("$portStepMap = Get-PerplServiceStepMap", head)
+        self.assertIn("-OwnServices $portStepMap", head)
+        self.assertLess(head.index("$portStepMap = Get-PerplServiceStepMap"), head.index("-OwnServices $portStepMap"))
+
+    PROBE_SKIP = r"""# probe: три запуска подряд одного шага
+$ErrorActionPreference = 'Stop'
+Import-Module '__COMMON__' -Force
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('sk-' + [guid]::NewGuid().ToString('N'))
+$jd = Join-Path $root 'state'
+New-Item -ItemType Directory -Path $jd -Force | Out-Null
+Initialize-PerplInstaller -Root $root -JournalDir $jd
+$env:PROBE_DIR = $root
+for ($i = 1; $i -le 3; $i++) {
+    Invoke-PerplStep -Name 'stub-a' -Body {
+        [System.IO.File]::AppendAllText((Join-Path $env:PROBE_DIR 'runs.txt'), ('run' + [string][char]10))
+        return @{ made = 'x' }
+    }
+}
+$lines = @([System.IO.File]::ReadAllLines((Join-Path $root 'runs.txt')))
+Write-Output ('RUNS=' + $lines.Count)
+Write-Output ('STATUS_AFTER=' + [string](Get-PerplStepStatus -Step 'stub-a'))
+$jr = @([System.IO.File]::ReadAllLines((Join-Path $jd 'install-journal.jsonl')) | ForEach-Object { ($_ | ConvertFrom-Json).event + ':' + ($_ | ConvertFrom-Json).step })
+Write-Output ('JOURNAL=' + ($jr -join ','))
+[System.IO.File]::AppendAllText((Join-Path $jd 'install-journal.jsonl'), '{"ts":"t","event":"rollback","step":"rollback#0","data":{}}' + [string][char]10)
+Write-Output ('STATUS_AFTER_ROLLBACK=' + [string](Get-PerplStepStatus -Step 'stub-a'))
+Remove-Item $root -Recurse -Force
+"""
+
+    PROBE_PORTS = r"""# probe: владелец порта - своя служба, чужая служба, неизвестный
+$ErrorActionPreference = 'Stop'
+Import-Module '__COMMON__' -Force
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('pt-' + [guid]::NewGuid().ToString('N'))
+$jd = Join-Path $root 'state'
+New-Item -ItemType Directory -Path $jd -Force | Out-Null
+Initialize-PerplInstaller -Root $root -JournalDir $jd
+function global:Get-NetTCPConnection {
+    param([int]$LocalPort, [string]$State)
+    if ($env:PORT_FREE -eq '1') { return $null }
+    return [pscustomobject]@{ LocalPort = $LocalPort; State = $State; OwningProcess = 4242 }
+}
+function global:Get-CimInstance {
+    param([string]$ClassName, [string]$Filter)
+    if ($ClassName -eq 'Win32_Service') {
+        if ($env:SCEN -eq 'own' -or $env:SCEN -eq 'ownnostep') { return [pscustomobject]@{ Name = 'perpl-limit'; ProcessId = 4242 } }
+        if ($env:SCEN -eq 'foreign') { return [pscustomobject]@{ Name = 'W3SVC'; ProcessId = 4242 } }
+        return $null
+    }
+    if ($ClassName -eq 'Win32_Process') { return [pscustomobject]@{ ProcessId = 4242; ParentProcessId = 0 } }
+    return $null
+}
+function Set-Journal([string]$events) { [System.IO.File]::WriteAllText((Join-Path $jd 'install-journal.jsonl'), $events) }
+$nl = [string][char]10
+$map = Get-PerplServiceStepMap
+Write-Output ('MAP_SIZE=' + $map.Count)
+$env:PORT_FREE = '0'
+$env:SCEN = 'own'
+Set-Journal ('{"ts":"t","event":"start","step":"limit","data":{}}' + $nl + '{"ts":"t","event":"ok","step":"limit","data":{}}' + $nl)
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099' -OwnServices $map; Write-Output 'OWN_OK=no-throw' } catch { Write-Output ('OWN_OK=throw:' + $_.Exception.Message) }
+$env:SCEN = 'ownnostep'
+Set-Journal ('{"ts":"t","event":"fail","step":"limit","data":{"error":"x"}}' + $nl)
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099' -OwnServices $map; Write-Output 'OWN_NOSTEP=no-throw' } catch { Write-Output ('OWN_NOSTEP=throw:' + $_.Exception.Message) }
+$env:SCEN = 'foreign'
+Set-Journal ('{"ts":"t","event":"ok","step":"limit","data":{}}' + $nl)
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099' -OwnServices $map; Write-Output 'FOREIGN=no-throw' } catch { Write-Output ('FOREIGN=throw:' + $_.Exception.Message) }
+$env:SCEN = 'unknown'
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099' -OwnServices $map; Write-Output 'UNKNOWN=no-throw' } catch { Write-Output ('UNKNOWN=throw:' + $_.Exception.Message) }
+$env:PORT_FREE = '1'
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099' -OwnServices $map; Write-Output 'FREE=no-throw' } catch { Write-Output ('FREE=throw:' + $_.Exception.Message) }
+$env:PORT_FREE = '0'
+$env:SCEN = 'own'
+try { Assert-PerplPortFree -Port 8099 -What 'port 8099'; Write-Output 'NOMAP=no-throw' } catch { Write-Output ('NOMAP=throw:' + $_.Exception.Message) }
+Remove-Item $root -Recurse -Force
+"""
+
+    def _run_probe(self, script: str) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проба не проверяется")
+        text = script.replace("__COMMON__", str(self.COMMON))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(text, encoding="utf-8")
+            run = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                check=False,
+            )
+        out = run.stdout or ""
+        self.assertEqual(run.returncode, 0, out + (run.stderr or ""))
+        return out
+
+    def test_three_runs_keep_the_step_green_live(self):
+        out = self._run_probe(self.PROBE_SKIP)
+        self.assertIn("RUNS=1", out)
+        self.assertIn("STATUS_AFTER=ok", out)
+        self.assertIn("JOURNAL=start:stub-a,ok:stub-a,skip:stub-a,skip:stub-a", out)
+        self.assertIn("STATUS_AFTER_ROLLBACK=\n", out + "\n")
+
+    def test_port_owner_cases_live(self):
+        out = self._run_probe(self.PROBE_PORTS)
+        refusal = "throw:порт 8099 занят (pid 4242), блокирует: port 8099"
+        self.assertIn("MAP_SIZE=12", out)
+        self.assertIn("OWN_OK=no-throw", out)
+        self.assertIn("OWN_NOSTEP=" + refusal, out)
+        self.assertIn("FOREIGN=" + refusal, out)
+        self.assertIn("UNKNOWN=" + refusal, out)
+        self.assertIn("FREE=no-throw", out)
+        self.assertIn("NOMAP=" + refusal, out)
+        self.assertNotIn("cannot be found", out)
