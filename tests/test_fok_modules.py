@@ -1130,9 +1130,19 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
     def test_grant_is_idempotent_and_rollback_covers_only_a_new_grant(self):
         b = self.block()
         self.assertIn("if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'", b)
+        # Откат регистрируется внутри самой выдачи, сразу после применения политики и
+        # ДО контрольной проверки: красный №3 этапа 4 (FOK 31.12.2026) показал, что
+        # throw проверки оставлял выданное право на узле, потому что регистрация
+        # стояла после неё и до неё не доходило.
+        undo = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = "
+                "Set-PerplBatchLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }")
+        self.assertIn(undo, b)
+        self.assertLess(b.index("/configure /db"), b.index(undo), "откат регистрируется после применения политики")
+        check = "# Контрольная выгрузка: она и только она решает"
+        self.assertIn(check, b)
+        self.assertLess(b.index(undo), b.index(check), "откат регистрируется до контрольной проверки")
         t = module_text("01-accounts.ps1")
-        self.assertIn("if ($batch.result -eq 'added') {", t)
-        self.assertIn("Register-PerplRollback -Undo { param($s) $null = Set-PerplBatchLogonRight -Sid $s -Mode remove }", t)
+        self.assertNotIn("if ($batch.result -eq 'added') {", t, "откат больше не зависит от исхода проверки")
 
     def test_journal_keeps_fact_and_length_only(self):
         t = module_text("01-accounts.ps1")
@@ -3214,3 +3224,168 @@ class TestChildProcessesAreNonInteractive(unittest.TestCase):
         self.assertIn("('--no-prompt work-pool create --type process '", calls[0], (
             "создание work pool без --no-prompt может запросить ввод: " + calls[0].strip()
         ))
+
+
+class TestBatchLogonRightSidMatchingLive(unittest.TestCase):
+    """Сверка права SeBatchLogonRight по SID, а не по строке (красный №3 этапа 4).
+
+    Живой FOK 31.12.2026: secedit /export пишет ЛОКАЛЬНУЮ учётку в SeBatchLogonRight
+    именем (`SeBatchLogonRight = perpl_probe,*S-1-5-32-544`), а сверка искала строку
+    $Sid или *$Sid, права не находила и валила установку ответом «право не выдано».
+    Право при этом выдавалось: после удаления учётки имя перестаёт разрешаться, и
+    выгрузка показывает *SID. Тот же класс дефекта был в снятии права и в проверке
+    приёмки 8.2, которая отказывала подготовкой пробы при выданном праве.
+
+    Прогон живой: функции берутся из файлов как есть, подменяются только внешние
+    средства — secedit (выгрузка и применение политики), локальный SAM и регистрация
+    отката. NTAccount на POSIX не поддерживается («Windows Principal functionality
+    is not supported on this platform»), поэтому имя разрешается через локальный SAM,
+    как на узле; подмена Get-LocalUser повторяет ответ windows с SID учётки.
+    """
+
+    SID = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+    NAME = "perpl_svc"
+    ACCOUNTS = (MODULES / "01-accounts.ps1", "function ConvertTo-PerplRightSid {", "\nInvoke-PerplStep -Name 'accounts'")
+    UNINSTALL_SPEC = (UNINSTALL, "function ConvertTo-PerplRightSid {", "\nif (-not $KeepAccounts) {")
+    ACCEPTANCE = (MODULES / "91-acceptance-82.ps1", "    function ConvertTo-PerplRightSid {",
+                  "    # Запуск процесса от служебной учётки")
+
+    HARNESS = """param([string]$Script, [string]$Target, [string]$Sid, [string]$Mode, [string]$Entries, [string]$ResolveName, [string]$ResolveSid, [switch]$HideAfterConfigure)
+$global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-sid-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path (Join-Path $global:Root 'System32') -Force
+$env:SystemRoot = $global:Root
+$env:TEMP = $global:Root
+$global:Policy = "[Privilege Rights]`r`nSeBatchLogonRight = " + $Entries + "`r`n"
+$global:Exports = 0
+$global:Configures = 0
+$global:Configured = $false
+$global:Rollbacks = 0
+function global:Get-LocalUser { param([string]$Name, $ErrorAction)
+    if ($ResolveName -and $Name -eq $ResolveName -and $ResolveSid) {
+        return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = $ResolveSid } } }
+    return $null }
+function global:Register-PerplRollback { param($Undo, $UndoArgs) $global:Rollbacks++ }
+function global:Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    $path = [regex]::Match([string]$Arguments, '/cfg "([^"]+)"').Groups[1].Value
+    if ([string]$Arguments -like '*/export*') {
+        $global:Exports++
+        $text = $global:Policy
+        if ($HideAfterConfigure -and $global:Configured) { $text = "[Privilege Rights]`r`nSeBatchLogonRight = *S-1-5-32-544`r`n" }
+        [IO.File]::WriteAllText($path, $text, [Text.Encoding]::Unicode)
+        return }
+    if ([string]$Arguments -like '*/configure*') {
+        $global:Configures++
+        $applied = [IO.File]::ReadAllText($path, [Text.Encoding]::Unicode)
+        if ($ResolveName) { $applied = $applied.Replace('*' + $Sid, $ResolveName) }
+        $global:Policy = $applied
+        $global:Configured = $true } }
+. $Script
+try {
+    if ($Target -eq 'Set-PerplBatchLogonRight') {
+        $r = Set-PerplBatchLogonRight -Sid $Sid -Mode $Mode
+        "RESULT=$($r.result)"
+        "ENTRIES=$($r.entries)" }
+    elseif ($Target -eq 'Remove-PerplBatchLogonRight') { "RESULT=$(Remove-PerplBatchLogonRight -Sid $Sid)" }
+    elseif ($Target -eq 'Test-Perpl82BatchLogonRight') { "RESULT=$(Test-Perpl82BatchLogonRight -Sid $Sid)" }
+    else { "RESULT=unknown-target" }
+} catch { "THROW=$($_.Exception.Message)" }
+"CONFIGURES=$global:Configures"
+"EXPORTS=$global:Exports"
+"ROLLBACKS=$global:Rollbacks"
+"POLICY=" + (($global:Policy -replace "`r`n", "|") -replace "`n", "|")
+"""
+
+    def segment(self, spec) -> str:
+        path, start, end = spec
+        text = path.read_text(encoding="utf-8-sig")
+        self.assertIn(start, text, "в файле нет сверки по SID: " + path.name)
+        self.assertIn(end, text)
+        return text[text.index(start):text.index(end)]
+
+    def run_target(self, target: str, spec, entries: str, mode: str = "", hide: bool = False) -> str:
+        import shutil
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: сверка права живьём не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-sid-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        script = tmp / "functions.ps1"
+        script.write_text(self.segment(spec), encoding="utf-8")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        argv = [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(script), "-Target", target,
+                "-Sid", self.SID, "-Entries", entries, "-ResolveName", self.NAME, "-ResolveSid", self.SID]
+        if mode:
+            argv += ["-Mode", mode]
+        if hide:
+            argv.append("-HideAfterConfigure")
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        return proc.stdout + proc.stderr
+
+    def policy(self, out: str) -> str:
+        return out.split("POLICY=")[1].strip()
+
+    def test_add_grants_when_the_control_export_shows_the_account_by_name(self):
+        # Красный №3: secedit принимает *SID, а в контрольной выгрузке показывает
+        # локальную учётку именем. Сверка по строке такого права не находила и валила
+        # установку «право не выдано», хотя право выдано.
+        out = self.run_target("Set-PerplBatchLogonRight", self.ACCOUNTS,
+                              "*S-1-5-32-544", mode="add")
+        self.assertIn("RESULT=added", out, out)
+        self.assertNotIn("THROW=", out, out)
+        self.assertIn("ROLLBACKS=1", out, "выданное право обязано попасть в откат: " + out)
+        policy = self.policy(out)
+        self.assertIn(self.NAME, policy, "контрольная выгрузка узла показывает право именем учётки: " + policy)
+        self.assertIn("CONFIGURES=1", out, out)
+
+    def test_second_add_with_a_named_entry_is_already_present(self):
+        out = self.run_target("Set-PerplBatchLogonRight", self.ACCOUNTS, self.NAME, mode="add")
+        self.assertIn("RESULT=already-present", out, out)
+        self.assertIn("CONFIGURES=0", out, out)
+        self.assertIn("ROLLBACKS=0", out, "на уже стоявшее право откат не регистрируется: " + out)
+        self.assertNotIn("*" + self.SID, self.policy(out), "дубль записи не дописывается")
+
+    def test_remove_takes_the_named_entry_out_of_the_policy(self):
+        out = self.run_target("Set-PerplBatchLogonRight", self.ACCOUNTS,
+                              self.NAME + ",*S-1-5-32-544", mode="remove")
+        self.assertIn("RESULT=removed", out, out)
+        policy = self.policy(out)
+        self.assertNotIn(self.NAME, policy, "запись именем обязана уйти из политики: " + policy)
+        self.assertIn("*S-1-5-32-544", policy, "чужое право снятие не уносит: " + policy)
+
+    def test_failed_control_check_still_registers_the_rollback(self):
+        # Красный №3: throw контрольной проверки оставлял выданное право на узле.
+        out = self.run_target("Set-PerplBatchLogonRight", self.ACCOUNTS,
+                              "*S-1-5-32-544", mode="add", hide=True)
+        self.assertIn("THROW=", out, out)
+        self.assertIn("не выдано", out, out)
+        self.assertIn("ROLLBACKS=1", out, "откат обязан быть зарегистрирован до контрольной проверки: " + out)
+
+    def test_uninstall_removes_a_named_entry(self):
+        out = self.run_target("Remove-PerplBatchLogonRight", self.UNINSTALL_SPEC,
+                              self.NAME + ",*S-1-5-32-544")
+        self.assertIn("RESULT=removed", out, out)
+        policy = self.policy(out)
+        self.assertNotIn(self.NAME, policy, "снятие обязано убрать запись именем: " + policy)
+        self.assertIn("*S-1-5-32-544", policy, "чужое право снятие не уносит: " + policy)
+
+    def test_acceptance_check_accepts_a_named_entry(self):
+        # Приёмка 8.2 отказывала подготовкой пробы при выданном праве (строка 155).
+        out = self.run_target("Test-Perpl82BatchLogonRight", self.ACCEPTANCE,
+                              self.NAME + ",*S-1-5-32-544")
+        self.assertIn("RESULT=True", out, out)
+
+    def test_every_place_resolves_the_entry_through_the_local_sam_first(self):
+        for path in (MODULES / "01-accounts.ps1", UNINSTALL, MODULES / "91-acceptance-82.ps1"):
+            text = path.read_text(encoding="utf-8-sig")
+            self.assertIn("function ConvertTo-PerplRightSid {", text, path.name)
+            self.assertNotIn("$needle", text, "сверка по строке вернулась: " + path.name)
+            self.assertIn("ConvertTo-PerplRightSid -Entry", text, "запись не переводится в SID: " + path.name)
+            head = text[text.index("function ConvertTo-PerplRightSid {"):][:2500]
+            local_sam = head.index("Get-LocalUser -Name $text")
+            translate = head.index("[System.Security.Principal.NTAccount]::new($text)")
+            self.assertLess(local_sam, translate,
+                            "имя обязано разрешаться сначала через локальный SAM: " + path.name)

@@ -225,6 +225,23 @@ function Remove-PerplUserProfile {
 # доказательством не служит — он бывает 1 и при успехе, поэтому решение принимает
 # только контрольная выгрузка. Терпимо к отсутствию: SID в строке нет — пропуск,
 # это не остаток.
+function ConvertTo-PerplRightSid {
+    # Запись права в выгрузке secedit приходит в двух видах: SID со звёздочкой
+    # (*S-1-5-18) и имя учётной записи, причём имя secedit пишет для ЛОКАЛЬНОЙ
+    # учётки (живой FOK 31.12.2026: «SeBatchLogonRight = perpl_probe,*S-1-5-32-544»).
+    # Сверка по строке такую запись не находит, и снятие уходило бы с ответом
+    # «absent», оставляя право на узле. Сравниваем только по SID; неразрешимая
+    # запись остаётся несопоставленной.
+    param([Parameter(Mandatory=$true)][string]$Entry)
+    $text = ([string]$Entry).Trim()
+    if (-not $text) { return $null }
+    if ($text -match '^\*?S-1-[\d-]+$') { return ($text -replace '^\*', '') }
+    # Локальный SAM первым: на доменном узле NTAccount один увёл бы к доменной учётке
+    # с тем же именем, а secedit пишет в политику узла локальную.
+    try { $local = Get-LocalUser -Name $text -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
+    try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
+}
+
 function Remove-PerplBatchLogonRight {
     param([Parameter(Mandatory=$true)][string]$Sid)
     $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
@@ -244,11 +261,14 @@ function Remove-PerplBatchLogonRight {
             $value = [string](($lines[$idx] -split '=', 2)[1]).Trim()
             if ($value) { $entries = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
         }
-        # SID в выгруженной политике идёт со звёздочкой: *S-1-5-18.
-        $needle = '*' + $Sid
-        $present = [bool](@($entries | Where-Object { $_ -eq $Sid -or $_ -eq $needle }).Count -gt 0)
+        # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
+        # (*S-1-5-18), а локальную учётку — именем (perpl_svc). Сверка по строке такого
+        # права не находила, и снятие уходило с ответом «absent», оставляя запись на узле.
+        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
         if (-not $present) { return 'absent' }
-        $entries = @($entries | Where-Object { $_ -ne $Sid -and $_ -ne $needle })
+        # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись того
+        # же права переживёт снятие и контрольная выгрузка снова его найдёт.
+        $entries = @($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -ne $Sid })
         $lines[$idx] = 'SeBatchLogonRight = ' + ($entries -join ',')
         Set-Content -Path $dst -Value $lines -Encoding Unicode
         try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
@@ -265,7 +285,7 @@ function Remove-PerplBatchLogonRight {
                 }
             }
         }
-        $stillPresent = [bool](@($check | Where-Object { $_ -eq $Sid -or $_ -eq $needle }).Count -gt 0)
+        $stillPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
         if ($stillPresent) { throw ('право SeBatchLogonRight не снято: контрольная выгрузка его содержит. ' + $toolError) }
         return 'removed'
     } finally {
