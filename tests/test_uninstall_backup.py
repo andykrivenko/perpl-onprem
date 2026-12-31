@@ -185,6 +185,29 @@ def test_batch_logon_right_is_removed_with_the_service_account():
     assert "if ($stillPresent) { throw" in helper
 
 
+def test_batch_logon_right_configure_runs_silently_and_never_asks_to_overwrite():
+    """Рецепт secedit при снятии права тот же, что в установщике: /quiet без /overwrite.
+
+    Красное окно 31.12.2026 дал /overwrite: secedit спрашивает подтверждение
+    перезаписи базы, ответа в неинтерактивном задании нет, код 3, право не
+    применяется. В снятии вызов был написан так же; тест пинит рецепт по всем
+    вызовам /configure в файле.
+    """
+    t = text()
+    calls = [
+        line for line in t.splitlines()
+        if "Invoke-PerplProcess" in line and "/configure /db" in line
+    ]
+    assert calls, "в снятии нет вызова secedit /configure: право не снимется"
+    for line in calls:
+        assert "/areas USER_RIGHTS /quiet" in line, (
+            "вызов secedit /configure без /quiet ждёт ответа в неинтерактивном запуске: " + line.strip()
+        )
+        assert "/overwrite" not in line, (
+            "secedit /configure с /overwrite спрашивает подтверждение перезаписи базы: " + line.strip()
+        )
+
+
 def test_batch_logon_right_removal_runs_before_the_account_is_deleted():
     t = text()
     assert "$svcSid = [string](Get-LocalUser -Name $n).SID.Value" in t, "SID берётся у учётки, не по имени"

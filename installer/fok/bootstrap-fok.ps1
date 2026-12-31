@@ -158,7 +158,10 @@ try {
     $env:PERPL_INSTALLER_DIR = $dst
     # Конфигурация узла уходит установщику параметром, когда задана; секреты
     # по-прежнему идут только переменными окружения, не аргументами.
-    $installArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File', $install, '-Root', $Root)
+    # -NonInteractive обязателен: stdin сюда не перенаправляется, поэтому любой
+    # запрос ввода в дочернем установщике ждал бы ответа до конца двухчасового
+    # ожидания и упёрся бы в отказ «установщик не завершился за 2 часа».
+    $installArgs = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', $install, '-Root', $Root)
     if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
         # Кавычки вокруг пути: Start-Process склеивает аргументы пробелом, и путь
         # с пробелом без кавычек распался бы на два аргумента.

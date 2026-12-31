@@ -81,7 +81,7 @@ Invoke-PerplStep -Name 'acceptance' -NoRollback -Body {
     # 5. Сторож: одиночный проход -Check.
     $wd = Join-Path $script:Root 'tools\watchdog-fok.ps1'
     $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
+        -Arguments ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
         -WorkingDirectory (Join-Path $script:Root 'tools') -TimeoutSec 120
     if ($r.stdout -notmatch 'healthy=True') { $fails += ('watchdog_check:' + $r.stdout.Trim()) }
 
