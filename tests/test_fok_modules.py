@@ -2819,7 +2819,7 @@ class TestBootstrapLauncher(unittest.TestCase):
     def test_launcher_calls_bootstrap_with_policy_bypass(self):
         text = self.path.read_text(encoding="utf-8")
         self.assertIn(
-            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bootstrap-fok.ps1" %*',
+            'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0bootstrap-fok.ps1" %*',
             text,
         )
 

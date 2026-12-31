@@ -1,2 +1,2 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bootstrap-fok.ps1" %*
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0bootstrap-fok.ps1" %*
