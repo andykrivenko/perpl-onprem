@@ -164,7 +164,7 @@ function Ensure-PerplWorkPool {
     $pattern = '(^|[^A-Za-z0-9_-])' + [regex]::Escape($PoolName) + '([^A-Za-z0-9_-]|$)'
     $list = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
     if ([bool]($list.stdout -match $pattern)) { return @{ name = $PoolName; created = $false } }
-    $null = Invoke-PerplProcess -FilePath $PrefectExe -Arguments ('work-pool create --type process ' + $PoolName) -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
+    $null = Invoke-PerplProcess -FilePath $PrefectExe -Arguments ('--no-prompt work-pool create --type process ' + $PoolName) -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
     $again = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
     if (-not [bool]($again.stdout -match $pattern)) {
         throw "work pool $PoolName did not appear after create: the read-back list has no such name"

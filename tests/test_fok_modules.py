@@ -3172,3 +3172,45 @@ $global:LEAF = 601
 try { Assert-PerplPortFree -Port 8100 -What 'cycle' -OwnServices $map; Write-Output 'CYCLE=no-throw' } catch { Write-Output ('CYCLE=throw:' + $_.Exception.Message) }
 Remove-Item $root -Recurse -Force
 """
+
+
+class TestChildProcessesAreNonInteractive(unittest.TestCase):
+    """Дочерние процессы не должны ждать ввода: stdin им никто не подаёт.
+
+    Класс дефекта secedit /overwrite показал разрыв «валидированный рецепт != код
+    модуля»: проверялся отдельный диагностический скрипт, а вызов в модуле был
+    написан иначе. Здесь пинятся сами строки вызовов в файлах продукта.
+    """
+
+    def test_bootstrap_installer_gets_non_interactive(self):
+        # Start-Process не перенаправляет stdin: запрос ввода в дочернем
+        # установщике ждал бы ответа до конца двухчасового WaitForExit.
+        t = (ROOT / "installer" / "fok" / "bootstrap-fok.ps1").read_text(encoding="utf-8-sig")
+        lines = [line for line in t.splitlines() if "$installArgs = @(" in line]
+        self.assertEqual(len(lines), 1, "ожидалась одна сборка аргументов установщика")
+        self.assertIn("'-NonInteractive'", lines[0], (
+            "дочерний установщик может запросить ввод: " + lines[0].strip()
+        ))
+
+    def test_watchdog_check_child_gets_non_interactive(self):
+        for name in ("90-acceptance.ps1", "10-watchdogs.ps1"):
+            # Только разовые проверки -Check: вызов сторожа строкой службы NSSM
+            # (-IntervalSeconds 60) — отдельный кандидат, не этот PR.
+            calls = [
+                line for line in module_text(name).splitlines()
+                if "-Arguments ('-NoProfile" in line and "-Check'" in line
+            ]
+            self.assertTrue(calls, "в " + name + " нет дочернего вызова powershell")
+            for line in calls:
+                self.assertIn("-NoProfile -NonInteractive -ExecutionPolicy Bypass", line, (
+                    "дочерний powershell без -NonInteractive может ждать ввода в " + name + ": " + line.strip()
+                ))
+
+    def test_work_pool_create_carries_the_native_no_prompt_flag(self):
+        # Штатный неинтерактивный ключ prefect: --prompt/--no-prompt в разделе
+        # Session Parameters, проверено на закреплённой версии 3.9.8.
+        calls = [line for line in module_text("08-prefect.ps1").splitlines() if "work-pool create" in line]
+        self.assertEqual(len(calls), 1, "ожидался один вызов создания work pool")
+        self.assertIn("('--no-prompt work-pool create --type process '", calls[0], (
+            "создание work pool без --no-prompt может запросить ввод: " + calls[0].strip()
+        ))

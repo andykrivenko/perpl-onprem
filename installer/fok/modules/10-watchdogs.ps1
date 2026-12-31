@@ -36,7 +36,7 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
 
     # Живая контрольная проверка: одиночный проход -Check от того же бинаря.
     $r = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
+        -Arguments ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $wd + '" -Check') `
         -WorkingDirectory (Join-Path $script:Root 'tools') -TimeoutSec 120
     # -Check всегда exit 0; здоровье смотрим в stdout.
     return @{
