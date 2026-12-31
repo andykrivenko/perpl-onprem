@@ -431,6 +431,46 @@ def test_the_defect_matrix_names_every_probe_with_its_subject() -> None:
     assert_probe_subjects(section)
 
 
+def test_the_green_label_alone_is_not_proof() -> None:
+    probe = section_between("### А.7 perpl-window-account-probe.ps1", "### А.8 ")
+    assert "Что считается зелёным" in probe, (
+        "рядом со слотом L1 обязано стоять требование о том, что считается зелёным"
+    )
+    assert "Печатная метка `GREEN` доказательством не является" in probe, (
+        "печатная метка GREEN не является доказательством"
+    )
+    assert "код возврата задания" in probe, (
+        "доказательство — код возврата задания"
+    )
+    assert "файла вывода с ожидаемым содержимым" in probe, (
+        "доказательство — наличие файла вывода с ожидаемым содержимым"
+    )
+    assert "разобранные строки" in probe, (
+        "доказательство — разобранные строки, а не слово в выводе"
+    )
+    assert "`AS_ENV` с `ok=True`" in probe, (
+        "для W82-11 доказательство названо по строке AS_ENV с ok=True"
+    )
+    assert "`vault:true` больше нуля" in probe, (
+        "для W82-11 доказательство названо по счётчику vault:true больше нуля"
+    )
+    assert "только расчёт по числам" in probe, (
+        "зелёным считается только расчёт по числам"
+    )
+    assert "`Say` в конвейере" in probe and "1.5.23" in probe, (
+        "основание требования — ложная метка GREEN из-за Say в конвейере, класс 1.5.23"
+    )
+    assert "Успех считается по факту, а не по печатной метке" in probe, (
+        "формулировка успеха пробы считается по факту, а не по печатной метке"
+    )
+    assert "`$taskCode -eq 0`" in probe and "`whoami.out`" in probe, (
+        "успех пробы — код возврата задания 0 и файл вывода whoami.out"
+    )
+    assert "`ACCOUNT_PROBE ok` печатается только после неё" in probe, (
+        "строка ACCOUNT_PROBE ok печатается только после проверки кода и файла"
+    )
+
+
 def test_the_precheck_is_named_an_appendix_script() -> None:
     section = section_between("### 3.6 ", "## 4. Шаг 1.")
     assert "tests/test_window_precheck_doc.py" in section, (
@@ -508,9 +548,25 @@ def test_both_slots_are_marked_before_the_merge() -> None:
         "без заполненного слота слияние запрещено"
     )
     probe = section_between("### А.7 perpl-window-account-probe.ps1", "### А.8 ")
-    assert "Слот L1, незаполненный до слияния" in probe, (
-        "слот строки пробы L1 на laptop_2 обязан быть помечен"
+    assert "Слот L1, незаполненный до слияния" not in probe, (
+        "слот строки пробы L1 на laptop_2 заполнен, пометки о незаполненности быть не должно"
     )
-    assert "без неё слияние запрещено" in probe, (
-        "без строки L1 слияние запрещено"
+    assert "Эталон предмета, laptop_2, 31.12.2026, проба L1" in probe, (
+        "слот L1 обязан нести строку эталона предмета с laptop_2"
+    )
+    for fact in (
+        "241664 байт",
+        "1814FA4ED30F08B7D93D2E0E649BAAECBC87D3DE9AB03B67E707A5EA164C9947",
+        "267011",
+        "0x80070569",
+        "«W82SIM ok»",
+        "8565BA08F158A2A15072B9B83049D62A64CBCC05E5A335CDDE3202E2689C5D3F",
+        "4216 байт",
+        "A4ABF8189598BAF19D99B48C17B1AF769F5164A751005A7EF51ED66383ACF781",
+        "ReadAndExecute",
+        "событий 104/101",
+    ):
+        assert fact in probe, "в строке эталона L1 потерян факт: " + fact
+    assert "слияние запрещено" in package, (
+        "слот чисел П44 остаётся незаполненным, и без него слияние запрещено"
     )
