@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.32. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.33. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -21,6 +21,8 @@
 Лок `dist/bundle.lock.json` на вершине main описывает пакет `fok-installer-20261231103120.zip`: `bundle_file` = `fok-installer-20261231103120.zip`, `ts` = `2026-12-31T07:31:59.4297387Z`, `size_bytes` = 20573299, `sha256` = `737CC67DC536D6B989F9783321FE8114F4AA788BA04259A1FEC6F3E31404ABD0`, `source_commit` = `07088efbc8be897f0f77c5c46dfb80bd31889dcd`. Поле `source_commit` в локе есть, поэтому привязка пакета к коммиту-источнику не потеряна, и пересборка в окне не нужна: шаг 1 берёт этот пакет как есть. Числа в окне сверяются заново.
 
 Сборщик `tools/build-fok-package.ps1` пишет `source_commit` в опись пакета `files.json` (строка 331) и в лок (строка 369). Он отказывает при грязном дереве, кроме каталога `dist`, текстом `сборка из грязного дерева запрещена: пакет обязан совпадать с HEAD, изменения: ...`, и отказывает на незалоченном манифесте текстом `манифест не залочен: ...`. Входы сборщика и их умолчания: `-VaultBin` = `C:\Users\pplx_svc\.agentsecrets\bin`, `-AsServerSrc` = `C:\Perpl_onprem\releases\as-server-src`, `-OpaqueSidecar` = `C:\Perpl_onprem\bin\opaque-sidecar.exe`. Состав пакета берётся по `git ls-files`, а не обходом каталогов.
+
+Слот до слияния, незаполненный: числа пакета П44 (имя файла, размер, `sha256`, `source_commit`, время сборки) и отпечаток нового `installer/fok/uninstall-fok.ps1` (размер, `sha256`) вписываются после пересборки П44 и до слияния этой ветки. Числа П43 выше сняты с пакета без правки W82-11; до заполнения слота слияние запрещено.
 
 ### 2.2 Загрузчик
 
@@ -45,6 +47,28 @@
 ### 2.7 Состояние ворот
 
 На вершине main `7d74477` прошли четырнадцать прогонов из четырнадцати на двух последних коммитах, по семь воркфлоу на каждом: `allowlist-check`, `build-fok-package`, `docs-registry-check`, `mcp-proxy-hashes`, `prefect-hashes`, `pytest`, `secret-scan`. Пересборка пакета идёт от этой вершины и проверяется теми же воротами.
+
+### 2.8 Дефект запуска с явными учётными данными в session 0
+
+Живые пробы на FOK (русская Windows Server 2025), 31.12.2026: запуск процесса с явными учётными данными — `ProcessStartInfo` с `UserName` и `Password`, то есть `CreateProcessWithLogonW` — из задания планировщика в session 0 падает кодом `0xC0000142` `STATUS_DLL_INIT_FAILED`, код выхода -1073741502. Отказ системный: он не зависит ни от учётки (обычный пользователь и администратор), ни от профиля (с `LoadUserProfile` и без, с созданным профилем), ни от прав на каталог программы. На laptop_2 дефект не всплывал: там установка шла из интерактивного сеанса.
+
+Матрица проб. У каждой пробы указан предмет: программа, учётка, перенаправление вывода (redirect), станция и контекст запуска, исход.
+
+| Проба | Программа | Учётка | Redirect | Станция и контекст запуска | Исход |
+|---|---|---|---|---|---|
+| A | `cmd.exe /c whoami` | `perpl_probe`, свежая, обычный пользователь | да | session 0, разовое задание под `fok_ai` | красный, `0xC0000142` (-1073741502) |
+| B | `cmd.exe /c whoami` | `perpl_probe`, обычный пользователь | да | то же, `LoadUserProfile=true` и созданный профиль | красный, `0xC0000142` (-1073741502) |
+| E1 | тот же `psi`, `cmd.exe` из System32 | свежий локальный администратор | да | session 0, разовое задание | красный, `0xC0000142` (-1073741502) |
+| E2.1 | `cmd.exe /c whoami` | обычная учётка без `SeBatchLogonRight` | да | разовое задание, право не выдано | красный: задание не стартовало, код 267011, причина доказана `0x80070569` `ERROR_LOGON_TYPE_NOT_GRANTED` |
+| E2.2 | `cmd.exe /c whoami` | та же обычная учётка | да | S4U-регистрация из того же контекста | отказ регистрации |
+| E2.3 | `cmd.exe /c whoami`, вывод файлом через обёртку cmd | `perpl_probe`, обычный пользователь, пароль в `Register-ScheduledTask` | нет | разовое задание с `SeBatchLogonRight`, выданным secedit (export → правка → configure) | зелёный: код 0, `whoami` в файле, откат права сверен до равенства |
+| E3 | `Process.Start` с учётными данными из WinRM напрямую | учётка запуска | да | станция `Service-0x0-2b648b7$`, `SharedSection=1024,20480,768` | отказ: «Отказано в доступе» |
+
+По рецепту secedit в пробе E2.3: код возврата `secedit /configure` доказательством не является — он приходит 1 и при успехе, поэтому результат решается только контрольной выгрузкой политики, а откат права сверяется с ней до равенства.
+
+Вывод по матрице. Отказ системный для `CreateProcessWithLogonW` из session 0 и не зависит от учётки, профиля и прав на каталог программы. Рабочий механизм один: разовое задание планировщика от целевой учётки с паролем плюс право `SeBatchLogonRight` у этой учётки; без права планировщик отказывает `0x80070569` до старта процесса, поэтому право выдаётся и проверяется контрольной выгрузкой.
+
+Почему предоконная проба была неэквивалентна приёмке. Проба А.7 запускала `cmd.exe /c whoami` от временной учётки `perpl_probe` через `ProcessStartInfo` с учётными данными, а приёмка W82-11 запускает `python.exe` из окружения Prefect под `perpl_svc`: другая программа, другая учётка, другой способ запуска. На FOK эта проба красная по дефекту выше, то есть пройти не могла; а если бы прошла, дала бы ложное зелёное — успех `cmd.exe` от обычного пользователя не доказывает запуск `python.exe` из окружения Prefect под учётной записью службы.
 
 ## 3. Общие правила окна
 
@@ -84,7 +108,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Отметка интернета и запускатор. До установки выполняется дешёвая проверка метки интернета на двух файлах: `Get-Item -Path bootstrap-fok.ps1, install-fok.ps1 -Stream Zone.Identifier -ErrorAction SilentlyContinue`. Метка на загрузчике или на установщике — не отказ окна, а повод снять её `Unblock-File` до старта: иначе политика исполнения узла может отказать на первом же скрипте. Запуск идёт командой из шага 2 или запускатором `run-bootstrap.cmd` из пакета: он одной строкой зовёт `powershell -NoProfile -ExecutionPolicy Bypass -File bootstrap-fok.ps1` и вопроса политики не оставляет. Точка входа не меняется, самоперезапуск загрузчика в код не вводится.
 
-Учётка установки. Установка идёт не под SYSTEM, а под административной учёткой узла `fok_ai` с паролем: причина разобрана в разделе 3.4, пункт 5. До окна проверяется, что из задания планировщика под этой учёткой запускается процесс с явными учётными данными: безвредное разовое задание `perpl-window-account-probe` получает действие из приложения А (раздел 13), и в его выводе обязана быть строка `ACCOUNT_PROBE ok`. Проверка доказывает ровно одно: запуск процесса с явными учётными данными из задания под `fok_ai` работает. Стойкость DPAPI при переходе из сессии в задание эта проба не проверяет, поэтому такого утверждения здесь нет: DPAPI назван только там, где он подтверждён кодом, — в причине выбора учётной записи установки (раздел 3.4, пункт 5). Красная проверка — блокер владельцу: под SYSTEM приёмка 8.2 красная по W82-11, и окно в такой конфигурации не проводится. Пароль берётся из хранилища laptop_2, в файлы и вывод не попадает.
+Учётка установки. Установка идёт не под SYSTEM, а под административной учёткой узла `fok_ai` с паролем: причина разобрана в разделе 3.4, пункт 5. До окна проверяется механизм запуска процесса от другой учётки: безвредное разовое задание `perpl-window-account-probe` получает действие из приложения А (раздел 13, А.7), и в его выводе обязана быть строка `ACCOUNT_PROBE ok`. Проверка доказывает ровно одно: разовое задание планировщика от временной учётки с паролем и правом `SeBatchLogonRight` запускает процесс и возвращает его вывод. Запуск процесса с явными учётными данными (`ProcessStartInfo` с `UserName` и `Password`) из задания в session 0 не работает — дефект и матрица проб в разделе 2.8, поэтому прежняя редакция пробы на FOK пройти не могла. Предметную эквивалентность приёмке W82-11 проба на чистом узле не доказывает: эталон предмета — проба на laptop_2, окончательное доказательство — живой W82-11 первой установки (раздел 13, А.7). Стойкость DPAPI при переходе из сессии в задание эта проба не проверяет, поэтому такого утверждения здесь нет: DPAPI назван только там, где он подтверждён кодом, — в причине выбора учётной записи установки (раздел 3.4, пункт 5). Красная проверка — блокер владельцу: под SYSTEM приёмка 8.2 красная по W82-11, и окно в такой конфигурации не проводится. Пароль берётся из хранилища laptop_2, в файлы и вывод не попадает.
 
 Автозапуск VanyaVPN без входа пользователя не доказан — предоконная проверка Fok_ai 30.12.2026, только чтение. Без входа пользователя поднимается только служба OutlineService с типом запуска Auto и учёткой LocalSystem; сам VanyaVPN.exe с tun2socks и smartdnsblock стартует из ключа HKCU Run, то есть после входа: по таймингу загрузки загрузка 15:33:08, explorer 15:33:45, VanyaVPN 15:33:47. Следствие: тест перезагрузки FOK в окне (раздел 3.4, пункт 4) не проводится, причина — туннель завязан на вход пользователя; запись идёт в журнал окна и в доклад.
 
@@ -155,6 +179,8 @@ FOK — тестовая копия и место развёртывания о�
 
 Смысл строки `PRECHECK PASS` для аудитора: первая установка видит отсутствие входа владельца, после входа приёмка зелёная. Целость заданий окна при снятии доказывается отдельной строкой `PRECHECK UNINSTALL PASS` фазы verify.
 
+Что такое PRECHECK. PRECHECK — опубликованный в приложении А скрипт окна (А.11.1 и А.11.2), а не код установщика: строк `PRECHECK` в `installer/` и `tools/` нет, есть этот документ и тест `tests/test_window_precheck_doc.py`, который проверяет присутствие текста, а не поведение. Поэтому опора на PRECHECK как на предохранитель допускается только после его живого прогона в окне — первая фаза А.11.1. Перечень замеренных причин записан рядом явно: `owner_vault_login_absent`, `no active project` (ERR-999), `keychain-auth daemon did not match the installed binary`; причина вне этого перечня — остановка окна. Остановка формулируется как остановка по живому прогону PRECHECK при причине вне перечня, а не как свойство кода установщика.
+
 Метка запуска. Отчёт приёмки обязан принадлежать именно этому запуску установки, иначе чтение подтверждает прошлый прогон. Метка берётся из журнала окна: задание `perpl-window-install` печатает `install: starting as <учётка>` перед работой и `install: bootstrap exit=<код>` после, а отчёт приёмки несёт собственное время сборки, записанное внутри прогона. Команда А.11.1 требует, чтобы это время лежало строго между двумя строками журнала своего запуска; иначе печатается `PRECHECK FAIL` с причиной «отчёт не от этого запуска». Правки кода приёмки для этого не нужны: метка берётся из журнала (решение архитектора 31.12.2026).
 
 Команды, каждая отдельным запуском из elevated PowerShell:
@@ -194,6 +220,14 @@ FOK — тестовая копия и место развёртывания о�
 6. Решение архитектора 31.12.2026 по коду снятия: единственный тип шага владельца в окне — вход в хранилище на FOK; входов два: между двумя прогонами установки и перед финальной установкой после снятия, потому что снятие пересоздаёт базу хранилища (`state\\secrets` и `state\\pgsql-data` в списке удаления), и запись сессии в новой базе недействительна. Решение владельца 31.12.2026 остаётся про FOK как тестовую копию и про то, что других шагов оператора в окне нет; число входов — следствие кода снятия, а не новое решение владельца.
 
 Признак успеха — строки `PRECHECK PASS`, `PRECHECK MAP PASS`, `PRECHECK REMOVAL PASS` и `PRECHECK UNINSTALL PASS` с кодом 0; строки `PRECHECK FAIL <причина>` и `PRECHECK UNINSTALL FAIL <причина>` с кодом 1 означают, что сценарий окна на FOK не подтверждён и окно не начинается. Журналы команд лежат в `C:\\ngrok-window\\precheck-*.log`, отчёт приёмки — `C:\\Perpl_onprem\\state\\install\\fok-acceptance-8.2.json`.
+
+### 3.7 Уроки окна
+
+Два урока, каждый отдельным пунктом; они выведены из дефекта раздела 2.8 и держатся на всех пробах окна.
+
+1. Предоконная проба совпадает с проверяемым предметом по механизму, а на чистом узле проверяет только механизм: предмет доказывается эталоном и приёмкой. Проба А.7 запускала `cmd.exe` от `perpl_probe`, приёмка W82-11 запускает `python.exe` из окружения Prefect под `perpl_svc`, а такой пробы на чистом узле не поставить: до установки ни окружения Prefect, ни учётки `perpl_svc` нет. Поэтому эталон предмета — проба на laptop_2 (раздел 13, А.7), а окончательное доказательство — живой W82-11 первой установки: остановка по живому прогону PRECHECK при причине вне перечня останавливает окно, а не выдаёт зелёный отчёт.
+
+2. Предусловие окна либо подтверждено записью до открытия, либо окно не открывается. Подтверждение внутри окна — не предусловие, а отклонение перечня (раздел 11.2), и записывается оно с пометкой о времени.
 
 ## 4. Шаг 1. Пакет из main без пересборки
 
@@ -379,7 +413,7 @@ FOK — тестовая копия и место развёртывания о�
 7. Живая проверка W82-08 независимым аудитором с настоящим токеном моста выполнена до закрытия окна: код 200 получен, без токена 401, оператор по ходу окна ничего не вводил, значения токена в отчётах нет.
 8. Пробы обслуживания: `perpl-db-backup` дал `status` `ok` и копию в `state\backups`, размер и число строк оглавления совпадают с результатом прогона; `perpl-history-cleanup` дал счётчики `considered`, `deleted`, `failed`, `failed` равен нулю, строка журнала совпадает с результатом.
 9. Финальная установка: после негативных сценариев шаг 2 выполнен на FOK ещё раз заданием `perpl-window-install`, приёмка 8.2 зелёная, стек стоит и работает; продукт в конце окна остаётся установленным.
-10. Учётка установки: все прогоны шага 2 шли под административной учёткой `fok_ai` с паролем из хранилища laptop_2, под SYSTEM не было ни одного прогона, безвредная проверка `ACCOUNT_PROBE ok` получена до окна (раздел 3.3), значения пароля нет ни в файлах, ни в выводе.
+10. Учётка установки: все прогоны шага 2 шли под административной учёткой `fok_ai` с паролем из хранилища laptop_2, под SYSTEM не было ни одного прогона, безвредная проверка `ACCOUNT_PROBE ok` подтверждена живым прогоном, а её фактический исход и время подтверждения записаны в докладе к моменту закрытия окна (раздел 3.3); если проверка подтверждена внутри окна, а не до него, это записано отклонением перечня (раздел 11.2); значения пароля нет ни в файлах, ни в выводе.
 11. Страховка канала: и в задании установки, и в задании 2:35 решение принималось по живому каналу — служба `perpl-ngrok-fok` работает и API 4040 показывает зарезервированный адрес, — а не по журналу; записи обеих проверок из `C:/ngrok-window/window.log` приложены к докладу.
 12. Порядок окна соблюдён: отчёт приёмки 8.2 прочитан до снятия, критерий W82-11 разобран по решению по входу в хранилище: первый прогон с кодом 3 только при ровно одном красном W82-11 с причиной из перечня хранилища (А.11.1), после входа владельца приёмка перезапущена повторным запуском загрузчика, снятие шло автономным заданием, и канал после него поднят проверкой живого канала.
 
@@ -406,7 +440,15 @@ FOK — тестовая копия и место развёртывания о�
 
 Модулей установки восемнадцать, шаг ограничителя `modules\09-limit.ps1` идёт после моста. Регистрация развёртываний — второй шаг внутри `modules\08-prefect.ps1`, отдельного модуля нет: пул `perpl-process` до старта воркера, пятнадцать развёртываний и девять расписаний из манифеста `prefect.yaml`, ожидаемое множество из манифеста, откат только добавленного шагом. Снятие установки убирает `prefect.yaml` из корня, фиксированный список путей вырос до двадцати пяти. Критериев приёмки тринадцать: к одиннадцати добавились W82-12 и W82-13.
 
+### 11.2. Перечень отклонений окна
+
+Нумерация сквозная по ходу окна и совпадает с докладами окна: в документ вносится отклонение, которое меняет его текст или порядок окна, остальные остаются в докладах.
+
+5. Предусловие 3.3 (проба учётки) подтверждено внутри окна: строка `ACCOUNT_PROBE ok` получена около 11:40, тогда как окно открыто словом владельца в 10:59, то есть подтверждение пришло после открытия. Ворота сработали до переезда канала и установки. Запись сделана задним числом и помечена как таковая: время подтверждения и время открытия — факты, а не порядок, и правило «предусловие либо подтверждено записью до открытия, либо окно не открывается» (раздел 3.7, пункт 2) в этом окне по времени не выполнено.
+
 ## 12. История
+
+1.5.33 — 2026-12-31 — правка только доковая, пакетные файлы не тронуты. Запись дефекта запуска с явными учётными данными: живые пробы на FOK (русская Windows Server 2025) 31.12.2026 показали, что `ProcessStartInfo` с `UserName` и `Password` (то есть `CreateProcessWithLogonW`) из задания планировщика в session 0 падает кодом `0xC0000142` `STATUS_DLL_INIT_FAILED` (выход -1073741502) у любой учётки — и у обычного пользователя, и у администратора, с созданным профилем и без, с `LoadUserProfile` и без; на laptop_2 дефект не всплывал, потому что установка шла из интерактивного сеанса. В раздел 2 добавлен 2.8 с полной матрицей проб A, B, E1, E2.1, E2.2, E2.3 и E3, где у каждой пробы указан предмет — программа, учётка, redirect, станция и контекст запуска, исход, — и вывод, почему предоконная проба была неэквивалентна приёмке (`cmd.exe` от `perpl_probe` против `python.exe` из окружения Prefect под `perpl_svc`) и дала бы ложное зелёное. А.7 переработано на доказанный механизм правки пакета: разовое задание планировщика от временной учётки с паролем, право `SeBatchLogonRight` по рецепту secedit с контрольной выгрузкой и откатом только своей выдачи, вывод файлом через обёртку cmd без redirect, уборка задания, права, учётки и профиля в finally; проба названа воротами МЕХАНИЗМА с явной оговоркой, что предметная эквивалентность на чистом узле недостижима, эталон предмета — проба на laptop_2 (слот L1), окончательное доказательство — живой W82-11 первой установки, а остаточный риск записан отдельной строкой и принимается владельцем письменно. Пункт 10 раздела 9 переформулирован: не «получена до окна», а требование к моменту закрытия с записью фактического исхода в докладе. Раздел 3.7 добавляет два урока отдельными пунктами: предоконная проба совпадает с предметом по механизму, а на чистом узле проверяет только механизм, предмет доказывается эталоном и приёмкой; предусловие окна либо подтверждено записью до открытия, либо окно не открывается. Раздел 11.2 вводит перечень отклонений окна: пятое отклонение — предусловие 3.3 (проба) подтверждено внутри окна около 11:40 при открытии окна словом владельца в 10:59, ворота сработали до переезда канала и установки, запись сделана задним числом и помечена. PRECHECK назван тем, чем он является: опубликованный в приложении А скрипт окна, проверяемый тестом на присутствие текста, а не поведение; опора на него как на предохранитель допускается только после живого прогона в окне (первая фаза А.11.1), перечень замеренных причин записан рядом, а остановка формулируется как остановка по живому прогону PRECHECK при причине вне перечня, не как свойство кода установщика. В разделе 2.1 помечен незаполненный слот: числа П44 и отпечаток нового `uninstall-fok.ps1` вписываются после пересборки, и до заполнения слияние запрещено; второй слот — строка L1 в А.7. Тесты документа: добавлены утверждения нового текста, прежние не ослаблены.
 
 1.5.32 — 2026-12-31 — правка только доковая, пакетные файлы не тронуты. Дефект чтения после регистрации в блоке А.9, найден живым прогоном на FOK (русская Windows Server 2025): сверка принципала шла по листу имени, `$gotLeaf` против 'system', а на этой локали S-1-5-18 называется СИСТЕМА и `Principal.UserId` возвращает локализованное имя, поэтому лист «система» не равен «system» — верная регистрация получала ложный отказ с кодом 1. Сверка переведена на SID: ожидаемый SID — константа S-1-5-18 для двух заданий SYSTEM и SID текущего процесса для четырёх заданий узловой учётки, потому что удалённый scriptblock исполняется в WinRM-сессии этой учётки; фактический SID читается из XML задания (элемент UserId внутри Principals), а если XML отдаёт имя, оно переводится через `NTAccount.Translate`. Семантика отказа сохранена: отсутствие задания и несовпадение SID дают throw с фактическим и ожидаемым SID, тексты ошибок прежние по форме. Комментарий над проверкой приведён к новой логике и называет дефект локали 31.12.2026 тем же классом, что литеральное имя учётки. Блоки А.1–А.8, проверка подключения А.9, А.10, А.11.1 и А.11.2 не менялись ни на байт; в тестах документа добавлено утверждение новой сверки по SID, прежние утверждения не ослаблены.
 
@@ -901,14 +943,23 @@ Say 'tunnel: autostart action finished'
 
 ### А.7 perpl-window-account-probe.ps1
 
-Безвредная проверка до окна: задание под административной учёткой узла создаёт временную локальную учётку `perpl_probe` с обычными правами пользователя и случайным паролем, который живёт только в памяти, запускает от неё процесс с явными учётными данными — тем же путём, которым приёмка W82-11 запускает пробу ключа — и в finally удаляет учётку и её профиль. Успех — строка `ACCOUNT_PROBE ok`. Ни один сохранённый пароль не используется: пароль узла в этой проверке не участвует вообще.
+Ворота механизма. Безвредная проверка до окна: задание под административной учёткой узла создаёт временную локальную учётку `perpl_probe` с обычными правами пользователя и случайным паролем, который живёт только в памяти, выдаёт ей право `SeBatchLogonRight` по рецепту secedit с контрольной выгрузкой, регистрирует от неё разовое задание планировщика с паролем, читает вывод `whoami` из файла, который пишет обёртка cmd, и в finally снимает задание, выданное право, учётку и её профиль. Успех — строка `ACCOUNT_PROBE ok`. Ни один сохранённый пароль не используется: пароль узла в этой проверке не участвует вообще.
+
+Предмет пробы. Проба — ворота МЕХАНИЗМА и только механизма: она доказывает, что разовое задание планировщика от временной учётки с паролем и правом `SeBatchLogonRight` запускает процесс и возвращает его вывод. Запуск процесса с явными учётными данными (`ProcessStartInfo` с `UserName` и `Password`) из задания в session 0 не работает — дефект и матрица проб в разделе 2.8, поэтому прежняя редакция этой пробы на FOK пройти не могла. Предметная эквивалентность приёмке W82-11 на чистом узле недостижима: до установки на узле нет ни окружения Prefect, ни учётки `perpl_svc`, а приёмка запускает `python.exe` из окружения Prefect именно под `perpl_svc`. Эталон предмета — проба на laptop_2 (реальный `python.exe` из окружения Prefect под `perpl_svc` тем же кодом запуска, вывод файлом): её строка — слот L1 ниже. Окончательное доказательство предмета — живой W82-11 первой установки: остановка по живому прогону PRECHECK при причине вне перечня даёт `PRECHECK FAIL` и останавливает окно, а не выдаёт зелёный отчёт.
+
+Остаточный риск, отдельная строка: специфика окружения FOK для связки «разовое задание планировщика с паролем плюс `SeBatchLogonRight`» на чистом узле не проверена. Риск принимается владельцем письменно; без этой записи окно не начинается.
 
 ```powershell
 #requires -Version 5.1
-# perpl-window-account-probe.ps1 - harmless pre-window check of the node admin account.
+# perpl-window-account-probe.ps1 - pre-window gate of the launch mechanism.
 # A temporary local account perpl_probe with an ordinary user role and a random password that lives
-# only in memory: the script proves that a process started with explicit credentials works under
-# this account, then removes the account and its profile. No stored password is used at all.
+# only in memory. Starting a process with explicit credentials (ProcessStartInfo with UserName and
+# Password) fails in session 0 with 0xC0000142 STATUS_DLL_INIT_FAILED for any account, see the probe
+# matrix in section 2.8 of the window document. The working mechanism is a one-shot scheduled task
+# registered with the account password plus SeBatchLogonRight granted to that account: the script
+# grants the right through secedit with a control export, registers the task, reads the whoami
+# output from a file written by a cmd wrapper, then removes the task, the right, the account and
+# its profile in finally. No stored password is used at all.
 param([string]$ProbeUser = 'perpl_probe')
 $ErrorActionPreference = 'Stop'
 $log = 'C:\ngrok-window\account-probe.log'
@@ -917,8 +968,76 @@ function Say([string]$m) {
     Add-Content -LiteralPath $log -Value $line
     Write-Output $line
 }
+$secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
+$icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+$cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$policySrc = Join-Path $env:TEMP 'perpl-probe-right-src.inf'
+$policyDst = Join-Path $env:TEMP 'perpl-probe-right-dst.inf'
+$policyChk = Join-Path $env:TEMP 'perpl-probe-right-chk.inf'
+$policyDb = Join-Path $env:TEMP 'perpl-probe-right.sdb'
+function Get-RightEntries {
+    # Read the SeBatchLogonRight line of a policy export as a list of entries. An absent line is an
+    # empty list: the right is granted to nobody.
+    param([string]$Path)
+    $found = @()
+    foreach ($line in @(Get-Content -LiteralPath $Path -Encoding Unicode)) {
+        if ($line -match '^\s*SeBatchLogonRight\s*=') {
+            $found = @(($line -split '=', 2)[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        }
+    }
+    return ,$found
+}
+function Set-BatchLogonRight {
+    # Grant or remove SeBatchLogonRight for one SID through secedit: export the policy, edit the
+    # right line, configure, then decide only by a control export. The secedit exit code proves
+    # nothing: it comes back 1 on success as well.
+    param([string]$Sid, [string]$Mode)
+    $needle = '*' + $Sid
+    Remove-Item -LiteralPath $policySrc -Force -ErrorAction SilentlyContinue
+    & $secedit /export /cfg $policySrc /areas USER_RIGHTS | Out-Null
+    if (-not (Test-Path -LiteralPath $policySrc)) { throw 'policy export produced no file' }
+    $entries = Get-RightEntries -Path $policySrc
+    $present = $entries -contains $needle
+    if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }
+    if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }
+    if ($Mode -eq 'add') { $entries = @($entries + $needle) } else { $entries = @($entries | Where-Object { $_ -ne $needle }) }
+    $newLine = 'SeBatchLogonRight = ' + ($entries -join ',')
+    $lines = @(Get-Content -LiteralPath $policySrc -Encoding Unicode)
+    $hasLine = $false
+    foreach ($line in $lines) { if ($line -match '^\s*SeBatchLogonRight\s*=') { $hasLine = $true } }
+    $out = New-Object System.Collections.Generic.List[string]
+    $written = $false
+    foreach ($line in $lines) {
+        if ($hasLine -and $line -match '^\s*SeBatchLogonRight\s*=') {
+            $out.Add($newLine)
+            $written = $true
+            continue
+        }
+        $out.Add($line)
+        if (-not $hasLine -and -not $written -and $line -match '^\s*\[Privilege Rights\]\s*$') {
+            $out.Add($newLine)
+            $written = $true
+        }
+    }
+    if (-not $written) { throw 'no SeBatchLogonRight line and no Privilege Rights section in the policy' }
+    Set-Content -LiteralPath $policyDst -Value $out -Encoding Unicode
+    & $secedit /configure /db $policyDb /cfg $policyDst /areas USER_RIGHTS /overwrite | Out-Null
+    Remove-Item -LiteralPath $policyChk -Force -ErrorAction SilentlyContinue
+    & $secedit /export /cfg $policyChk /areas USER_RIGHTS | Out-Null
+    if (-not (Test-Path -LiteralPath $policyChk)) { throw 'policy control export produced no file' }
+    $after = Get-RightEntries -Path $policyChk
+    $still = $after -contains $needle
+    if ($Mode -eq 'add' -and -not $still) { throw ('SeBatchLogonRight was not applied for ' + $Sid) }
+    if ($Mode -eq 'remove' -and $still) { throw ('SeBatchLogonRight is still present for ' + $Sid) }
+    if ($Mode -eq 'add') { return @{ result = 'added'; entries = $entries.Count } }
+    return @{ result = 'removed'; entries = $entries.Count }
+}
 $code = 1
 $created = $false
+$granted = $false
+$sid = ''
+$taskName = 'perpl-window-account-probe-run'
+$work = Join-Path $env:TEMP ('perpl-account-probe-' + [guid]::NewGuid().ToString('N'))
 # 24 random bytes give a 32 character password: it exists only as a secure string in this process.
 $bytes = New-Object byte[] 24
 $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -937,29 +1056,68 @@ try {
     # translated and a name lookup fails there, while the SID is the same in every language.
     $usersGroup = Get-LocalGroup -SID 'S-1-5-32-545' -ErrorAction Stop
     Add-LocalGroupMember -Group $usersGroup -Member $ProbeUser -ErrorAction Stop
+    $sid = [string](Get-LocalUser -Name $ProbeUser -ErrorAction Stop).SID.Value
     Say ('probe: temporary local account ' + $ProbeUser + ' created as an ordinary user')
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = (Join-Path $env:SystemRoot 'System32\cmd.exe')
-    $psi.Arguments = '/c whoami'
-    $psi.UserName = $ProbeUser
-    $psi.Password = $secure
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.CreateNoWindow = $true
-    $child = [System.Diagnostics.Process]::Start($psi)
-    $text = $child.StandardOutput.ReadToEnd()
-    $child.WaitForExit(30000) | Out-Null
-    $who = $text.Trim()
-    Say ('probe: whoami returned ' + $who)
-    if ($child.ExitCode -eq 0 -and $who -match ($ProbeUser + '$')) {
-        Say 'ACCOUNT_PROBE ok'
-        $code = 0
+    $right = Set-BatchLogonRight -Sid $sid -Mode 'add'
+    if ($right.result -eq 'added') { $granted = $true }
+    Say ('probe: SeBatchLogonRight ' + $right.result + ', entries ' + [string]$right.entries)
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    # The wrapper writes both streams to files of its own, so the task needs write access to the
+    # directory, and the probe process itself never redirects anything.
+    & $icacls $work /grant ($ProbeUser + ':(OI)(CI)M') | Out-Null
+    $outPath = Join-Path $work 'whoami.out'
+    $errPath = Join-Path $work 'whoami.err'
+    $runner = Join-Path $work 'run.cmd'
+    $batch = @(
+        '@echo off',
+        '"' + $cmdExe + '" /c whoami > "' + $outPath + '" 2> "' + $errPath + '"',
+        'exit /b %ERRORLEVEL%'
+    )
+    Set-Content -LiteralPath $runner -Value $batch -Encoding Default
+    $action = New-ScheduledTaskAction -Execute $cmdExe -Argument ('/c "' + $runner + '"') -WorkingDirectory $env:SystemRoot
+    # The password goes into Register-ScheduledTask only: never into a command line, never to the log.
+    Register-ScheduledTask -TaskName $taskName -Action $action -User $ProbeUser -Password $plain -Force | Out-Null
+    $plain = $null
+    Say ('probe: one-shot task ' + $taskName + ' registered for ' + $ProbeUser)
+    $started = Get-Date
+    Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $timedOut = $false
+    $info = $null
+    while ($true) {
+        Start-Sleep -Seconds 2
+        $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction Stop
+        $state = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State
+        $startedLong = $info.LastRunTime -ge $started.AddSeconds(-5)
+        if ($state -ne 'Running' -and $state -ne 'Queued' -and $startedLong) { break }
+        if (((Get-Date) - $started).TotalSeconds -gt 120) { $timedOut = $true; break }
+    }
+    if ($timedOut) {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Say 'ACCOUNT_PROBE fail: timeout'
     } else {
-        Say ('ACCOUNT_PROBE fail: exit ' + [string]$child.ExitCode + ', whoami ' + $who)
+        $taskCode = [int]$info.LastTaskResult
+        $who = ''
+        if (Test-Path -LiteralPath $outPath) { $who = (Get-Content -LiteralPath $outPath -Raw -Encoding Default).Trim() }
+        Say ('probe: task exit ' + [string]$taskCode + ', whoami ' + $who)
+        if ($taskCode -eq 0 -and $who -match ($ProbeUser + '$')) {
+            Say 'ACCOUNT_PROBE ok'
+            $code = 0
+        } else {
+            Say ('ACCOUNT_PROBE fail: exit ' + [string]$taskCode + ', whoami ' + $who)
+        }
     }
 } catch {
     Say ('ACCOUNT_PROBE fail: ' + $_.Exception.Message)
 } finally {
+    try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+    if ($granted -and $sid) {
+        try {
+            $gone = Set-BatchLogonRight -Sid $sid -Mode 'remove'
+            Say ('probe: SeBatchLogonRight ' + $gone.result + ', entries ' + [string]$gone.entries)
+        } catch {
+            Say ('probe: right removal failed: ' + $_.Exception.Message)
+        }
+    }
     if ($created) {
         try {
             Remove-LocalUser -Name $ProbeUser -ErrorAction Stop
@@ -977,11 +1135,19 @@ try {
             }
         }
     }
+    if (Test-Path -LiteralPath $work) {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($f in @($policySrc, $policyDst, $policyChk, $policyDb)) {
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
 }
 exit $code
 ```
 
-Проверка сама себя убирает: учётка `perpl_probe` создаётся в начале и удаляется в finally при любом исходе, вместе с профилем `C:\Users\perpl_probe`, если он появился; пароль существует только как защищённая строка в памяти процесса и в файлы, журнал и консоль не попадает. Учётка узла `fok_ai` и её сохранённый пароль в проверке не участвуют, поэтому проверку можно гонять до окна сколько нужно. Успех — ровно строка `ACCOUNT_PROBE ok`; без неё окно не начинается: под SYSTEM приёмка 8.2 красная по W82-11, и причина разобрана в разделе 3.4, пункт 5.
+Проверка сама себя убирает: в finally снимаются задание, выданное право (только своя выдача и только если право выдала эта проверка), учётка `perpl_probe` вместе с профилем `C:\Users\perpl_probe`, если он появился, временный каталог вывода и временные файлы политики; снятие права проверяется контрольной выгрузкой так же, как выдача. Пароль существует только как защищённая строка в памяти процесса, в `Register-ScheduledTask` уходит параметром и в журнал, файлы и командную строку не попадает. Учётка узла `fok_ai` и её сохранённый пароль в проверке не участвуют, поэтому проверку можно гонять до окна сколько нужно. Успех — ровно строка `ACCOUNT_PROBE ok`; без неё окно не начинается: под SYSTEM приёмка 8.2 красная по W82-11, и причина разобрана в разделе 3.4, пункт 5.
+
+Слот L1, незаполненный до слияния: строка пробы на laptop_2 — реальный `python.exe` из окружения Prefect под `perpl_svc` разовым заданием планировщика с паролем и правом `SeBatchLogonRight`, вывод файлом через обёртку cmd, с результатом и кодом. Строку присылает архитектор; она вставляется до слияния ветки, и без неё слияние запрещено.
 
 ### А.8 Конфигурации агентов
 

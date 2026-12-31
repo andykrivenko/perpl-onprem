@@ -275,3 +275,190 @@ def test_the_first_command_accepts_only_the_measured_vault_causes() -> None:
     assert "остановка, а не продолжение" in prose, (
         "причина вне перечня и ноль красных обязаны быть остановкой по тексту"
     )
+
+
+def section_between(start_marker: str, end_marker: str) -> str:
+    """Кусок документа между двумя маркерами: заголовок начала входит, конец нет."""
+    text = DOC.read_text(encoding="utf-8")
+    assert start_marker in text, f"в документе нет раздела {start_marker}"
+    start = text.index(start_marker)
+    end = text.index(end_marker, start)
+    return text[start:end]
+
+
+def account_probe_block() -> str:
+    return section_block("### А.7 perpl-window-account-probe.ps1")
+
+
+def test_the_account_probe_uses_the_scheduled_task_mechanism() -> None:
+    block = account_probe_block()
+    assert "System.Diagnostics.ProcessStartInfo" not in block, (
+        "запуск с явными учётными данными из задания в session 0 падает 0xC0000142: "
+        "проба обязана идти разовым заданием планировщика"
+    )
+    for marker in (
+        "SeBatchLogonRight",
+        "Register-ScheduledTask",
+        "-Password $plain",
+        "Start-ScheduledTask",
+        "Unregister-ScheduledTask",
+        "ACCOUNT_PROBE ok",
+    ):
+        assert marker in block, (
+            "в пробе учётки нет обязательного элемента механизма: " + marker
+        )
+
+
+def test_the_batch_logon_right_is_decided_by_a_control_export() -> None:
+    block = account_probe_block()
+    assert "secedit" in block and "/configure" in block, (
+        "право выдаётся рецептом secedit: export, правка, configure"
+    )
+    assert "policy control export produced no file" in block, (
+        "результат решает контрольная выгрузка: без неё исход права недоказуем"
+    )
+    assert "SeBatchLogonRight was not applied for" in block, (
+        "несовпадение контрольной выгрузки после выдачи обязано быть отказом"
+    )
+    assert "SeBatchLogonRight is still present for" in block, (
+        "несовпадение контрольной выгрузки после снятия обязано быть отказом"
+    )
+    assert "$granted -and $sid" in block, (
+        "снимается только своя выдача: право снимается лишь тогда, когда его выдала эта проба"
+    )
+
+
+def test_the_account_probe_never_redirects_and_never_prints_the_password() -> None:
+    block = account_probe_block()
+    assert "RedirectStandardOutput" not in block, (
+        "перенаправление вывода делает обёртка cmd, а не сама проба"
+    )
+    assert "/c whoami > \"" in block, (
+        "вывод whoami обязан уходить в файл через обёртку cmd"
+    )
+    assert "-Password $plain" in block, (
+        "пароль уходит параметром Register-ScheduledTask"
+    )
+    assert "$plain = $null" in block, (
+        "после регистрации задания открытый пароль обнуляется"
+    )
+
+
+def test_the_account_probe_block_is_pure_ascii() -> None:
+    block = account_probe_block()
+    block.encode("ascii")
+
+
+def test_the_defect_matrix_names_every_probe_with_its_subject() -> None:
+    section = section_between("### 2.8 ", "## 3. Общие правила окна")
+    header = "| Проба | Программа | Учётка | Redirect | Станция и контекст запуска | Исход |"
+    assert header in section, (
+        "у каждой пробы обязан быть предмет: программа, учётка, redirect, станция и контекст, исход"
+    )
+    for probe in ("| A |", "| B |", "| E1 |", "| E2.1 |", "| E2.2 |", "| E2.3 |", "| E3 |"):
+        assert probe in section, f"в матрице проб нет строки {probe}"
+    for marker in (
+        "0xC0000142",
+        "-1073741502",
+        "STATUS_DLL_INIT_FAILED",
+        "CreateProcessWithLogonW",
+        "0x80070569",
+        "ERROR_LOGON_TYPE_NOT_GRANTED",
+        "267011",
+        "LoadUserProfile",
+        "Service-0x0-2b648b7$",
+        "SharedSection=1024,20480,768",
+        "Отказано в доступе",
+    ):
+        assert marker in section, f"в записи дефекта нет замера: {marker}"
+    assert "ложное зелёное" in section, (
+        "проба обязана быть названа неэквивалентной приёмке: иначе её успех читается как зелёный"
+    )
+    assert "python.exe" in section and "perpl_svc" in section, (
+        "предмет приёмки назван явно: python из окружения Prefect под perpl_svc"
+    )
+
+
+def test_the_precheck_is_named_an_appendix_script() -> None:
+    section = section_between("### 3.6 ", "## 4. Шаг 1.")
+    assert "tests/test_window_precheck_doc.py" in section, (
+        "рядом с PRECHECK обязан быть назван тест, который его проверяет"
+    )
+    assert "проверяет присутствие текста, а не поведение" in section, (
+        "PRECHECK называется тем, чем он является: текстом приложения, а не кодом установщика"
+    )
+    assert "только после его живого прогона в окне" in section, (
+        "опора на PRECHECK как на предохранитель допускается только после живого прогона"
+    )
+    assert "остановка по живому прогону PRECHECK при причине вне перечня" in section, (
+        "остановка формулируется как исход живого прогона, а не как свойство кода"
+    )
+    assert "а не как свойство кода установщика" in section, (
+        "формулировка обязана отделять документ от кода установщика"
+    )
+    for cause in (
+        "owner_vault_login_absent",
+        "no active project",
+        "keychain-auth daemon did not match the installed binary",
+    ):
+        assert cause in section, f"перечень замеренных причин неполон: {cause}"
+
+
+def test_the_window_rule_has_two_lessons() -> None:
+    section = section_between("### 3.7 ", "## 4. Шаг 1.")
+    assert "1. Предоконная проба совпадает с проверяемым предметом по механизму" in section, (
+        "первый урок: проба совпадает с предметом по механизму, а на чистом узле проверяет только механизм"
+    )
+    assert "предмет доказывается эталоном и приёмкой" in section, (
+        "первый урок обязан назвать, чем доказывается предмет"
+    )
+    assert (
+        "2. Предусловие окна либо подтверждено записью до открытия, либо окно не открывается"
+        in section
+    ), "второй урок: неподтверждённое до открытия предусловие не открывает окно"
+
+
+def test_the_probe_prerequisite_is_a_closing_requirement() -> None:
+    section = section_between("## 9. Критерии готовности окна целиком", "## 10. Откат")
+    assert "получена до окна" not in section, (
+        "критерий больше не утверждает, что проба получена до окна: это факт, а не порядок"
+    )
+    assert "к моменту закрытия окна" in section, (
+        "критерий требует записи фактического исхода к моменту закрытия окна"
+    )
+    assert "отклонением перечня" in section, (
+        "подтверждение внутри окна обязано отсылать к перечню отклонений"
+    )
+
+
+def test_the_fifth_deviation_is_recorded_retroactively() -> None:
+    section = section_between("### 11.2. Перечень отклонений окна", "## 12. История")
+    assert "5. Предусловие 3.3" in section, (
+        "пятое отклонение — предусловие 3.3, подтверждённое внутри окна"
+    )
+    assert "11:40" in section and "10:59" in section, (
+        "в записи обязаны быть оба времени: подтверждения и открытия окна"
+    )
+    assert "задним числом" in section, (
+        "запись сделана задним числом и обязана быть помечена"
+    )
+    assert "до переезда канала и установки" in section, (
+        "в записи сказано, что ворота сработали до переезда канала и установки"
+    )
+
+
+def test_both_slots_are_marked_before_the_merge() -> None:
+    package = section_between("### 2.1 Пакет и лок", "### 2.2 Загрузчик")
+    assert "Слот до слияния, незаполненный: числа пакета П44" in package, (
+        "слот чисел П44 и отпечатка нового uninstall-fok.ps1 обязан быть помечен"
+    )
+    assert "слияние запрещено" in package, (
+        "без заполненного слота слияние запрещено"
+    )
+    probe = section_between("### А.7 perpl-window-account-probe.ps1", "### А.8 ")
+    assert "Слот L1, незаполненный до слияния" in probe, (
+        "слот строки пробы L1 на laptop_2 обязан быть помечен"
+    )
+    assert "без неё слияние запрещено" in probe, (
+        "без строки L1 слияние запрещено"
+    )
