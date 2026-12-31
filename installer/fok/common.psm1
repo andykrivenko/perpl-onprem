@@ -303,18 +303,41 @@ function Get-PerplServiceStepMap {
 function Get-PerplPortHolderService {
     # Служба, которой принадлежит слушающий процесс, или $null. Слушающий
     # процесс часто не сама служба, а её дитя: NSSM запускает приложение
-    # дочерним процессом. Поэтому идём по родителям до четырёх уровней и ищем
-    # службу по любому из них. Пустой ответ значит «владелец чужой»: проверка
-    # портов остаётся запретом по умолчанию.
+    # дочерним процессом. Цепочка бывает длинной: живой замер P4E на laptop_2
+    # дал 8100 пятой ступенью (python <- python <- mcp-proxy <- cmd <-
+    # nssm[perpl-bridge]), 4200 седьмой, 4096 шестой, и подъём «до четырёх
+    # уровней» возвращал пустой ответ — свой порт выглядел чужим. Поэтому идём
+    # вверх до службы или до корня, без жёсткого числа ступеней: предел 16
+    # ступеней остаётся только защитой от цикла, а visited не даёт ходить по
+    # кругу, если родительские ссылки испорчены. Родитель обязан быть создан не
+    # позже ребёнка (CreationDate): иначе номер процесса уже переиспользован
+    # другим процессом, и подъём ушёл бы к чужой службе.
     param([Parameter(Mandatory=$true)][int]$ProcessId)
     $procId = $ProcessId
-    for ($i = 0; $i -lt 4; $i++) {
+    $visited = New-Object System.Collections.Generic.List[int]
+    for ($i = 0; $i -lt 16; $i++) {
         if ($procId -le 0) { break }
+        if ($visited.Contains($procId)) { break }
+        $visited.Add($procId)
         $svc = @(Get-CimInstance Win32_Service -Filter ('ProcessId=' + $procId) -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
         if ($svc.Count -gt 0) { return [string]$svc[0].Name }
         $proc = @(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $procId) -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
         if ($proc.Count -eq 0) { break }
-        $procId = [int]$proc[0].ParentProcessId
+        # Свойства читаются через PSObject.Properties: у процесса из чужого
+        # источника CreationDate может отсутствовать, и обращение к нему напрямую
+        # валит проверку портов вместо мягкого ответа «владелец неизвестен».
+        $childCreated = $null
+        if ($proc[0].PSObject.Properties.Name -contains 'CreationDate') { $childCreated = $proc[0].CreationDate }
+        $parentId = [int]$proc[0].ParentProcessId
+        if ($parentId -le 0) { break }
+        $parent = @(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $parentId) -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        if ($parent.Count -eq 0) { break }
+        $parentCreated = $null
+        if ($parent[0].PSObject.Properties.Name -contains 'CreationDate') { $parentCreated = $parent[0].CreationDate }
+        if (($null -ne $childCreated) -and ($null -ne $parentCreated)) {
+            if ([datetime]$parentCreated -gt [datetime]$childCreated) { break }
+        }
+        $procId = $parentId
     }
     return $null
 }

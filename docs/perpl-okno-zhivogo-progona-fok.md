@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.24. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.25. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -147,7 +147,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 ### 3.6 Предоконная проверка на копии одной командой
 
-Проверка идёт на копии узла — одноразовой машине, где стек ставится с нуля, — и повторяет сценарий приёмки до окна: первый прогон установки даёт код 3 и ровно один красный критерий W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка даёт тринадцать зелёных. Команда одна:
+Проверка идёт на копии узла — одноразовой машине, где стек ставится с нуля, — и повторяет сценарий приёмки до окна: первый прогон установки даёт код 3 и ровно один красный критерий W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка даёт тринадцать зелёных. После приёмки идёт снятие стековым снятием `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а все шесть заданий окна — остаться на месте с теми же учётными записями, потому что снятие занимается стеком, а не окном (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым к установке. Команда одна:
 
 `powershell -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-precheck.ps1 -ConfigPath C:\Perpl_onprem\config\node.json`
 
@@ -155,13 +155,13 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 1. Копия узла: Windows Server 2019 или новее либо Windows 10/11, чистая, `C:\Perpl_onprem` отсутствует или пуст, кроме `config\node.json`.
 2. `C:\Perpl_onprem\config\node.json` — копия образца с заполненным `tunnel.tcp_remote_addr`, проходит валидатор конфигурации кодом 0 (раздел 5).
-3. `C:\ngrok-window\bootstrap\run-bootstrap.cmd` и `bootstrap-fok.ps1` той же ревизии, что в окне (раздел 5): иначе проверяется не тот загрузчик.
+3. `C:\ngrok-window\bootstrap\run-bootstrap.cmd` и `bootstrap-fok.ps1` той же ревизии, что в окне (раздел 5): иначе проверяется не тот загрузчик; рядом `bootstrap\uninstall-fok.ps1` и `bootstrap\common.psm1` той же ревизии — снятие в проверке идёт ими, без модуля снятие не стартует.
 4. Три машинные переменные `NGROK_AUTHTOKEN`, `DEEPSEEK_API_KEY`, `MCP_BEARER` заданы на уровне Machine: без них установка не дойдёт до приёмки.
 5. Свободные порты 8099, 8100, 4200, 4096, 4040, 8000, 8790 и никаких посторонних `ngrok.exe`: занятый порт даёт код 2, и проверка дальше не идёт.
 6. Запуск из elevated PowerShell под административной учётной записью машины; вход владельца в хранилище выполняется в середине прогона, скрипт ждёт нажатия Enter.
 7. Репозиторий публичный, токен не нужен; лок и пакет в main те же, что в окне.
 
-Признак успеха — строка `PRECHECK PASS` и код 0; строка `PRECHECK FAIL <причина>` и код 1 означают, что сценарий окна на копии не подтверждён и окно не начинается. Вывод обоих прогонов лежит в `C:\Perpl_onprem\state\install\precheck-<метка>-1.log` и `precheck-<метка>-2.log`, отчёт приёмки — `C:\Perpl_onprem\state\install\fok-acceptance-8.2.json`.
+Признак успеха — строка `PRECHECK PASS` и код 0; строка `PRECHECK FAIL <причина>` и код 1 означают, что сценарий окна на копии не подтверждён и окно не начинается. Вывод прогонов лежит в `C:\Perpl_onprem\state\install\precheck-<метка>-1.log`, `precheck-<метка>-2.log`, `precheck-<метка>-3-uninstall.log` и `precheck-<метка>-4.log`, отчёт приёмки — `C:\Perpl_onprem\state\install\fok-acceptance-8.2.json`.
 
 ## 4. Шаг 1. Пакет из main без пересборки
 
@@ -169,7 +169,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Зачем: окно ставит пакет, лежащий в main, и ничего не пересобирает. Пересборка в окне сделала бы недействительным тот zip, по которому собраны доказательства приёмки: проверялся бы другой файл.
 
-Отношение пакета к голове main. Пакет собран из `33b3167`, и это ровно предок головы main: после него в main один коммит `ed330fb`, который меняет только `dist` — кладёт этот пакет и переписывает лок. Поэтому равенство «родитель коммита пакета = `source_commit`» выполняется, а файловый состав main на голове совпадает с составом пакета: правок кода после `source_commit` нет. Если к моменту выполнения окна голова main окажется выше, каждый новый коммит классифицируется по описи `files.json`: изменение файла, входящего в пакет, — красная строка и доклад.
+Отношение пакета к голове main. Пакет собран из `33b3167`, и это ровно предок головы main: после него в main один коммит `ed330fb`, который меняет только `dist` — кладёт этот пакет и переписывает лок. Поэтому равенство «родитель коммита пакета = `source_commit`» выполняется, а файловый состав main на голове совпадает с составом пакета: правок кода после `source_commit` нет. Если к моменту выполнения окна голова main окажется выше, каждый новый коммит классифицируется по описи `files.json`: изменение файла, входящего в пакет, — красная строка и доклад. Пометка версии 1.5.25: правки блокеров 1-2 меняют `installer/fok/common.psm1` и `installer/fok/uninstall-fok.ps1`, поэтому после версии 1.5.25 файловый состав main уже не совпадает с составом пакета П41, и окно по этому документу начинается только после пересборки П42 и версии документа с её числами.
 
 Снимок: `git rev-parse HEAD` (ожидается вершина main), `git status --porcelain` (ожидается пусто), размер и `sha256` файла `dist/fok-installer-20261231051411.zip`, содержимое `dist/bundle.lock.json`: поля `bundle_file`, `size_bytes`, `sha256`, `source_commit`, `ts`.
 
@@ -200,7 +200,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Раскладка валидатора. Валидатор `tools/validate-fok-config.ps1` не работает сам по себе: он считает корень репозитория как два уровня вверх от собственного пути и берёт оттуда `config/schema.json` и `installer/fok/config-validate.ps1`, а на отсутствие второго отвечает кодом 2 со строкой `CHECK lib=absent`. Поэтому на узел доставляются три файла с сохранением относительных путей, иначе валидатор ищет их не там: `C:\ngrok-window\tools\validate-fok-config.ps1` 1559 байт, sha256 `C1C01335C6A61934085EF7E7F6D52E3B7DA50CA2B9D711AE0440A80EED8DC7EE`; `C:\ngrok-window\config\schema.json` 12548 байт, sha256 `0240E9E7466033E73590AC6DBFFC850BAB88C25AF5CC7B5341714601893B1033`; `C:\ngrok-window\installer\fok\config-validate.ps1` 13208 байт, sha256 `6AB4A082235A0AFDCB0300D498D229A41D843E75727B56787015F869C8EC23F3`. Фактическая раскладка на узле повторяет репозиторий: корень `C:\ngrok-window`, в нём `tools\validate-fok-config.ps1`, `config\schema.json` и `installer\fok\config-validate.ps1`; корень, который валидатор вычисляет сам, равен `C:\ngrok-window`, и оба относительных пути сходятся. Отпечаток валидатора снят с main, отпечатки схемы и правил сняты с пакета `dist/fok-installer-20261231051411.zip` по записям `config/schema.json` с источником `config/schema.json` и `config-validate.ps1` с источником `installer/fok/config-validate.ps1`; в окне все три сверяются на узле через `Get-FileHash -Algorithm SHA256` до запуска, расхождение — стоп с докладом.
 
-Доставка снятия. Снятие идёт скриптом `C:\ngrok-window\bootstrap\uninstall-fok.ps1`, и рядом с ним обязан лежать `C:\ngrok-window\bootstrap\common.psm1` той же ревизии: `uninstall-fok.ps1` импортирует модуль из своего каталога и останавливает службы через `Stop-PerplService` из него, без модуля скрипт не стартует. Оба файла входят в пакет, отпечатки сняты с записей `files.json` пакета `dist/fok-installer-20261231051411.zip`, собранного из `source_commit` `33b316725a5752af6ac636bde12a6e84191f9f2f`: `uninstall-fok.ps1` 22216 байт, sha256 `FD8BAC525C3D66FEBCAD90D612B83F5935A11600590C1B2C7717994711BD5AA4`, источник `installer/fok/uninstall-fok.ps1`; `common.psm1` 66646 байт, sha256 `4BC4BF3471A021F73A7EE65E1CD1D76D632EEFF63A8F3573ACEA160DD4D35EE3`, источник `installer/fok/common.psm1`. Модуль ничего не подгружает: в нём нет ни одного `Import-Module` и ни одного подключения внешнего скрипта через точку, он самодостаточен и требует только PowerShell 5.1 и системных программ `nssm.exe`, `taskkill`, `sc.exe`, поэтому рядом нужны ровно два файла. В окне оба отпечатка сверяются на узле через `Get-FileHash -Algorithm SHA256` до старта снятия, расхождение — стоп с докладом; проверка наличия модуля и `Stop-PerplService` в А.5 стоит отдельно и раньше запуска.
+Доставка снятия. Снятие идёт скриптом `C:\ngrok-window\bootstrap\uninstall-fok.ps1`, и рядом с ним обязан лежать `C:\ngrok-window\bootstrap\common.psm1` той же ревизии: `uninstall-fok.ps1` импортирует модуль из своего каталога и останавливает службы через `Stop-PerplService` из него, без модуля скрипт не стартует. Оба файла входят в пакет, отпечатки сняты с записей `files.json` пакета `dist/fok-installer-20261231051411.zip`, собранного из `source_commit` `33b316725a5752af6ac636bde12a6e84191f9f2f`: `uninstall-fok.ps1` 22216 байт, sha256 `FD8BAC525C3D66FEBCAD90D612B83F5935A11600590C1B2C7717994711BD5AA4`, источник `installer/fok/uninstall-fok.ps1`; `common.psm1` 66646 байт, sha256 `4BC4BF3471A021F73A7EE65E1CD1D76D632EEFF63A8F3573ACEA160DD4D35EE3`, источник `installer/fok/common.psm1`. Модуль ничего не подгружает: в нём нет ни одного `Import-Module` и ни одного подключения внешнего скрипта через точку, он самодостаточен и требует только PowerShell 5.1 и системных программ `nssm.exe`, `taskkill`, `sc.exe`, поэтому рядом нужны ровно два файла. В окне оба отпечатка сверяются на узле через `Get-FileHash -Algorithm SHA256` до старта снятия, расхождение — стоп с докладом; проверка наличия модуля и `Stop-PerplService` в А.5 стоит отдельно и раньше запуска. Пометка версии 1.5.25: отпечатки выше сняты с пакета П41, собранного до правок блокеров 1-2, поэтому в нём старые `common.psm1` и `uninstall-fok.ps1`; для окна после версии 1.5.25 пакет П41 устарел, и новые отпечатки придут в следующей версии после пересборки П42.
 
 Предусловия команды шага 2, все четыре обязательны:
 
@@ -376,6 +376,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 ## 12. История
 
+1.5.25 — 2026-12-31 — правки по вердикту P4E к окну 1.5.24: закрыты четыре блокера, сухой прогон расширен до одиннадцати случаев, А.9 переведено на пароль из хранилища, А.11 получило снятие с проверкой целости заданий окна. Блокер 1: `Get-PerplPortHolderService` в `installer/fok/common.psm1` поднимается по родителям до службы без жёсткого предела в четыре ступени; предел 16 ступеней остался защитой от цикла, добавлены `visited` и проверка `CreationDate`, иначе переиспользованный номер процесса уводил подъём к чужой службе; живой замер P4E дал 8100 пятой ступенью, 4200 седьмой, 4096 шестой. Блокер 2: `uninstall-fok.ps1` снимает и проверяет остатки по точному имени `PerplInitdb` (`$installerTasks = @('PerplInitdb')`), маска `Perpl*` убрана: она снимала задания окна и резерв владельца, то есть страховку канала в момент снятия. Блокер 3: в А.1 появились `Get-ProcessTree` и убийство дерева `taskkill /PID <root> /T /F`, после убийства отдельно проверяется агент стека — убийство одной обёртки nssm оставляло агента держать адрес. Блокер 4: в А.9 сессия открывается с `-Port $NodePort` и `-Credential`, пароль читается из хранилища как `$env:PERPL_WINRM_PASSWORD_FOK`, пустое значение — отказ до любой регистрации, добавлен отдельный блок проверки подключения без регистрации. А.10: одиннадцатый сухой случай `restore-service-tree-kill`, заглушка `taskkill` на алиасе, вывод `DRYRUN RESULT ok cases=11`, мутация старого одиночного убийства даёт `DRYRUN FAIL restore-service-tree-kill`. А.11: после зелёной приёмки идёт снятие скриптом снятия стека, карта шести заданий окна до и после снятия обязана совпасть, затем повторная установка с тринадцатью зелёными. Тесты: четыре новых в `tests/test_fok_modules.py`; правка `tests/test_uninstall_backup.py` согласована с архитектором — старое утверждение маски `Perpl*` утверждало дефект и заменено парой «точный список и запрет маски». Числа пакета не менялись: места про пакет П41 описывают его как есть с явной пометкой, что для окна после 1.5.25 он устарел, новые числа придут в 1.5.26 после пересборки П42.
+
 1.5.24 — 2026-12-31 — отпечатки и размеры файлов пакета приведены к пересборке П41 на laptop_2. Пакет `dist/fok-installer-20261231051411.zip`, 20572351 байт, sha256 `AFF4296724012C0AA2A64FD36BFCED9F61D22D4EB8B7099EE463A98D2869B4B3`, `source_commit` `33b316725a5752af6ac636bde12a6e84191f9f2f`, время сборки `2026-12-31T02:14:48Z`; прежний пакет из `dist` удалён по прецеденту, лок описывает новый файл. Обновлены двенадцать мест: шаг 1, шаг 2, раздел 9 и приложение А.9. `common.psm1` теперь 66646 байт, sha256 `4BC4BF3471A021F73A7EE65E1CD1D76D632EEFF63A8F3573ACEA160DD4D35EE3`; `uninstall-fok.ps1`, `config-validate.ps1` и `config/schema.json` не менялись, их числа сверены по `files.json` нового пакета и совпали. `install-fok.ps1` размера и отпечатка в документе не имеет и не получил. Пакет собран из `33b3167`, это предок головы main, после него в main один коммит `ed330fb`, правящий только `dist`, поэтому исключение по `source_commit` из версии 1.5.19 снято как недействующее. Записи истории прежних версий не менялись.
 
 1.5.23 — 2026-12-31 — правки по списку P4E к окну 1.5.22 и предоконная проверка на копии. Код: событие `skip` больше не переписывает статус `ok` шага, поэтому третий запуск не повторяет пройденный шаг, а откат по-прежнему сбрасывает статус; проверка порта получила карту служб стека `Get-PerplServiceStepMap` и поиск владельца по дереву процессов `Get-PerplPortHolderService`: порт, занятый своей службой с пройденным шагом, блокировкой не считается, посторонний процесс остаётся отказом, отдельного конфига нет, текст отказа сохранён дословно. Тесты: класс `SkipStatusAndPortOwnerTests`, включая живые пробы на PowerShell с пропуском при его отсутствии. Документ по списку P4E: А.9 регистрирует шесть заданий через `New-PSSession` и `Invoke-Command` с проверкой имени узла и обратным чтением, шестое задание `perpl-window-move`; ремонт канала получил `Stop-ServiceTree` с остановкой в try, ожиданием состояния и снятием процесса, сторож снимается до туннеля, тот же путь у страховки; живой канал проверяется несколько раз с паузами, и один пропущенный ответ службу не роняет; правило жизненного цикла задачи возврата оставлено одно, срок установки 2:20 как в А.3, вывод загрузчика пишется в файл с меткой времени и повтор его не затирает; из А.4 убрано утверждение про DPAPI, добавление в группу идёт по SID `S-1-5-32-545`, формулировки W82-11 сведены к решению, критерий 3 шага 2 допускает код 3 только по этому решению. Сухой прогон А.10 расширен до десяти случаев и нашёл настоящий дефект библиотеки: `Say` возвращал строку журнала в конвейер, из-за чего проверка мёртвого канала отвечала истиной и ремонт не начинался; `Say` теперь пишет в консоль и журнал, но не в конвейер. Добавлены раздел 3.6 и приложение А.11: предоконная проверка на копии одной командой со списком того, что нужно до запуска. Пересборка пакета П41 и обновление отпечатков пакета в документе не выполнены: сборка на этой платформе запрещена защитой П36, нужна машина сборки с настоящими артефактами хранилища.
@@ -416,7 +418,7 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Все временные скрипты окна приведены здесь полными текстами: P4E проверяет версию документа вместе с ними, и три блокера сидят именно в скриптах. Файлы лежат в `C:/ngrok-window` на FOK, кроме запускатора и загрузчика, которые доставляются в `C:/ngrok-window/bootstrap` (раздел 5). Тексты чисто ASCII: русских букв в них нет, поэтому кодировка на узле значения не имеет. Зарезервированный адрес в скриптах не встречается ни разу: он читается из `C:/Perpl_onprem/config/node.json`, репозиторий публичный. Токен ngrok тоже не встречается: агент берёт его из машинной переменной `NGROK_AUTHTOKEN`.
 
-Регистрация заданий идёт с laptop_2, учётные данные в файлы и документ не попадают: пароль подставляется в командную строку регистрации из хранилища laptop_2 в памяти и в вывод не печатается. Задания окна, шесть штук: `perpl-window-tunnel` (автозапуск временного агента, NT AUTHORITY\SYSTEM, триггер загрузка + 15 с), `perpl-window-move` (переход канала, NT AUTHORITY\SYSTEM, запуск рукой), `perpl-window-install` (установка, учётка `fok_ai`, RunLevel Highest, без S4U), `perpl-window-restore` (страховка 2:35), `perpl-window-uninstall` (снятие, учётка `fok_ai`), `perpl-window-account-probe` (безвредная проверка учётки до окна). Скрипт снятия `uninstall-fok.ps1` доставляется в `C:/ngrok-window/bootstrap` из main репозитория: источник `installer/fok/uninstall-fok.ps1`, 22216 байт, sha256 FD8BAC525C3D66FEBCAD90D612B83F5935A11600590C1B2C7717994711BD5AA4 — отпечаток снят с main на момент версии 1.5.21 и в окне сверяется заново.
+Регистрация заданий идёт с laptop_2, учётные данные в файлы и документ не попадают: пароль подставляется в командную строку регистрации из хранилища laptop_2 в памяти и в вывод не печатается. Задания окна, шесть штук: `perpl-window-tunnel` (автозапуск временного агента, NT AUTHORITY\SYSTEM, триггер загрузка + 15 с), `perpl-window-move` (переход канала, NT AUTHORITY\SYSTEM, запуск рукой), `perpl-window-install` (установка, учётка `fok_ai`, RunLevel Highest, без S4U), `perpl-window-restore` (страховка 2:35), `perpl-window-uninstall` (снятие, учётка `fok_ai`), `perpl-window-account-probe` (безвредная проверка учётки до окна). Скрипт снятия `uninstall-fok.ps1` доставляется в `C:/ngrok-window/bootstrap` из main репозитория: источник `installer/fok/uninstall-fok.ps1`, 22216 байт, sha256 FD8BAC525C3D66FEBCAD90D612B83F5935A11600590C1B2C7717994711BD5AA4 — отпечаток снят с main на момент версии 1.5.21 и в окне сверяется заново. Пометка версии 1.5.25: main версии 1.5.25 несёт исправленные по блокерам 1-2 `uninstall-fok.ps1` и `common.psm1`, поэтому этот отпечаток для окна после версии 1.5.25 устарел, и новые числа придут в следующей версии после пересборки П42.
 
 ### А.1 perpl-window-lib.ps1
 
@@ -433,6 +435,9 @@ $script:AgentExe = Join-Path $script:WindowDir 'ngrok.exe'
 $script:AgentCfg = Join-Path $script:WindowDir 'agent.yml'
 $script:PrevExe = 'C:\ngrok-mgmt\ngrok.exe'
 $script:PrevCfg = Join-Path $script:WindowDir 'agent-4040.yml'
+# The agent of the stack itself: it is the child of the tunnel service and it is what holds the
+# reserved address, so the repair checks its exit after the service tree is killed.
+$script:StackNgrok = 'C:\Perpl_onprem\ngrok\ngrok.exe'
 $script:WindowLog = Join-Path $script:WindowDir 'window.log'
 $script:InstallLock = Join-Path $script:WindowDir 'window-install.lock'
 $script:UninstallLock = Join-Path $script:WindowDir 'window-uninstall.lock'
@@ -555,8 +560,31 @@ function Test-LiveChannel {
 }
 
 # Stop-Service is not trusted on its own: its failure must not break the repair, so the call runs in
-# try, the state is waited for, and a service that is still not stopped gets its process killed. Live
-# finding of window 1.5.22: the call stood outside try and the repair died before the channel returned.
+# try, the state is waited for, and a service that is still not stopped gets its process tree killed:
+# the wrapper is nssm and the agent holding the address is its child (finding P4E of window 1.5.24).
+# Live finding of window 1.5.22: the call stood outside try and the repair died before the channel returned.
+# The process tree of a service: nssm is the wrapper and the agent is its child, so the tree is needed
+# to take down what actually holds the address. The list is collected before the kill: a child cannot
+# name its parent once the parent is gone. The guard bounds the walk if the parent links are broken.
+function Get-ProcessTree([int]$RootId) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $out = New-Object System.Collections.Generic.List[int]
+    $queue = New-Object System.Collections.Generic.List[int]
+    $queue.Add($RootId)
+    $guard = 0
+    while (($queue.Count -gt 0) -and ($guard -lt 256)) {
+        $guard = $guard + 1
+        $cur = $queue[0]
+        $queue.RemoveAt(0)
+        if ($out.Contains($cur)) { continue }
+        $out.Add($cur)
+        foreach ($p in $all) {
+            if ([int]$p.ParentProcessId -eq $cur) { $queue.Add([int]$p.ProcessId) }
+        }
+    }
+    return @($out)
+}
+
 function Stop-ServiceTree([string]$Name, [int]$WaitSec = 60) {
     $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
     if (-not $svc) { Say ('service ' + $Name + ' is absent on the node'); return $true }
@@ -574,9 +602,24 @@ function Stop-ServiceTree([string]$Name, [int]$WaitSec = 60) {
     }
     foreach ($one in @(Get-CimInstance Win32_Service -Filter ("Name='" + $Name + "'") -ErrorAction SilentlyContinue)) {
         if ([int]$one.ProcessId -gt 0) {
-            Say ('service ' + $Name + ' still runs after ' + [string]$WaitSec + ' s, killing its process ' + [string]$one.ProcessId)
-            Stop-Process -Id ([int]$one.ProcessId) -Force -ErrorAction SilentlyContinue
+            $root = [int]$one.ProcessId
+            $tree = @(Get-ProcessTree -RootId $root)
+            Say ('service ' + $Name + ' still runs after ' + [string]$WaitSec + ' s, killing its process tree ' + [string]$root + ' of ' + [string]$tree.Count + ' processes')
+            $null = & taskkill /PID $root /T /F 2>$null
         }
+    }
+    # The agent of the stack holds the reserved address, so its exit is checked right after the tree
+    # kill: a kill that missed the child would leave the address held while the service looks stopped.
+    # Only the agent of the stack counts here; an agent of another directory is not this repair's work.
+    # Finding P4E of window 1.5.24, blocker 3: the old code killed the wrapper alone and checked nothing.
+    $stackLeft = @(Get-AgentProcess -ExePath $script:StackNgrok)
+    if ($stackLeft.Count -gt 0) {
+        foreach ($p in $stackLeft) { $null = & taskkill /PID ([int]$p.ProcessId) /T /F 2>$null }
+        if (-not (Wait-AgentStopped -ExePath $script:StackNgrok -Seconds 30)) {
+            Say ('stack agent ' + $script:StackNgrok + ' is still running, the address stays held by it')
+            return $false
+        }
+        Say ('stack agent ' + $script:StackNgrok + ' was killed after the tree kill missed it')
     }
     for ($i = 0; $i -lt 30; $i++) {
         $cur = Get-Service -Name $Name -ErrorAction SilentlyContinue
@@ -915,7 +958,43 @@ agent:
 
 Полные команды всех шести заданий: регистрация идёт с laptop_2 из elevated PowerShell 5.1 в сессии PowerShell на узле, пароль учётной записи узла читается из хранилища laptop_2 в память как `$pw` и передаётся только в регистрацию — в файлы и в вывод он не попадает. Имя узла проверяется внутри сессии до первой регистрации, и каждое задание читается обратно после регистрации: задание, зарегистрированное не на том узле или с другой учётной записью, — отказ регистрации, а не подробность. Задание установки, снятия, перехода канала и пробы учётной записи стартуют рукой через `Start-ScheduledTask`, триггера у них нет; автозапуск есть только у задания туннеля. Задание страховки регистрируется заново прямо перед каждой установкой и перед снятием, поэтому 2:35 отсчитывается от момента регистрации, и снимается после каждого входа в окно.
 
+Порт и учётные данные заданы явно. Сессия открывается с `-Port $NodePort` и `-Credential` учётной записи `fok_ai`: без явного порта `New-PSSession` идёт на 5985 и через туннель управления не подключается, а без явных учётных данных сессия опирается на учётные данные вызывающего и в задании окна не работает (блокер 4 P4E, 31.12.2026). Порт берётся из зарезервированного адреса управления (раздел 3.4), а не из 5985: туннель публикует WinRM узла на порту адреса. Скрипт регистрации запускается через хранилище — `"C:\Users\pplx_svc\.agentsecrets\bin\agentsecrets.exe_3.4.0" env -- powershell -NoProfile -ExecutionPolicy Bypass -File <путь скрипта> -NodeAddress <адрес> -NodePort <порт> -NodeName <имя>`, — поэтому секреты активного проекта попадают в окружение только этого процесса. Активный проект хранилища привязан к каталогу, поэтому команда выполняется из `C:\Perpl_onprem`: из другого каталога бинарник отвечает `no active project` (живая сверка 31.12.2026). Пароль читается как `$env:PERPL_WINRM_PASSWORD_FOK`; пустое значение — отказ до первой регистрации, потому что задание с пустым паролем это сломанное задание. Наличие секрета в живом хранилище проверено 31.12.2026 без печати значения: `agentsecrets env --` из `C:\Perpl_onprem` подставляет шестнадцать секретов, `PERPL_WINRM_PASSWORD_FOK` среди них непустой, а контрольное имя `PERPL_NO_SUCH_NAME_PROBE` в том же замере отсутствует.
+
+Доверие узлу. Клиент WinRM на laptop_2 требует записи узла в списке доверенных, иначе `New-PSSession` с явными учётными данными по HTTP отказывает с ошибкой доверия. Живая сверка 31.12.2026: список `WSMan:\localhost\Client\TrustedHosts` на laptop_2 не пуст — четыре записи, одна из них с образцом `*`, поэтому правки для адреса управления не требуется. На машине с пустым списком он дополняется один раз командой `Set-Item WSMan:\localhost\Client\TrustedHosts -Value <адрес управления> -Concatenate -Force`, проверка — `Get-Item WSMan:\localhost\Client\TrustedHosts`.
+
+Проверка подключения без регистрации. Перед регистрацией подключение проверяется отдельным скриптом тем же портом и теми же учётными данными: сессия открывается, имя узла читается внутри узла и сверяется с ожидаемым, сессия закрывается, ни одно задание не регистрируется. Только после этой проверки запускается скрипт регистрации.
+
 Почему сессия PowerShell, а не CIM. `Register-ScheduledTask` принимает пароль учётной записи обычным параметром — `-User` вместе с `-Password`, — поэтому вызов обязан идти там, где живёт модуль `ScheduledTasks`, то есть внутри сессии PowerShell на узле; CIM-сессия переносит только объект CIM, и набор параметров с паролем остался бы у вызывающей стороны. WinRM на узле доказан: `Test-WSMan` отвечает `ProductVersion "OS: 0.0.0 SP: 0.0 Stack: 3.0"` (раздел 3.4), а связность DCOM/CIM в окне не проверена нигде. Проверка имени узла тоже требует полной сессии: имя берётся изнутри узла, а не из адреса, по которому шло подключение.
+
+```powershell
+# Connectivity check before any registration: the session is opened with the same explicit port and
+# the same credentials, the node name is read inside the node, the session is closed. Nothing is
+# registered here, so a wrong port, wrong credentials or a missing trust record shows up before the
+# window depends on it (finding P4E of window 1.5.24, blocker 4).
+# Started through the vault, so the password is in the environment of this process only:
+#   "<vault>\agentsecrets.exe_3.4.0" env -- powershell -NoProfile -ExecutionPolicy Bypass -File <this script> -NodeAddress <address> -NodePort <port> -NodeName <name>
+param(
+    [Parameter(Mandatory = $true)][string]$NodeAddress,
+    [Parameter(Mandatory = $true)][int]$NodePort,
+    [Parameter(Mandatory = $true)][string]$NodeName
+)
+$ErrorActionPreference = 'Stop'
+$nodeUser = 'fok_ai'
+# The password comes from the vault into this process only: no file, no command line, no output.
+# An empty value is a refusal: with no password the check would test the wrong thing.
+$pw = [string]$env:PERPL_WINRM_PASSWORD_FOK
+if ([string]::IsNullOrEmpty($pw)) { throw 'PERPL_WINRM_PASSWORD_FOK is empty: the check is started through the vault from C:\Perpl_onprem, nothing is tested' }
+$cred = New-Object System.Management.Automation.PSCredential ($nodeUser, (ConvertTo-SecureString $pw -AsPlainText -Force))
+$session = New-PSSession -ComputerName $NodeAddress -Port $NodePort -Credential $cred -ErrorAction Stop
+try {
+    $farName = [string](Invoke-Command -Session $session -ScriptBlock { $env:COMPUTERNAME })
+    Write-Output ('connection: the session is on the node ' + $farName)
+    if ($farName -ne $NodeName) { throw ('node mismatch: the session is on ' + $farName + ', expected ' + $NodeName) }
+} finally {
+    Remove-PSSession -Session $session -ErrorAction SilentlyContinue
+}
+Write-Output 'connection check passed: nothing was registered'
+```
 
 ```powershell
 # Registration of the six window tasks: elevated PowerShell 5.1 on laptop_2.
@@ -929,13 +1008,24 @@ agent:
 # address the session was opened to.
 param(
     [Parameter(Mandatory = $true)][string]$NodeAddress,
+    [Parameter(Mandatory = $true)][int]$NodePort,
     [Parameter(Mandatory = $true)][string]$NodeName
 )
 $ErrorActionPreference = 'Stop'
-# The password of the node account fok_ai is read from the laptop_2 vault into memory as $pw and
-# passed into the encrypted session only: it is never written to a file and never printed.
+# The password of the node account fok_ai comes from the laptop_2 vault into this process only: it is
+# never written to a file, never printed and never put into a command line. The script is started
+# through the vault binary from C:\Perpl_onprem, so PERPL_WINRM_PASSWORD_FOK is in its environment.
+# An empty value is a refusal before any registration: a task registered with an empty password would
+# be a broken task, and the read-back would not tell it from a correct one.
 $nodeUser = 'fok_ai'
-$session = New-PSSession -ComputerName $NodeAddress -ErrorAction Stop
+$pw = [string]$env:PERPL_WINRM_PASSWORD_FOK
+if ([string]::IsNullOrEmpty($pw)) { throw 'PERPL_WINRM_PASSWORD_FOK is empty: no task is registered, the script is started through the vault from C:\Perpl_onprem' }
+# The port is explicit: through the management tunnel WinRM of the node answers on the port of the
+# reserved address, not on 5985, and a session without -Port goes to 5985 and never connects. The
+# credentials are explicit too: the implicit credentials of the caller do not survive into the window
+# (finding P4E of window 1.5.24, blocker 4).
+$cred = New-Object System.Management.Automation.PSCredential ($nodeUser, (ConvertTo-SecureString $pw -AsPlainText -Force))
+$session = New-PSSession -ComputerName $NodeAddress -Port $NodePort -Credential $cred -ErrorAction Stop
 try {
     $farName = [string](Invoke-Command -Session $session -ScriptBlock { $env:COMPUTERNAME })
     if ($farName -ne $NodeName) {
@@ -1012,15 +1102,15 @@ try {
 
 ### А.10 Сухой прогон скриптов окна
 
-Набор сухого прогона лежит в репозитории: `tools/window-dryrun.ps1`. Он читает блоки А.1-А.5 этого документа, переносит их в песочницу `%TEMP%\perpl-window-dryrun-*`, подменяет пути `C:\ngrok-window` и `C:\Perpl_onprem` на песочницу и подменяет внешний мир заглушками в своём процессе: `Get-CimInstance`, `Invoke-WebRequest`, `Start-Process`, `Stop-Process`, `Get-Service`, `Stop-Service`, `Start-Service`, `Start-Sleep`. Ни установщик, ни снятие, ни nssm, ни ngrok, ни одна служба при этом не запускаются: проверяется только ход выполнения скриптов. Рядом в песочнице лежат заглушки `bootstrap\common.psm1` с `Stop-PerplService` и `bootstrap\uninstall-fok.ps1` — импорт в А.5 проверяется по ним, поэтому сломанная проверка импорта видна здесь же. Путь `C:\ngrok-mgmt` тоже переносится в песочницу, пустой файл `ngrok.exe` изображает бинарник прежнего агента: без него сценарий возврата не проверяется. Неудачные сценарии включаются не подменой заглушки на ходу, а переключателями `$global:dryApiMode` и `$global:dryWaitMode`: скрипт запускается в своей области, и переопределённая на ходу заглушка до него не доходит, а переключатель в глобальной области доходит.
+Набор сухого прогона лежит в репозитории: `tools/window-dryrun.ps1`. Он читает блоки А.1-А.5 этого документа, переносит их в песочницу `%TEMP%\perpl-window-dryrun-*`, подменяет пути `C:\ngrok-window` и `C:\Perpl_onprem` на песочницу и подменяет внешний мир заглушками в своём процессе: `Get-CimInstance`, `Invoke-WebRequest`, `Start-Process`, `Stop-Process`, `Get-Service`, `Stop-Service`, `Start-Service`, `Start-Sleep`, а `taskkill` — алиасом на заглушку, потому что номера процессов в прогоне выдуманы и настоящему `taskkill` их отдавать нельзя. Заглушка `Get-CimInstance` по умолчанию отвечает пусто, как раньше, а случай с деревом службы канала включает её ответ: служба канала с номером 5001 и её ребёнок `ngrok.exe` из каталога стека, поэтому дерево процессов и снятие по нему проверяются без живого узла. Ни установщик, ни снятие, ни nssm, ни ngrok, ни одна служба при этом не запускаются: проверяется только ход выполнения скриптов. Рядом в песочнице лежат заглушки `bootstrap\common.psm1` с `Stop-PerplService` и `bootstrap\uninstall-fok.ps1` — импорт в А.5 проверяется по ним, поэтому сломанная проверка импорта видна здесь же. Путь `C:\ngrok-mgmt` тоже переносится в песочницу, пустой файл `ngrok.exe` изображает бинарник прежнего агента: без него сценарий возврата не проверяется. Неудачные сценарии включаются не подменой заглушки на ходу, а переключателями `$global:dryApiMode` и `$global:dryWaitMode`: скрипт запускается в своей области, и переопределённая на ходу заглушка до него не доходит, а переключатель в глобальной области доходит.
 
-Запуск на узле с PowerShell 5.1: `powershell -ExecutionPolicy Bypass -File tools\window-dryrun.ps1`. Каждый случай печатает одну строку `DRYRUN PASS <случай>` или `DRYRUN FAIL <случай>: <причина>`, итог — `DRYRUN RESULT ok cases=10` либо `DRYRUN RESULT fail cases=<число>`, код возврата 0 или 1. Десять случаев: загрузка библиотеки и чтение адреса, переход канала, установка с замком и снятием замка, страховка при свежем замке, страховка при устаревшем замке, снятие с проверкой импорта модуля, служба канала не останавливается, один пропущенный ответ API 4040, таймаут установки на внешнем пределе, возврат прежнего агента при неудаче переезда. Песочница удаляется в конце, ключ `-Keep` оставляет её для разбора.
+Запуск на узле с PowerShell 5.1: `powershell -ExecutionPolicy Bypass -File tools\window-dryrun.ps1`. Каждый случай печатает одну строку `DRYRUN PASS <случай>` или `DRYRUN FAIL <случай>: <причина>`, итог — `DRYRUN RESULT ok cases=11` либо `DRYRUN RESULT fail cases=<число>`, код возврата 0 или 1. Одиннадцать случаев: загрузка библиотеки и чтение адреса, переход канала, установка с замком и снятием замка, страховка при свежем замке, страховка при устаревшем замке, снятие с проверкой импорта модуля, служба канала не останавливается, один пропущенный ответ API 4040, таймаут установки на внешнем пределе, возврат прежнего агента при неудаче переезда, снятие дерева службы канала вместе с живым ребёнком-агентом. Песочница удаляется в конце, ключ `-Keep` оставляет её для разбора.
 
 Первый же прогон набора в версии 1.5.23 нашёл настоящий дефект библиотеки: `Say` возвращал строку журнала в конвейер, и проверка, которая пишет в журнал и отвечает булевым значением, возвращала непустой массив, а непустой массив — это истина. Мёртвый канал при живой службе назывался живым, и ремонт не начинался. Теперь `Say` пишет в консоль и журнал, но не в конвейер; сценарий со службой, которая не останавливается, и сценарий с одним пропущенным ответом API 4040 держат это поведение под проверкой.
 
 ### А.11 perpl-window-precheck.ps1
 
-Предоконная проверка на копии узла одной командой (раздел 3.6): первый прогон установки обязан дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных.
+Предоконная проверка на копии узла одной командой (раздел 3.6): первый прогон установки обязан дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных. После приёмки идёт снятие скриптом `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а карта заданий окна до и после снятия — совпасть, иначе снятие стековым скриптом задело окно (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым.
 
 ```powershell
 #requires -Version 5.1
@@ -1033,7 +1123,12 @@ param(
     [string]$ConfigPath = 'C:\Perpl_onprem\config\node.json',
     [string]$Launcher = 'C:\ngrok-window\bootstrap\run-bootstrap.cmd',
     [string]$Root = 'C:\Perpl_onprem',
-    [int]$TimeoutSec = 8400
+    [int]$TimeoutSec = 8400,
+    # The removal is run by the stack uninstall script itself, not by the window wrapper: the question
+    # of the check is whether the installer removal touches the tasks of the window, and the wrapper
+    # adds only the channel repair on top. The limit is the outer limit of the uninstall task.
+    [string]$UninstallScript = 'C:\ngrok-window\bootstrap\uninstall-fok.ps1',
+    [int]$UninstallTimeoutSec = 3600
 )
 $ErrorActionPreference = 'Stop'
 $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
@@ -1063,7 +1158,20 @@ function Get-ReportState([string]$Path) {
     return [pscustomobject]@{ Green = [bool]$doc.green; Rows = $rows.Count; Red = $red }
 }
 
+# The tasks of the window are read as a map name to principal: the removal must leave every one of
+# them in place with the same account. The mask Perpl* used to take them down together with the stack
+# (blocker 2 P4E, 31.12.2026), so the removal is followed by this comparison.
+function Get-WindowTaskMap {
+    $out = @{}
+    foreach ($n in @('perpl-window-tunnel', 'perpl-window-move', 'perpl-window-install', 'perpl-window-restore', 'perpl-window-uninstall', 'perpl-window-account-probe')) {
+        $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+        if (-not $t) { $out[$n] = 'ABSENT' } else { $out[$n] = [string]$t.Principal.UserId }
+    }
+    return $out
+}
+
 if (-not (Test-Path -LiteralPath $Launcher)) { Stop-Precheck ('launcher not found: ' + $Launcher) }
+if (-not (Test-Path -LiteralPath $UninstallScript)) { Stop-Precheck ('uninstall script not found: ' + $UninstallScript) }
 if (-not (Test-Path -LiteralPath $ConfigPath)) { Stop-Precheck ('node config not found: ' + $ConfigPath) }
 if (-not (Test-Path -LiteralPath $stateDir)) { New-Item -ItemType Directory -Path $stateDir -Force | Out-Null }
 
@@ -1092,6 +1200,41 @@ $st2 = Get-ReportState -Path $report
 if (-not $st2) { Stop-Precheck ('acceptance report is absent after the second run: ' + $report) }
 if (-not $st2.Green) { Stop-Precheck ('second run is not green, red criteria: ' + (@($st2.Red | ForEach-Object { [string]$_.Name }) -join ', ')) }
 if ($st2.Rows -ne 13) { Stop-Precheck ('acceptance report has ' + [string]$st2.Rows + ' criteria, expected 13') }
-Write-Output ('PRECHECK PASS first run exit 3 with one red W82-11, second run exit 0 with ' + [string]$st2.Rows + ' green criteria')
+# The removal of the stack on the copy: code 0 means a clean removal, and the tasks of the window must
+# come out of it unchanged. Any other code, or any change in the map, stops the check.
+Write-Output 'precheck: removal of the stack, the window tasks must survive it'
+$tasksBefore = Get-WindowTaskMap
+foreach ($n in @($tasksBefore.Keys)) {
+    if ($tasksBefore[$n] -eq 'ABSENT') { Stop-Precheck ('window task ' + $n + ' is absent before the removal: the registration of A.9 is the precondition of this step') }
+}
+$log3 = Join-Path $stateDir ('precheck-' + $stamp + '-3-uninstall.log')
+Write-Output ('precheck: removal run, log ' + $log3)
+$uProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $UninstallScript) -RedirectStandardOutput $log3 -RedirectStandardError ($log3 + '.err') -PassThru -NoNewWindow
+$null = $uProc.Handle
+if (-not $uProc.WaitForExit($UninstallTimeoutSec * 1000)) {
+    try { & taskkill.exe /T /F /PID $uProc.Id | Out-Null } catch { Write-Output ('precheck: removal timeout, the process tree kill failed: ' + $_.Exception.Message) }
+    Stop-Precheck ('removal did not finish in ' + [string]$UninstallTimeoutSec + ' s, the log is ' + $log3)
+}
+if ($uProc.ExitCode -ne 0) { Stop-Precheck ('removal exit ' + [string]$uProc.ExitCode + ', expected 0: a clean removal leaves no residue, the log is ' + $log3) }
+$tasksAfter = Get-WindowTaskMap
+foreach ($n in @($tasksBefore.Keys)) {
+    if ($tasksAfter[$n] -ne $tasksBefore[$n]) {
+        Stop-Precheck ('the removal touched the window task ' + $n + ': before ' + [string]$tasksBefore[$n] + ', after ' + [string]$tasksAfter[$n])
+    }
+}
+Write-Output ('precheck: removal exit 0, all ' + [string]$tasksBefore.Count + ' window tasks are in place with the same principals')
+
+# The installation after the removal: the node that the removal left behind must install again and
+# come to thirteen green criteria, otherwise the removal leaves the node unready and the window would
+# meet it in the middle of its own work.
+$log4 = Join-Path $stateDir ('precheck-' + $stamp + '-4.log')
+Write-Output ('precheck: installation after the removal, log ' + $log4)
+$code3 = Invoke-Loader -LogPath $log4
+if ($code3 -ne 0) { Stop-Precheck ('installation after the removal exit ' + [string]$code3 + ', expected 0') }
+$st3 = Get-ReportState -Path $report
+if (-not $st3) { Stop-Precheck ('acceptance report is absent after the installation after the removal: ' + $report) }
+if (-not $st3.Green) { Stop-Precheck ('installation after the removal is not green, red criteria: ' + (@($st3.Red | ForEach-Object { [string]$_.Name }) -join ', ')) }
+if ($st3.Rows -ne 13) { Stop-Precheck ('acceptance report has ' + [string]$st3.Rows + ' criteria, expected 13') }
+Write-Output ('PRECHECK PASS first run exit 3 with one red W82-11, second run exit 0 with ' + [string]$st2.Rows + ' green criteria, removal exit 0 with ' + [string]$tasksBefore.Count + ' window tasks intact, installation after the removal exit 0 with ' + [string]$st3.Rows + ' green criteria')
 exit 0
 ```
