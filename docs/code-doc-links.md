@@ -308,6 +308,7 @@
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | уникальное имя файла |
@@ -494,6 +495,7 @@
 | `tools/start-ngrok-fok.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `tools/start-ngrok-fok.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `tools/start-ngrok-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
+| `tools/start-ngrok-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/validate-fok-config.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `tools/validate-fok-config.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/watchdog-fok.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
@@ -583,7 +585,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 17 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 19 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
