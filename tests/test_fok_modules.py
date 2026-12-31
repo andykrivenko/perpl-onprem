@@ -1100,6 +1100,27 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
         self.assertIn("if ($Mode -eq 'add' -and -not $nowPresent) { throw", b)
         self.assertIn("if ($Mode -eq 'remove' -and $nowPresent) { throw", b)
 
+    def test_configure_runs_silently_and_never_asks_to_overwrite(self):
+        # Красное окно 31.12.2026: secedit с /overwrite в неинтерактивном задании
+        # спрашивает подтверждение «losing the existing security records ... [y/n]»,
+        # ответа нет, код 3, право не применяется. Проверенный рецепт E2.3 на FOK и
+        # W82SIM на laptop_2 шёл с /quiet и без /overwrite: sdb каждый раз новая и
+        # пустая, перезаписывать в ней нечего. Тест пинит рецепт по всем вызовам
+        # /configure в модуле, поэтому второй вызов тоже обязан нести /quiet.
+        t = module_text("01-accounts.ps1")
+        calls = [
+            line for line in t.splitlines()
+            if "Invoke-PerplProcess" in line and "/configure /db" in line
+        ]
+        self.assertTrue(calls, "в модуле нет вызова secedit /configure: право не применится")
+        for line in calls:
+            self.assertIn("/areas USER_RIGHTS /quiet", line, (
+                "вызов secedit /configure без /quiet ждёт ответа в неинтерактивном запуске: " + line.strip()
+            ))
+            self.assertNotIn("/overwrite", line, (
+                "secedit /configure с /overwrite спрашивает подтверждение перезаписи базы: " + line.strip()
+            ))
+
     def test_sid_comes_from_the_account_not_from_its_name(self):
         t = module_text("01-accounts.ps1")
         self.assertIn("$svcSid = [string]$svcUser.SID.Value", t)
