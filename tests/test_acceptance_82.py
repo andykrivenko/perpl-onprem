@@ -230,6 +230,26 @@ class TestKeyProbeScheduledTask(unittest.TestCase):
         self.assertIn("Unregister-ScheduledTask -TaskName $taskName -Confirm:$false", b)
         self.assertIn("Remove-Item -Path $work -Recurse -Force", b)
 
+    def test_work_directory_is_not_taken_from_the_installer_profile(self):
+        """Каталог задания не берётся из TEMP установщика: это его профиль, а задание идёт
+        от служебной учётки, у которой нет прохода по чужому профилю (живой FOK 31.12.2026:
+        обёртка не завершилась за 120 с, событие 201 с 0x8007010B)."""
+        b = self.block()
+        self.assertIn("$workRoot = Join-Path $script:Root 'state\\ops'", b)
+        self.assertIn("$work = Join-Path $workRoot ('perpl-w82-11-' + $tag)", b)
+        self.assertNotIn("$env:TEMP ('perpl-w82-11-'", b,
+                         "рабочий каталог задания не берётся из TEMP установщика: это чужой профиль")
+
+    def test_the_account_gets_rights_on_the_whole_path(self):
+        """Права выдаются на весь путь: проход по каждому родителю и запись в каталог вывода.
+        Права только на сам каталог не помогают, если родитель недоступен."""
+        b = self.block()
+        self.assertIn("foreach ($p in @($script:Root, (Join-Path $script:Root 'state'), $workRoot)) {", b)
+        self.assertIn("/grant \"' + $UserName + ':(X)\"", b)
+        self.assertIn("/grant \"' + $UserName + ':(OI)(CI)M\"", b)
+        self.assertLess(b.index("/grant \"' + $UserName + ':(X)\""), b.index("/grant \"' + $UserName + ':(OI)(CI)M\""),
+                        "проход по пути выдаётся до записи в каталог вывода")
+
 
 class TestConfigTargets(unittest.TestCase):
     """Целевая картина окна живёт в конфигурации, а не в модуле."""

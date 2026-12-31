@@ -171,7 +171,14 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
             throw ('provisioning fault: у учётки ' + $UserName + ' нет права SeBatchLogonRight, задание пробы не создаётся')
         }
         $tag = [guid]::NewGuid().ToString('N')
-        $work = Join-Path $env:TEMP ('perpl-w82-11-' + $tag)
+        # Рабочий каталог задания — фиксированный корень ВНЕ профилей: $env:TEMP
+        # установщика лежит в его собственном профиле, а задание идёт от целевой
+        # учётки, у которой нет прохода по чужому профилю, и права на сам каталог
+        # этого не исправляют. Живой FOK 31.12.2026: обёртка не завершилась за
+        # 120 с, событие 201 с 0x8007010B. Каталог берётся существующий, из
+        # списка снятия установки: нового следа установка не оставляет.
+        $workRoot = Join-Path $script:Root 'state\ops'
+        $work = Join-Path $workRoot ('perpl-w82-11-' + $tag)
         $taskName = 'perpl-w82-11-probe-' + $tag
         $runner = Join-Path $work 'run.cmd'
         $outFile = Join-Path $work 'probe.out'
@@ -182,8 +189,12 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         $timeout = $false
         try {
             $null = New-Item -ItemType Directory -Path $work -Force
-            # Право записи целевой учётке на каталог вывода: без него перенаправление
-            # из задания не создаст файлы и ворота увидели бы пустой вывод.
+            # Право на весь путь, а не только на каталог вывода: целевой учётке нужен
+            # проход по каждому родительскому каталогу до рабочего каталога, иначе
+            # обёртка задания до своих файлов не доберётся. Запись — на сам каталог.
+            foreach ($p in @($script:Root, (Join-Path $script:Root 'state'), $workRoot)) {
+                $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $p + '" /grant "' + $UserName + ':(X)"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+            }
             $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $work + '" /grant "' + $UserName + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
             # Обёртка нужна ради перенаправления: у задания нет потоков родителя, а
             # cmd.exe отдаёт код возврата дочернего процесса как свой.

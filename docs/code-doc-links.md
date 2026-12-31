@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 202. Со связью: 148. Без связи, под исключением: 54.
+Модулей в карте модулей: 203. Со связью: 149. Без связи, под исключением: 54.
 
 Документов в реестре: 75. Продуктовых: 46. Служебных: 29.
 
@@ -449,6 +449,7 @@
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-paket-revyu-shag23.md` | полный путь |
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-razbor-shag18-verifier-inspect.md` | полный путь |
+| `tools/perpl-w82-workdir-ab.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/plugin-credits.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/plugin-credits.test.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/plugin-guard.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
@@ -589,7 +590,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 23 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 24 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
