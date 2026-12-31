@@ -12,6 +12,15 @@
 имя — отказ до любых действий. Отдельно закреплено, что запуск идёт через CLI
 хранилища, а сверка имени узла регистронезависима: иначе будущая правка молча
 вернёт прямой exe или примет разницу регистра за дефект.
+
+Второй предмет — чтение зарегистрированных заданий в блоке регистрации. Живой
+прогон на русской Windows Server 2025 дал ложный отказ кода 1 при верной
+регистрации: сверка шла по листу имени принципала, а S-1-5-18 на этой локали
+называется СИСТЕМА, и лист «система» не равен «system». Поэтому закреплено, что
+принципалы сверяются по SID: константа S-1-5-18 для заданий SYSTEM, SID текущего
+процесса для заданий узловой учётки, фактический SID читается из XML задания с
+запасным переводом через NTAccount. Отсутствие задания и чужой SID обязаны
+падать.
 """
 
 from pathlib import Path
@@ -87,4 +96,28 @@ def test_the_node_name_check_is_documented_as_case_insensitive():
     assert "регистр не различает" in section, (
         "в тексте А.9 обязано быть зафиксировано, что -ne для строк "
         "регистронезависим: иначе разницу регистра примут за дефект"
+    )
+
+
+def test_the_read_back_compares_principals_by_sid():
+    registration = blocks()[1]
+    for marker in (
+        "$systemSid = 'S-1-5-18'",
+        "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+        "[string]$t.Xml",
+        "NTAccount($uid)).Translate([System.Security.Principal.SecurityIdentifier])",
+        r"$uid -notmatch '^S-\d-\d+(-\d+)+$'",
+        "$gotSid -ne $w.Sid",
+        "is absent after registration",
+        "runs as ' + $gotSid + ', expected ' + $w.Sid",
+    ):
+        assert marker in registration, (
+            "сверка принципалов в регистрации обязана идти по SID, в блоке нет: " + marker
+        )
+    assert "$gotLeaf" not in registration, (
+        "сверка по листу имени возвращает дефект локали: на русской Windows лист "
+        "СИСТЕМА не равен system, и верная регистрация получает ложный отказ"
+    )
+    assert "$wantLeaf" not in registration, (
+        "сравнения по листу имени в регистрации быть не должно: SID не зависит от локали"
     )
