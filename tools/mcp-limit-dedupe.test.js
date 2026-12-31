@@ -244,3 +244,18 @@ test('a repeated transmission is answered from the cache only inside the ttl', a
     up.server.close();
   }
 });
+
+// The replay window is a decision about how long a stale answer may be served,
+// so its default has to be nailed down, not only recorded in the defect record.
+// A silent return of the old 300000 ms default would bring five minute replays
+// back without any failing check; this case ties the code literal to the shipped
+// parameter example so both drift together or not at all.
+test('the default replay window is fixed in code and matches the parameter example', () => {
+  const src = fs.readFileSync(SCRIPT, 'utf8');
+  const m = /ttl:\s*\(typeof g\.dedupe_ttl_ms === 'number' && g\.dedupe_ttl_ms > 0\)\s*\?\s*g\.dedupe_ttl_ms\s*:\s*(\d+)/.exec(src);
+  assert.ok(m, 'в исходнике найдено умолчание срока повтора');
+  const inCode = Number(m[1]);
+  assert.strictEqual(inCode, 5000, 'умолчание срока повтора в коде — 5000 мс');
+  const example = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'limit-params.example.json'), 'utf8'));
+  assert.strictEqual(example.limitguard.dedupe_ttl_ms, inCode, 'пример параметров совпадает с умолчанием в коде');
+});
