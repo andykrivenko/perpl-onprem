@@ -3389,3 +3389,122 @@ try {
             translate = head.index("[System.Security.Principal.NTAccount]::new($text)")
             self.assertLess(local_sam, translate,
                             "имя обязано разрешаться сначала через локальный SAM: " + path.name)
+
+
+class TestNssmVersionProbe(unittest.TestCase):
+    """NSSM 2.24 не знает подкоманды version (красный №5 этапа 4, попытка №4).
+
+    Живой FOK 31.12.2026: bootstrap упал на modules\04-nssm.ps1 с exit=1, потому что
+    оба вызова `nssm.exe version` ждали код 0, а NSSM 2.24 печатает баннер помощи в
+    stderr и выходит с 1; версия в баннере («Version 2.24 64-bit»), stdout пуст.
+    Живое наблюдение laptop_2: интерактивный nssm version ждёт нажатия клавиши, под
+    Invoke-PerplProcess с закрытым stdin возвращает 1 — форма с явным ожидаемым кодом
+    и сверкой версии по stderr устойчива в обоих мирах.
+    """
+
+    NSSM = MODULES / "04-nssm.ps1"
+    PROBE = "-Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30 -ExpectedExitCode 1"
+
+    def test_both_version_probes_expect_exit_code_one(self):
+        t = self.NSSM.read_text(encoding="utf-8-sig")
+        self.assertEqual(t.count("-Arguments 'version'"), 2, "вызовов version должно быть ровно два: skip-путь и свежая установка")
+        self.assertEqual(t.count(self.PROBE), 2,
+                         "вызов version без явного ожидаемого кода 1: NSSM 2.24 отвечает 1")
+        for line in t.splitlines():
+            if "-Arguments 'version'" in line:
+                self.assertIn("-ExpectedExitCode 1", line,
+                              "ожидание кода 0 на version снова валит установку: " + line.strip())
+
+    def test_version_is_read_from_the_stderr_banner(self):
+        t = self.NSSM.read_text(encoding="utf-8-sig")
+        self.assertIn("$r0.stderr -match ('Version ' + [regex]::Escape($e.version))", t,
+                      "версия на skip-пути сверяется не по stderr-баннеру")
+        self.assertIn("$r.stderr -notmatch ('Version ' + [regex]::Escape($e.version))", t,
+                      "версия на пути свежей установки сверяется не по stderr-баннеру")
+        self.assertNotIn("$r0.stdout -match", t, "stdout у NSSM 2.24 пуст: сверять по нему нечего")
+        self.assertNotIn("$r.stdout -notmatch", t, "stdout у NSSM 2.24 пуст: сверять по нему нечего")
+        self.assertIn("живой ответ $($r.stderr.Trim())", t,
+                      "сообщение отказа обязано нести живой stderr")
+
+
+class TestRollbackArgumentsAreSplattedThroughVariable(unittest.TestCase):
+    """Откат получал весь массив ОДНИМ аргументом (общий корень обоих сбоев отката).
+
+    Красный №5 этапа 4: rollback#3 (param($s) -Sid [string]) получил Object[] и упал
+    на преобразовании в System.String, rollback#6 (Test-Path) получил массив с null
+    и упал на NULL-пути. `& $entry.block @($entry.args)` — сплат ВЫРАЖЕНИЯ, он не
+    разворачивает массив; сплат работает только по переменной.
+    """
+
+    def body(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        start = t.index("function Invoke-PerplRollbackAll")
+        return t[start:t.index("function Invoke-PerplStep")]
+
+    def test_arguments_are_splatted_through_a_variable(self):
+        body = self.body()
+        self.assertIn("$undoArgs = [object[]]$entry.args", body,
+                      "аргументы отката не приводятся к массиву в переменной")
+        self.assertIn("& $entry.block @undoArgs", body, "блок отката не получает сплат по переменной")
+        self.assertLess(body.index("$undoArgs = [object[]]$entry.args"), body.index("& $entry.block @undoArgs"),
+                        "переменная сплата заводится после вызова блока")
+
+    def test_the_expression_splat_is_not_used(self):
+        body = self.body()
+        self.assertNotIn("& $entry.block @($entry.args)", body,
+                         "сплат выражения снова передаст весь массив одним аргументом")
+
+
+class TestRollbackSplattingLive(unittest.TestCase):
+    """Живой прогон отката в pwsh: аргументы приходят порознь, с типами и с null.
+
+    Проверяются обе формы, которые сломались на красном №5: два аргумента с null
+    (форма rollback#6 и guard в 03-node) и три аргумента (форма nssm remove).
+    Функции берутся из common.psm1 как есть, подменяется только журнал: он пишет
+    в файл, а файл в этом тесте значения не имеет.
+    """
+
+    HARNESS = """param([string]$Module)
+$text = [IO.File]::ReadAllText($Module)
+$start = $text.IndexOf('function Register-PerplRollback {')
+$end = $text.IndexOf('function Invoke-PerplStep {')
+if ($start -lt 0 -or $end -le $start) { Write-Host 'SEGMENT=MISSING'; exit 2 }
+$script:RollbackStack = @()
+$global:Journal = New-Object System.Collections.ArrayList
+function global:Write-PerplJournal { param($Event, $Step, $Data) $null = $global:Journal.Add([string]$Step + ':' + [string]$Data.result) }
+function global:Show([object]$v) { if ($null -eq $v) { return 'null' } return ([string]$v.GetType().Name + '|' + [string]$v) }
+. ([scriptblock]::Create($text.Substring($start, $end - $start)))
+$global:Seen = New-Object System.Collections.ArrayList
+Register-PerplRollback -Undo { param($a, $b, $c) $null = $global:Seen.Add('THREE a=' + (Show $a) + ' b=' + (Show $b) + ' c=' + (Show $c)) } -UndoArgs @('one', 'two', 'three')
+Register-PerplRollback -Undo { param($n, $k) $null = $global:Seen.Add('TWO n=' + (Show $n) + ' k=' + (Show $k) + ' guard=' + [bool]($n -and $n.k)) } -UndoArgs @($null, 'z')
+Invoke-PerplRollbackAll
+Write-Host 'SEGMENT=OK'
+foreach ($s in $global:Seen) { Write-Host ('SEEN=' + $s) }
+Write-Host ('JOURNAL=' + ($global:Journal -join ','))
+Write-Host ('PENDING=' + (Get-PerplPendingRollbackCount))
+"""
+
+    def test_arguments_arrive_separately_with_their_types(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка сплата отката не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-rollback-splat-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        harness = tmp / "rollback-splat.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness), "-Module", str(COMMON)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("SEGMENT=OK", out, out)
+        self.assertIn("SEEN=THREE a=String|one b=String|two c=String|three", out,
+                      "три аргумента пришли не порознь или не строками: " + out)
+        self.assertIn("SEEN=TWO n=null k=String|z guard=False", out,
+                      "null не сохранился или второй аргумент пришёл не строкой: " + out)
+        self.assertIn("JOURNAL=rollback#1:ok,rollback#0:ok", out,
+                      "откаты шли не в обратном порядке или упали: " + out)
+        self.assertIn("PENDING=0", out, out)

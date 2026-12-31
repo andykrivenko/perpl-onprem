@@ -112,7 +112,12 @@ function Invoke-PerplRollbackAll {
         $step = "rollback#$i"
         try {
             $entry = $script:RollbackStack[$i]
-            & $entry.block @($entry.args)
+            # Сплат только через переменную: @($entry.args) — это выражение, и PowerShell
+            # передаёт его блоку ОДНИМ аргументом, а не разворачивает массив. Красный №5
+            # этапа 4: rollback#3 получил Object[] вместо строки-SID, rollback#6 — массив
+            # с null вместо пути, оба отката упали. Проверено живым прогоном в pwsh.
+            $undoArgs = [object[]]$entry.args
+            & $entry.block @undoArgs
             Write-PerplJournal -Event rollback -Step $step -Data @{ result = 'ok' }
         } catch {
             # Ошибка отката не отменяет остальные откаты, но фиксируется.
