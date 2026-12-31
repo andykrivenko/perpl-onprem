@@ -2084,15 +2084,16 @@ class TestUninstallProfileHonesty(unittest.TestCase):
         self.assertIn("оставлено намеренно (pplx_svc, для удаления -ForceAccounts)", t)
         self.assertNotIn("учётки оставлены без -ForceAccounts: ", t)
 
-    def test_profile_is_removed_only_with_force_accounts_and_via_the_profile_entry(self):
+    def test_profile_is_removed_with_the_account_and_via_the_profile_entry(self):
         t = uninstall_text()
         self.assertIn("function Remove-PerplUserProfile", t)
         self.assertIn("Win32_UserProfile", t)
         self.assertIn("Remove-CimInstance -InputObject $item -ErrorAction Stop", t)
-        self.assertIn("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }", t)
+        self.assertNotIn("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }", t)
+        self.assertIn("\n            Remove-PerplUserProfile -Name $n\n", t)
         self.assertLess(
             t.index("function Remove-PerplUserProfile"),
-            t.index("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }"),
+            t.index("\n            Remove-PerplUserProfile -Name $n\n"),
             "функция снятия профиля объявлена после её вызова",
         )
 

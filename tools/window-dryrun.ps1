@@ -403,10 +403,45 @@ $global:drySvcPid = 0
 $global:dryProcs = @()
 $global:dryApiMode = 'ok'
 
+# 12. The window journal must carry timestamps on the two lines that bound an installation run, and the
+#     run label of A.11.1 must be readable from them. The precheck binds the acceptance report to its own
+#     run by the time between install: starting as and install: bootstrap exit=N, so the format of those
+#     lines is pinned here: a line without a timestamp makes the comparison meaningless. The run is
+#     repeated inside this case, so the checked segment holds exactly one pair of lines. The comparison
+#     itself is checked on the parsed pair: the dry run stubs finish inside one second, so both lines
+#     carry the same second and the upper bound is widened by a minute on purpose.
+$before = Get-Journal $journal
+& $install
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$startLines = @($fresh -split "`r?`n" | Where-Object { $_ -match '^WINDOW (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}) install: starting as ' })
+$exitLines = @($fresh -split "`r?`n" | Where-Object { $_ -match '^WINDOW (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}) install: bootstrap exit=-?[0-9]+$' })
+$okFormat = ($startLines.Count -eq 1) -and ($exitLines.Count -eq 1)
+$t0 = $null
+$t1 = $null
+if ($okFormat) {
+    $null = $startLines[0] -match '^WINDOW (\S+) '
+    $t0 = [datetime]::ParseExact($Matches[1], 's', $null)
+    $null = $exitLines[0] -match '^WINDOW (\S+) '
+    $t1 = [datetime]::ParseExact($Matches[1], 's', $null)
+}
+$okOrder = $okFormat -and ($t1 -ge $t0) -and ($fresh.IndexOf($startLines[0]) -lt $fresh.IndexOf($exitLines[0]))
+$okInside = $false
+$okOutside = $false
+if ($okOrder) {
+    $upper = $t0.AddMinutes(1)
+    $inside = $t0.AddSeconds(30).ToUniversalTime().ToString('o')
+    $outside = $t0.AddMinutes(-5).ToUniversalTime().ToString('o')
+    $insideLocal = [datetime]::Parse($inside, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+    $outsideLocal = [datetime]::Parse($outside, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+    $okInside = ($insideLocal -gt $t0) -and ($insideLocal -le $upper)
+    $okOutside = -not (($outsideLocal -gt $t0) -and ($outsideLocal -le $upper))
+}
+Write-Case 'window-run-bounds' ($okOrder -and $okInside -and $okOutside) ('timestamped lines ' + $okFormat + ', bounds ordered ' + $okOrder + ', report inside accepted ' + $okInside + ', report outside rejected ' + $okOutside + ', lines: ' + ((@($startLines) + @($exitLines)) -join ' | '))
+
 if (-not $Keep) { Remove-Item -LiteralPath $global:dryRoot -Recurse -Force -ErrorAction SilentlyContinue }
 if ($global:dryFailures -gt 0) {
     Write-Output ('DRYRUN RESULT fail cases=' + $global:dryFailures)
     exit 1
 }
-Write-Output 'DRYRUN RESULT ok cases=11'
+Write-Output 'DRYRUN RESULT ok cases=12'
 exit 0
