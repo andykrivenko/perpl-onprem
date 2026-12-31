@@ -298,7 +298,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r tests/requirements.txt
-      - name: Eighteen PowerShell tests on Windows
+      - name: Twenty-two PowerShell tests on Windows
         run: |
           $ids = @(
             'tests/test_fok_modules.py::TestNodeProfileWriter::test_builder_output_passes_the_registered_schema'
@@ -313,10 +313,14 @@ jobs:
             'tests/test_fok_modules.py::TestRollbackSplattingLive::test_arguments_arrive_separately_with_their_types'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_path_boundary_rules'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_install_arguments_keep_the_registered_keys'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_repair_order_is_core_then_exe'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_plan_prefers_its_own_version_bundle_and_falls_back_to_msiexec'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_plan_finds_the_bundle_in_the_profile_cache'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_files_present_means_plain_uninstall'
-            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_missing_files_restore_then_uninstall'
-            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_failed_uninstall_is_red_and_no_bundle_case_refuses'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_files_present_without_bundle_removes_by_product_codes'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_missing_files_are_repaired_core_then_exe_before_uninstall'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_missing_files_without_a_repaired_python_exe_are_red'
+            'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_failed_repair_is_red_and_uncoded_registration_refuses'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_nothing_to_remove_is_not_an_error'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_preinstall_cleanup_logs_the_case'
           )
@@ -324,6 +328,6 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -ne 0) { throw "прогон тестов завершился с кодом $code" }
-          if ($out -notmatch '18 passed') { throw "ожидалось ровно 18 passed, вывод: $out" }
+          if ($out -notmatch '22 passed') { throw "ожидалось ровно 22 passed, вывод: $out" }
           if ($out -match 'skipped') { throw "в прогоне есть пропуски, вывод: $out" }
-          Write-Host 'восемнадцать PowerShell-тестов прошли на Windows, пропусков нет'
+          Write-Host 'двадцать два PowerShell-теста прошли на Windows, пропусков нет'

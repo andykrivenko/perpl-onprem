@@ -10,18 +10,23 @@
 # /quiet увидел её и вернулся, не разложив файлы, python.exe не появился и
 # bootstrap вышел с кодом 1.
 #
-# Живой факт FOK 01.01.2027: если файлов нет, а регистрации есть, то и простое
-# снятие не проходит — бандл python-3.13.17-amd64.exe /uninstall /quiet падает с
-# 1603, потому что pip.msi несёт условие запуска «живая установка Python 3.13» и
-# не пропускает даже удаление (лог LaunchConditions, 10005 «No Python 3.13
-# installation was detected», бандл 0x80070643). Поэтому снятие при отсутствии
-# python.exe идёт в три шага: восстановление тем же бандлом с теми же ключами,
-# что и установка, затем деинсталляция, затем снятие каталога.
+# Живые факты FOK 01.01.2027 (чистка узла, 00:27-00:31), состояние «регистрации
+# есть, файлов нет»:
+# - бандл с ключами установки возвращает 0 за секунду и файлов не раскладывает:
+#   Burn видит компоненты Present, кэш Complete, планировать нечего;
+# - бандл /repair /quiet тоже не путь: 1602 и файлов нет;
+# - рабочий путь — ремонт msiexec /fa по кодам продуктов: core, exe, lib, dev,
+#   doc, tcltk, pip; python.exe появляется после ремонта exe-продукта, затем
+#   бандл /uninstall /quiet снимает все семь продуктов;
+# - бандл лежит в Package Cache профиля учётки, а не только в ProgramData, и
+#   после снятия сам чистит свой кэш, поэтому план снятия не должен зависеть от
+#   наличия бандла: без него снимаем msiexec /x по кодам продуктов.
+# Поэтому при отсутствии python.exe снятие идёт так: ремонт продуктами, живая
+# проверка python.exe, деинсталляция, затем снятие каталога откатом.
 
 function Get-PerplPythonInstallArguments {
-    # Ключи тихой установки бандла. Один источник для установки и для
-    # восстановления перед снятием: другие ключи восстановления поставили бы
-    # другой состав, и условие запуска снова не пропустило бы удаление.
+    # Ключи тихой установки бандла: один источник для установки, чтобы состав
+    # установленного Python не зависел от места вызова.
     param([Parameter(Mandatory=$true)][string]$TargetDir)
     return "/quiet InstallAllUsers=1 TargetDir=`"$TargetDir`" Include_test=0 Include_launcher=0 PrependPath=0"
 }
@@ -80,26 +85,98 @@ function Get-PerplPythonRegistrations {
     return @($out)
 }
 
+function Get-PerplMsiexecPath {
+    # Один путь к msiexec на ремонт и снятие.
+    if ($env:SystemRoot) { return (Join-Path $env:SystemRoot 'System32\msiexec.exe') }
+    return 'C:\Windows\System32\msiexec.exe'
+}
+
+function Get-PerplPythonBundleCandidates {
+    # Где искать бандл: ProgramData и кэши профилей учёток. Живой факт FOK:
+    # бандл лежал в Package Cache профиля, а в C:\ProgramData\Package Cache были
+    # только MSI-файлы. Roots — подмена в живых проверках.
+    param([string[]]$Roots = @())
+    if (-not $Roots -or $Roots.Count -eq 0) {
+        $list = @('C:\ProgramData\Package Cache')
+        if ($env:LOCALAPPDATA) { $list += @(Join-Path $env:LOCALAPPDATA 'Package Cache') }
+        $users = 'C:\Users'
+        if (Test-Path -LiteralPath $users) {
+            foreach ($u in @(Get-ChildItem -LiteralPath $users -Directory -ErrorAction SilentlyContinue)) {
+                $list += @(Join-Path $u.FullName 'AppData\Local\Package Cache')
+            }
+        }
+        $Roots = @($list | Select-Object -Unique)
+    }
+    $found = @()
+    foreach ($r in @($Roots)) {
+        if (-not $r -or -not (Test-Path -LiteralPath $r)) { continue }
+        $found += @(Get-ChildItem -LiteralPath $r -Recurse -Filter 'python-*-amd64.exe' -File -ErrorAction SilentlyContinue)
+    }
+    return @($found | Sort-Object -Property FullName)
+}
+
 function Get-PerplPythonUninstallPlan {
-    # Чем снимать: бандл из Package Cache с /uninstall /quiet, если он там есть,
-    # иначе msiexec /x по кодам продуктов. Бандл своей версии предпочитается:
-    # чужой бандл снёс бы не тот Python.
+    # Чем снимать: бандл из любого Package Cache с /uninstall /quiet, если он
+    # там есть, иначе msiexec /x по кодам продуктов. Бандл своей версии
+    # предпочитается: чужой бандл снёс бы не тот Python. Отсутствие бандла —
+    # не ошибка: после ремонта файлы на месте и /x проходит по кодам.
     param(
         [object[]]$Entries = @(),
         [string]$Version = '',
-        [string]$PackageCache = 'C:\ProgramData\Package Cache'
+        [string[]]$PackageCache = @()
     )
     $codes = @($Entries | Where-Object { $_.kind -eq 'msi' -and $_.code } | ForEach-Object { [string]$_.code } | Select-Object -Unique)
     $bundle = ''
-    if (Test-Path -LiteralPath $PackageCache) {
-        $files = @(Get-ChildItem -LiteralPath $PackageCache -Recurse -Filter 'python-*-amd64.exe' -File -ErrorAction SilentlyContinue | Sort-Object -Property FullName)
-        $preferred = @($files | Where-Object { $Version -and $_.Name.Contains('-' + $Version + '-') })
-        if ($preferred.Count -gt 0) { $bundle = $preferred[0].FullName }
-        elseif ($files.Count -gt 0) { $bundle = $files[0].FullName }
-    }
+    $files = @(Get-PerplPythonBundleCandidates -Roots $PackageCache)
+    $preferred = @($files | Where-Object { $Version -and $_.Name.Contains('-' + $Version + '-') })
+    if ($preferred.Count -gt 0) { $bundle = $preferred[0].FullName }
+    elseif ($files.Count -gt 0) { $bundle = $files[0].FullName }
     $method = 'none'
     if ($bundle) { $method = 'bundle' } elseif ($codes.Count -gt 0) { $method = 'msiexec' }
     return @{ method = $method; bundle = $bundle; codes = @($codes) }
+}
+
+function Get-PerplPythonRepairOrder {
+    # Порядок ремонта: сначала core, затем exe, затем остальные продукты.
+    # Живой факт FOK: python.exe появляется после ремонта exe-продукта.
+    param([object[]]$Entries = @())
+    $ranked = @()
+    $i = 0
+    foreach ($e in @($Entries)) {
+        if ($e.kind -ne 'msi' -or -not $e.code) { continue }
+        $n = [string]$e.name
+        $rank = 2
+        if ($n -match 'Core') { $rank = 0 } elseif ($n -match 'Exe') { $rank = 1 }
+        $ranked += [pscustomobject]@{ rank = $rank; index = $i; code = [string]$e.code }
+        $i++
+    }
+    return @($ranked | Sort-Object -Property rank, index | ForEach-Object { $_.code })
+}
+
+function Invoke-PerplPythonRepair {
+    # Ремонт продуктов msiexec /fa: единственный живой путь вернуть файлы, когда
+    # регистрации есть, а каталог пуст. Код возврата проверяется, непрошедший
+    # вызов даёт исключение. Runner — подмена вызова в живых проверках.
+    param(
+        [Parameter(Mandatory=$true)][string[]]$Codes,
+        [string]$WorkingDirectory = '.',
+        [scriptblock]$Runner = $null,
+        [int]$TimeoutSec = 900
+    )
+    if (@($Codes).Count -eq 0) { return @() }
+    if (-not $Runner) {
+        $Runner = {
+            param($FilePath, $Arguments, $WorkDir, $Timeout)
+            Invoke-PerplProcess -FilePath $FilePath -Arguments $Arguments -WorkingDirectory $WorkDir -TimeoutSec $Timeout -ExpectedExitCode 0
+        }
+    }
+    $msiexec = Get-PerplMsiexecPath
+    $done = @()
+    foreach ($code in @($Codes)) {
+        $null = & $Runner $msiexec ('/fa ' + $code + ' /qn') $WorkingDirectory $TimeoutSec
+        $done += ('repair=' + $code)
+    }
+    return @($done)
 }
 
 function Invoke-PerplPythonUninstall {
@@ -123,8 +200,7 @@ function Invoke-PerplPythonUninstall {
         $null = & $Runner $Plan.bundle '/uninstall /quiet' $WorkingDirectory $TimeoutSec
         $done += ('bundle=' + $Plan.bundle)
     } elseif ($Plan.method -eq 'msiexec') {
-        $msiexec = 'C:\Windows\System32\msiexec.exe'
-        if ($env:SystemRoot) { $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe' }
+        $msiexec = Get-PerplMsiexecPath
         foreach ($code in @($Plan.codes)) {
             $null = & $Runner $msiexec ('/x ' + $code + ' /quiet /norestart') $WorkingDirectory $TimeoutSec
             $done += ('msi=' + $code)
@@ -136,10 +212,11 @@ function Invoke-PerplPythonUninstall {
 }
 
 function Invoke-PerplPythonRegistryRemoval {
-    # Полное снятие зарегистрированного Python по двум веткам.
+    # Полное снятие зарегистрированного Python.
     # Файлы на месте — сразу деинсталляция.
-    # Файлов нет — сначала восстановление тем же бандлом с ключами установки:
-    # без живой установки условие запуска pip.msi не пропускает удаление (FOK).
+    # Файлов нет — сначала ремонт продуктами msiexec /fa (бандл файлов не
+    # разложит), затем живая проверка python.exe: не появился — красный с
+    # докладом, а не тихий переход к деинсталляции.
     # Регистраций нет — делать нечего, откат не пишет ложную ошибку.
     # Registrations и Runner — для живых проверок; в работе читается реестр.
     param(
@@ -148,22 +225,24 @@ function Invoke-PerplPythonRegistryRemoval {
         [object[]]$Registrations = $null,
         [scriptblock]$Runner = $null,
         [int]$TimeoutSec = 900,
-        [string]$PackageCache = 'C:\ProgramData\Package Cache'
+        [string[]]$PackageCache = @()
     )
     $entries = @()
     if ($null -ne $Registrations) { $entries = @($Registrations) } else { $entries = @(Get-PerplPythonRegistrations -PyDir $PyDir) }
     if ($entries.Count -eq 0) { return @() }
-    $plan = Get-PerplPythonUninstallPlan -Entries $entries -Version $Version -PackageCache $PackageCache
-    $steps = @()
     $pyExe = Join-Path $PyDir 'python.exe'
+    $steps = @()
     if (-not (Test-Path -LiteralPath $pyExe)) {
-        if (-not $plan.bundle) {
-            throw 'регистрация Python есть, файлов нет и бандла в Package Cache нет: снятие невозможно'
+        $codes = @(Get-PerplPythonRepairOrder -Entries $entries)
+        if ($codes.Count -eq 0) {
+            throw 'регистрация Python есть, файлов нет и кодов продуктов для ремонта нет: снятие невозможно'
         }
-        $restoreArgs = Get-PerplPythonInstallArguments -TargetDir $PyDir
-        $null = & $Runner $plan.bundle $restoreArgs $PyDir $TimeoutSec
-        $steps += ('restore=' + $plan.bundle)
+        $steps += @(Invoke-PerplPythonRepair -Codes $codes -WorkingDirectory $PyDir -Runner $Runner -TimeoutSec $TimeoutSec)
+        if (-not (Test-Path -LiteralPath $pyExe)) {
+            throw ('после ремонта msiexec /fa python.exe не появился: ' + $pyExe)
+        }
     }
+    $plan = Get-PerplPythonUninstallPlan -Entries $entries -Version $Version -PackageCache $PackageCache
     $steps += @(Invoke-PerplPythonUninstall -Plan $plan -WorkingDirectory $PyDir -Runner $Runner -TimeoutSec $TimeoutSec)
     return @($steps)
 }
@@ -177,7 +256,7 @@ function Clear-PerplPythonRegistryLeftover {
         [string]$Version = '',
         [object[]]$Registrations = $null,
         [scriptblock]$Runner = $null,
-        [string]$PackageCache = 'C:\ProgramData\Package Cache'
+        [string[]]$PackageCache = @()
     )
     $entries = @()
     if ($null -ne $Registrations) { $entries = @($Registrations) } else { $entries = @(Get-PerplPythonRegistrations -PyDir $PyDir) }

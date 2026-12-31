@@ -3508,8 +3508,6 @@ Write-Host ('PENDING=' + (Get-PerplPendingRollbackCount))
         self.assertIn("JOURNAL=rollback#1:ok,rollback#0:ok", out,
                       "откаты шли не в обратном порядке или упали: " + out)
         self.assertIn("PENDING=0", out, out)
-
-
 class TestPythonRegistryLeftover(unittest.TestCase):
     r"""Откат оставлял MSI-регистрацию Python, и следующая установка не работала.
 
@@ -3520,12 +3518,14 @@ class TestPythonRegistryLeftover(unittest.TestCase):
     нашем каталоге, откат снял только каталог, и бандл с /quiet увидел регистрацию
     и вернулся, не разложив файлы.
 
-    Живой факт FOK: простое снятие тоже не проходит, пока файлов нет, — бандл
-    python-3.13.17-amd64.exe /uninstall /quiet падает с 1603, потому что pip.msi
-    несёт условие запуска «живая установка Python 3.13» (LaunchConditions, 10005,
-    0x80070643). Отсюда требования ниже: откат снимает регистрацию деинсталляцией,
-    при отсутствии файлов сначала восстановление с ключами установки, а остаток
-    прошлой попытки снимается до установки и попадает в журнал отдельной строкой.
+    Живые факты FOK 01.01.2027 (чистка узла, 00:27-00:31) для состояния
+    «регистрации есть, файлов нет»: бандл с ключами установки возвращает 0 за
+    секунду и файлов не раскладывает (Burn видит компоненты Present), /repair даёт
+    1602, а файлы возвращает ремонт msiexec /fa по кодам продуктов в порядке core,
+    exe, lib, dev, doc, tcltk, pip; python.exe появляется после ремонта
+    exe-продукта, и только после этого проходит бандл /uninstall /quiet. Бандл
+    лежит в Package Cache профиля учётки, а не только в ProgramData, и после
+    снятия чистит свой кэш.
     """
 
     def test_rollback_removes_registration_before_the_directory(self):
@@ -3537,29 +3537,39 @@ class TestPythonRegistryLeftover(unittest.TestCase):
         self.assertLess(directory, registration,
                         "снятие регистрации должно регистрироваться последним: откат идёт от последней записи к первой")
 
-    def test_uninstall_is_checked_by_exit_code(self):
+    def test_repair_and_uninstall_check_the_exit_code(self):
         t = module_text("02-python.ps1")
-        self.assertIn("-WorkingDirectory $WorkDir -TimeoutSec $Timeout -ExpectedExitCode 0", t,
-                      "деинсталляция без проверки кода возврата: неуспех пройдёт молча")
+        self.assertEqual(t.count("-WorkingDirectory $WorkDir -TimeoutSec $Timeout -ExpectedExitCode 0"), 2,
+                         "ремонт и деинсталляция обязаны проверять код возврата: сейчас проверок не две")
 
-    def test_bundle_and_msiexec_forms_are_both_present(self):
+    def test_repair_goes_by_product_codes_and_bundle_stays_for_uninstall(self):
         t = module_text("02-python.ps1")
+        self.assertIn("('/fa ' + $code + ' /qn')", t, "нет ремонта msiexec /fa: файлы после остатка не вернуть")
         self.assertIn("$Plan.bundle '/uninstall /quiet'", t, "нет снятия бандлом из Package Cache")
         self.assertIn("('/x ' + $code + ' /quiet /norestart')", t, "нет запасного пути msiexec /x по кодам продуктов")
+        self.assertIn("после ремонта msiexec /fa python.exe не появился", t,
+                      "после ремонта нет живой проверки python.exe: красный подменяется тишиной")
 
-    def test_missing_files_are_restored_before_uninstall(self):
+    def test_repair_order_puts_core_then_exe(self):
         t = module_text("02-python.ps1")
-        self.assertIn("$restoreArgs = Get-PerplPythonInstallArguments -TargetDir $PyDir", t,
-                      "при отсутствии файлов снятие идёт без восстановления: бандл упадёт с 1603")
-        self.assertIn("if (-not (Test-Path -LiteralPath $pyExe)) {", t, "ветка отсутствия python.exe не проверяется")
-        self.assertIn("снятие невозможно", t, "нет отказа, когда регистрация есть, файлов и бандла нет")
+        self.assertIn("if ($n -match 'Core') { $rank = 0 } elseif ($n -match 'Exe') { $rank = 1 }", t,
+                      "нет порядка ремонта core, затем exe: python.exe появится не тогда, когда ожидается")
+        self.assertIn("Sort-Object -Property rank, index", t, "порядок ремонта не устойчив")
+
+    def test_bundle_is_looked_up_in_profile_cache_too(self):
+        t = module_text("02-python.ps1")
+        bs = chr(92)
+        self.assertIn("Join-Path $env:LOCALAPPDATA 'Package Cache'", t,
+                      "бандл ищется только в ProgramData: на FOK он лежал в кэше профиля")
+        self.assertIn("'C:" + bs + "ProgramData" + bs + "Package Cache'", t, "нет поиска в ProgramData")
+        self.assertIn("'AppData" + bs + "Local" + bs + "Package Cache'", t, "нет поиска в кэшах профилей пользователей")
 
     def test_install_keys_come_from_one_place(self):
         t = module_text("02-python.ps1")
         self.assertIn("-Arguments (Get-PerplPythonInstallArguments -TargetDir $pyDir)", t,
                       "установка не берёт ключи из общего источника")
         self.assertEqual(t.count("Include_test=0 Include_launcher=0 PrependPath=0"), 1,
-                         "ключи установки должны быть в одном месте: иначе восстановление поставит другой состав")
+                         "ключи установки должны быть в одном месте")
 
     def test_preinstall_cleanup_is_wired_and_logged(self):
         t = module_text("02-python.ps1")
@@ -3572,8 +3582,9 @@ class TestPythonRegistryLeftover(unittest.TestCase):
 class TestPythonRegistryRemovalLive(unittest.TestCase):
     """Живой прогон снятия регистрации в pwsh: обе ветки и проверка кодов возврата.
 
-    Реестр подменяется данными, вызов деинсталляции — записывающим раннером, корзина
-    бандла — временным каталогом. Функции берутся из modules/02-python.ps1 как есть.
+    Реестр подменяется данными, вызов msiexec и бандла — записывающим раннером,
+    корзины бандла — временными каталогами. Функции берутся из
+    modules/02-python.ps1 как есть.
     """
 
     HARNESS = r"""param([string]$Module, [string]$Work)
@@ -3585,50 +3596,84 @@ $global:Journal = New-Object System.Collections.ArrayList
 function global:Write-PerplJournal { param($Event, $Step, $Data) $null = $global:Journal.Add([string]$Event + '|' + [string]$Step + '|' + [string]$Data.reason + '|' + [string]$Data.method) }
 . ([scriptblock]::Create($text.Substring($start, $end - $start)))
 Write-Host 'SEGMENT=OK'
-Write-Host ('PATH_INSIDE=' + (Test-PerplPathInside -Path 'C:\Perpl_onprem\releases\python\python.exe' -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('PATH_SIBLING=' + (Test-PerplPathInside -Path 'C:\Perpl_onprem\releases\python2' -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('PATH_QUOTED=' + (Test-PerplPathInside -Path ('"' + 'C:\Perpl_onprem\releases\python' + '\"') -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('PATH_CASE=' + (Test-PerplPathInside -Path 'c:\PERPL_ONPREM\Releases\Python' -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('PATH_OTHER=' + (Test-PerplPathInside -Path 'C:\Python313' -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('PATH_SLASH=' + (Test-PerplPathInside -Path 'C:/Perpl_onprem/releases/python' -Root 'C:\Perpl_onprem\releases\python'))
-Write-Host ('ARGS=' + (Get-PerplPythonInstallArguments -TargetDir 'C:\Perpl_onprem\releases\python'))
+$root = 'C:\Perpl_onprem\releases\python'
+Write-Host ('PATH_INSIDE=' + (Test-PerplPathInside -Path ($root + '\python.exe') -Root $root))
+Write-Host ('PATH_SIBLING=' + (Test-PerplPathInside -Path ($root + '2') -Root $root))
+Write-Host ('PATH_QUOTED=' + (Test-PerplPathInside -Path ('"' + $root + '\"') -Root $root))
+Write-Host ('PATH_CASE=' + (Test-PerplPathInside -Path 'c:\PERPL_ONPREM\Releases\Python' -Root $root))
+Write-Host ('PATH_OTHER=' + (Test-PerplPathInside -Path 'C:\Python313' -Root $root))
+Write-Host ('PATH_SLASH=' + (Test-PerplPathInside -Path 'C:/Perpl_onprem/releases/python' -Root $root))
+Write-Host ('ARGS=' + (Get-PerplPythonInstallArguments -TargetDir $root))
+$coreCode = '{A785CE7C-0000-0000-0000-000000000001}'
+$exeCode = '{7E8C62E5-0000-0000-0000-000000000002}'
+$pipCode = '{0F113663-0000-0000-0000-000000000007}'
+$entries = @(
+    @{ kind = 'msi'; name = 'Python 3.13.17 Core'; code = $coreCode; install_path = $root },
+    @{ kind = 'msi'; name = 'Python 3.13.17 Executable'; code = $exeCode; install_path = $root },
+    @{ kind = 'core'; name = 'PythonCore 3.13'; code = ''; install_path = $root },
+    @{ kind = 'msi'; name = 'pip'; code = $pipCode; install_path = $root }
+)
+Write-Host ('ORDER=' + ((Get-PerplPythonRepairOrder -Entries $entries) -join ','))
 $cache = Join-Path $Work 'cache'
-$null = New-Item -ItemType Directory -Path (Join-Path $cache 'a') -Force
-$null = New-Item -ItemType Directory -Path (Join-Path $cache 'b') -Force
-$null = Set-Content -Path (Join-Path $cache 'a\python-3.12.0-amd64.exe') -Value 'x'
-$null = Set-Content -Path (Join-Path $cache 'b\python-3.13.17-amd64.exe') -Value 'x'
-$entries = @(@{ kind = 'msi'; name = 'Python 3.13.17 Core'; code = '{11111111-1111-1111-1111-111111111111}'; install_path = 'C:\Perpl_onprem\releases\python' })
+$cacheA = Join-Path $cache 'a'
+$cacheB = Join-Path $cache 'b'
+$null = New-Item -ItemType Directory -Path $cacheA -Force
+$null = New-Item -ItemType Directory -Path $cacheB -Force
+$null = Set-Content -Path (Join-Path $cacheA 'python-3.12.0-amd64.exe') -Value 'x'
+$null = Set-Content -Path (Join-Path $cacheB 'python-3.13.17-amd64.exe') -Value 'x'
 $planBundle = Get-PerplPythonUninstallPlan -Entries $entries -Version '3.13.17' -PackageCache $cache
 Write-Host ('PLAN_BUNDLE=' + $planBundle.method + '|' + [IO.Path]::GetFileName($planBundle.bundle) + '|' + ($planBundle.codes -join ','))
 $planMsi = Get-PerplPythonUninstallPlan -Entries $entries -Version '3.13.17' -PackageCache (Join-Path $Work 'nocache')
 Write-Host ('PLAN_MSI=' + $planMsi.method + '|' + ($planMsi.codes -join ','))
+$profile = Join-Path $Work 'profile'
+$profileCache = Join-Path $profile 'Package Cache'
+$null = New-Item -ItemType Directory -Path $profileCache -Force
+$null = Set-Content -Path (Join-Path $profileCache 'python-3.13.17-amd64.exe') -Value 'x'
+$savedLocal = $env:LOCALAPPDATA
+$env:LOCALAPPDATA = $profile
+$planProfile = Get-PerplPythonUninstallPlan -Entries $entries -Version '3.13.17'
+if ($null -eq $savedLocal) { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue } else { $env:LOCALAPPDATA = $savedLocal }
+Write-Host ('PLAN_PROFILE=' + $planProfile.method + '|' + [IO.Path]::GetFileName($planProfile.bundle))
 $global:Calls = New-Object System.Collections.ArrayList
-$runner = { param($f, $a, $w, $t) $null = $global:Calls.Add([string]$a); return @{ exit = 0 } }
+$global:MakeExe = $true
+$global:ExeCode = $exeCode
+$runner = { param($f, $a, $w, $t) $null = $global:Calls.Add([string]$a); if ($global:MakeExe -and ([string]$a).Contains('/fa ' + $global:ExeCode + ' ')) { Set-Content -Path (Join-Path $w 'python.exe') -Value 'x' }; return @{ exit = 0 } }
 $present = Join-Path $Work 'present'
 $null = New-Item -ItemType Directory -Path $present -Force
 $null = Set-Content -Path (Join-Path $present 'python.exe') -Value 'x'
 $absent = Join-Path $Work 'absent'
 $null = New-Item -ItemType Directory -Path $absent -Force
+$fresh = Join-Path $Work 'fresh'
+$null = New-Item -ItemType Directory -Path $fresh -Force
 $global:Calls.Clear()
 $stepsPresent = Invoke-PerplPythonRegistryRemoval -PyDir $present -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache $cache
-Write-Host ('REMOVAL_PRESENT_STEPS=' + (@($stepsPresent).Count) + '|' + ($stepsPresent -join ','))
-Write-Host ('REMOVAL_PRESENT_CALLS=' + (@($global:Calls).Count) + '|' + ($global:Calls -join ' || '))
+Write-Host ('PRESENT=' + (@($stepsPresent).Count) + '|' + (@($global:Calls).Count) + '|' + ($global:Calls -join ' || '))
 $global:Calls.Clear()
+$stepsNoBundle = Invoke-PerplPythonRegistryRemoval -PyDir $present -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache (Join-Path $Work 'nocache')
+Write-Host ('PRESENT_NOBUNDLE=' + (@($stepsNoBundle).Count) + '|' + (@($global:Calls).Count) + '|' + ($global:Calls -join ' || '))
+$global:Calls.Clear()
+$global:MakeExe = $true
 $stepsAbsent = Invoke-PerplPythonRegistryRemoval -PyDir $absent -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache $cache
-Write-Host ('REMOVAL_ABSENT_STEPS=' + (@($stepsAbsent).Count) + '|' + ($stepsAbsent -join ','))
-Write-Host ('REMOVAL_ABSENT_CALLS=' + (@($global:Calls).Count) + '|' + ($global:Calls -join ' || '))
+Write-Host ('ABSENT_STEPS=' + (@($stepsAbsent).Count) + '|' + ($stepsAbsent -join ','))
+Write-Host ('ABSENT_CALLS=' + (@($global:Calls).Count) + '|' + ($global:Calls -join ' || '))
+$global:MakeExe = $false
+$noExe = 'NO-THROW'
+try { $null = Invoke-PerplPythonRegistryRemoval -PyDir $fresh -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache $cache } catch { $noExe = $_.Exception.Message }
+Write-Host ('NO_EXE=' + $noExe)
 $bad = { param($f, $a, $w, $t) throw 'boom from runner' }
 $red = 'NO-THROW'
 try { $null = Invoke-PerplPythonRegistryRemoval -PyDir $absent -Version '3.13.17' -Registrations $entries -Runner $bad -PackageCache $cache } catch { $red = $_.Exception.Message }
 Write-Host ('REMOVAL_RED=' + $red)
-$none = 'NO-THROW'
-try { $null = Invoke-PerplPythonRegistryRemoval -PyDir $absent -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache (Join-Path $Work 'nocache') } catch { $none = $_.Exception.Message }
-Write-Host ('REMOVAL_NOBUNDLE=' + $none)
+$uncoded = @(@{ kind = 'core'; name = 'PythonCore 3.13'; code = ''; install_path = $root })
+$noCodes = 'NO-THROW'
+try { $null = Invoke-PerplPythonRegistryRemoval -PyDir $fresh -Version '3.13.17' -Registrations $uncoded -Runner $runner -PackageCache $cache } catch { $noCodes = $_.Exception.Message }
+Write-Host ('NO_CODES=' + $noCodes)
 $global:Calls.Clear()
 $empty = Invoke-PerplPythonRegistryRemoval -PyDir $absent -Version '3.13.17' -Registrations @() -Runner $runner -PackageCache $cache
 Write-Host ('REMOVAL_EMPTY=' + (@($empty).Count) + '|CALLS=' + (@($global:Calls).Count))
 $global:Calls.Clear()
-$cleared = Clear-PerplPythonRegistryLeftover -PyDir $absent -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache $cache
+$global:MakeExe = $true
+$cleared = Clear-PerplPythonRegistryLeftover -PyDir $fresh -Version '3.13.17' -Registrations $entries -Runner $runner -PackageCache $cache
 Write-Host ('CLEAR_RESULT=' + $cleared + '|CALLS=' + (@($global:Calls).Count))
 Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
 """
@@ -3666,30 +3711,47 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
         self.assertIn('ARGS=/quiet InstallAllUsers=1 TargetDir="', out, out)
         self.assertIn("Include_test=0 Include_launcher=0 PrependPath=0", out, out)
 
+    def test_repair_order_is_core_then_exe(self):
+        out = self._run()
+        self.assertIn("ORDER={A785CE7C-0000-0000-0000-000000000001},{7E8C62E5-0000-0000-0000-000000000002},{0F113663-0000-0000-0000-000000000007}",
+                      out, "порядок ремонта не core, не exe или сбит: " + out)
+
     def test_plan_prefers_its_own_version_bundle_and_falls_back_to_msiexec(self):
         out = self._run()
-        self.assertIn("PLAN_BUNDLE=bundle|python-3.13.17-amd64.exe|{11111111-1111-1111-1111-111111111111}", out,
-                      "выбран не бандл своей версии: " + out)
-        self.assertIn("PLAN_MSI=msiexec|{11111111-1111-1111-1111-111111111111}", out, out)
+        self.assertIn("PLAN_BUNDLE=bundle|python-3.13.17-amd64.exe|", out, "выбран не бандл своей версии: " + out)
+        self.assertIn("PLAN_MSI=msiexec|", out, out)
+
+    def test_plan_finds_the_bundle_in_the_profile_cache(self):
+        out = self._run()
+        self.assertIn("PLAN_PROFILE=bundle|python-3.13.17-amd64.exe", out,
+                      "бандл не найден в кэше профиля: " + out)
 
     def test_files_present_means_plain_uninstall(self):
         out = self._run()
-        self.assertIn("REMOVAL_PRESENT_STEPS=1|bundle=", out, "при живых файлах лишние шаги: " + out)
-        self.assertIn("REMOVAL_PRESENT_CALLS=1|/uninstall /quiet", out, out)
+        self.assertIn("PRESENT=1|1|/uninstall /quiet", out, "при живых файлах лишние шаги: " + out)
 
-    def test_missing_files_restore_then_uninstall(self):
+    def test_files_present_without_bundle_removes_by_product_codes(self):
         out = self._run()
-        self.assertIn("REMOVAL_ABSENT_STEPS=2|restore=", out, "нет восстановления перед снятием: " + out)
-        self.assertIn("/uninstall /quiet", out, out)
-        self.assertIn("REMOVAL_ABSENT_CALLS=2|/quiet InstallAllUsers=1 TargetDir=", out,
-                      "первым вызовом должно идти восстановление теми же ключами: " + out)
+        self.assertIn("PRESENT_NOBUNDLE=3|3|/x {A785CE7C-0000-0000-0000-000000000001} /quiet /norestart", out,
+                      "без бандла снятие по кодам не пошло: " + out)
 
-    def test_failed_uninstall_is_red_and_no_bundle_case_refuses(self):
+    def test_missing_files_are_repaired_core_then_exe_before_uninstall(self):
         out = self._run()
-        self.assertIn("REMOVAL_RED=boom from runner", out, "неуспех деинсталляции проглочен: " + out)
-        self.assertIn("REMOVAL_NOBUNDLE=", out, out)
-        self.assertNotIn("REMOVAL_NOBUNDLE=NO-THROW", out, "регистрация без файлов и без бандла прошла молча: " + out)
-        self.assertIn("Package Cache", out, out)
+        self.assertIn("ABSENT_STEPS=4|repair={A785CE7C-0000-0000-0000-000000000001},", out,
+                      "ремонт идёт не по кодам продуктов: " + out)
+        self.assertIn("ABSENT_CALLS=4|/fa {A785CE7C-0000-0000-0000-000000000001} /qn || /fa {7E8C62E5-0000-0000-0000-000000000002} /qn || /fa {0F113663-0000-0000-0000-000000000007} /qn || /uninstall /quiet",
+                      out, "ремонт идёт не в порядке core, exe, остальные или бандл не последний: " + out)
+
+    def test_missing_files_without_a_repaired_python_exe_are_red(self):
+        out = self._run()
+        self.assertNotIn("NO_EXE=NO-THROW", out, "после ремонта без python.exe снятие прошло молча: " + out)
+        self.assertIn("python.exe не появился", out, "нет красного с причиной после ремонта: " + out)
+
+    def test_failed_repair_is_red_and_uncoded_registration_refuses(self):
+        out = self._run()
+        self.assertIn("REMOVAL_RED=boom from runner", out, "неуспех ремонта проглочен: " + out)
+        self.assertNotIn("NO_CODES=NO-THROW", out, "регистрация без кодов продуктов прошла молча: " + out)
+        self.assertIn("кодов продуктов", out, out)
 
     def test_nothing_to_remove_is_not_an_error(self):
         out = self._run()
@@ -3697,6 +3759,6 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
 
     def test_preinstall_cleanup_logs_the_case(self):
         out = self._run()
-        self.assertIn("CLEAR_RESULT=True|CALLS=2", out, "остаток не снят или снят не тем путём: " + out)
+        self.assertIn("CLEAR_RESULT=True|CALLS=4", out, "остаток не снят или снят не тем путём: " + out)
         self.assertIn("CLEAR_JOURNAL=info|python.registry-leftover|registration-without-python-exe|bundle", out,
                       "случай остатка не записан отдельной строкой с причиной: " + out)
