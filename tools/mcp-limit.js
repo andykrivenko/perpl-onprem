@@ -106,7 +106,7 @@ function keyOf(req) {
 }
 
 const DED = new Map();
-let DED_CFG = null, DED_CFG_TS = 0;;function dedCfg() { const nw = Date.now(); if (DED_CFG && nw - DED_CFG_TS < 5000) { return DED_CFG; } const b = readJson(CFG.params) || {}; const g = (b && b.limitguard) || {}; DED_CFG = { ttl: (typeof g.dedupe_ttl_ms === 'number' && g.dedupe_ttl_ms > 0) ? g.dedupe_ttl_ms : 300000, cap: (typeof g.dedupe_cap === 'number' && g.dedupe_cap > 0) ? g.dedupe_cap : 400 }; DED_CFG_TS = nw; return DED_CFG; }
+let DED_CFG = null, DED_CFG_TS = 0;;function dedCfg() { const nw = Date.now(); if (DED_CFG && nw - DED_CFG_TS < 5000) { return DED_CFG; } const b = readJson(CFG.params) || {}; const g = (b && b.limitguard) || {}; DED_CFG = { ttl: (typeof g.dedupe_ttl_ms === 'number' && g.dedupe_ttl_ms > 0) ? g.dedupe_ttl_ms : 5000, cap: (typeof g.dedupe_cap === 'number' && g.dedupe_cap > 0) ? g.dedupe_cap : 400 }; DED_CFG_TS = nw; return DED_CFG; }
 function sbReadJson(p, d) {
   try { if (!fs.existsSync(p)) { return d; } return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return d; }
 }
@@ -180,7 +180,14 @@ function sbDedupe(req, bodyA, toolA, tokA) {
     const aA = (j && j.params && j.params.arguments) ? j.params.arguments : null;
     if (!aA) { return; }
     const fp = tokA ? tokenFp(tokA) : 'anon';
-    const key = crypto.createHash('sha256').update(fp + '|' + toolA + '|' + JSON.stringify(aA)).digest('hex').slice(0, 24);
+    // The jsonrpc id of the transmission is part of the key: a retry of the same
+    // transmission still collides and is caught, while a new call with the same
+    // arguments (another session, another retry with a fresh id) gets its own key.
+    // Without the id every consumer of one connector token sends an identical key,
+    // so a long call in flight answered the second caller with 409 and the same
+    // request within dedupe_ttl_ms received a stale cached answer.
+    const idA = (j && j.id !== undefined && j.id !== null) ? String(j.id) : '';
+    const key = crypto.createHash('sha256').update(fp + '|' + toolA + '|' + idA + '|' + JSON.stringify(aA)).digest('hex').slice(0, 24);
     const now = Date.now();
     if (DED.size > dedCfg().cap) {
       const ks = Array.from(DED.keys());
