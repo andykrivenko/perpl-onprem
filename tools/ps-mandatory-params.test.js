@@ -14,18 +14,22 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 
-// Static scan: every Join-Path call in every .ps1 and .psm1 must carry both Path and
-// ChildPath, either as named parameters or as two positional arguments. PowerShell
-// itself is asked to parse the files, so the check sees real commands, not text.
+// Static scan: every Join-Path call in every tracked .ps1 and .psm1 must carry both
+// Path and ChildPath, either as named parameters or as two positional arguments.
+// PowerShell itself parses the files, so the check sees real commands, not text.
+// The list of files comes from git: walking the whole work tree costs minutes on a
+// Windows runner and would dive into .git as well.
 const SCAN = `
 $ErrorActionPreference = 'Stop'
-$root = $args[0]
-$files = Get-ChildItem -LiteralPath $root -Recurse -File -Include *.ps1,*.psm1 |
-    Where-Object { $_.FullName -notmatch '[\\\\/]\\.git[\\\\/]|[\\\\/]node_modules[\\\\/]|[\\\\/]__pycache__[\\\\/]' }
+$listPath = $args[0]
+$root = $args[1]
+$files = @([System.IO.File]::ReadAllLines($listPath) | Where-Object { $_.Trim().Length -gt 0 })
 $violations = @()
-foreach ($f in $files) {
+foreach ($rel in $files) {
+    $full = [System.IO.Path]::Combine($root, ($rel -replace '/', [System.IO.Path]::DirectorySeparatorChar))
+    if (-not (Test-Path -LiteralPath $full)) { continue }
     $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$tokens, [ref]$errors)
     $cmds = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Join-Path' }, $true)
     foreach ($c in $cmds) {
         $positional = 0
@@ -37,16 +41,15 @@ foreach ($f in $files) {
         }
         $child = @($named | Where-Object { $_ -like 'Child*' }).Count -gt 0
         if ((-not $child) -and $positional -lt 2) {
-            $rel = $f.FullName.Substring($root.Length).TrimStart('\\', '/')
             $violations += [pscustomobject]@{
-                file = $rel.Replace('\\', '/')
+                file = $rel
                 line = $c.Extent.StartLineNumber
                 text = $c.Extent.Text
             }
         }
     }
 }
-[pscustomobject]@{ scanned = @($files).Count; violations = @($violations) } | ConvertTo-Json -Depth 5 -Compress
+[pscustomobject]@{ scanned = $files.Count; violations = @($violations) } | ConvertTo-Json -Depth 5 -Compress
 `;
 
 // Behaviour probe: the broken line and its fixed twin, each run under -NonInteractive
@@ -95,13 +98,19 @@ function runScript(text, timeoutMs) {
 }
 
 test('every Join-Path in the PowerShell sources carries Path and ChildPath', () => {
+  const listed = spawnSync('git', ['-C', ROOT, 'ls-files', '*.ps1', '*.psm1'], { encoding: 'utf8' });
+  assert.strictEqual(listed.status, 0, 'перечень исходников получен из git: ' + clean(listed.stderr).slice(0, 200));
+  const files = listed.stdout.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  assert.ok(files.length > 50, 'исходников PowerShell в перечне: ' + files.length);
   const dir = tmpDir('ps-scan-');
   const script = path.join(dir, 'scan.ps1');
+  const listPath = path.join(dir, 'files.txt');
   fs.writeFileSync(script, SCAN, 'utf8');
-  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-File', script, ROOT], { encoding: 'utf8', timeout: 120000 });
-  assert.strictEqual(r.status, 0, 'разбор исходников завершился без отказа: ' + (r.stderr || '').slice(0, 400));
+  fs.writeFileSync(listPath, files.join('\n') + '\n', 'utf8');
+  const r = spawnSync(PS, ['-NoProfile', '-NonInteractive', '-File', script, listPath, ROOT], { encoding: 'utf8', timeout: 180000 });
+  assert.strictEqual(r.status, 0, 'разбор исходников завершился без отказа: ' + clean(r.stderr).slice(0, 300));
   const result = JSON.parse(r.stdout.trim());
-  assert.ok(result.scanned > 50, 'просмотрено файлов PowerShell: ' + result.scanned);
+  assert.strictEqual(result.scanned, files.length, 'разобраны все файлы перечня');
   const bad = (result.violations || []).map((v) => v.file + ':' + v.line + ' ' + v.text);
   assert.deepStrictEqual(bad, [], 'у вызова Join-Path не хватает обязательного ChildPath: ' + bad.join(' | '));
 });
@@ -114,7 +123,7 @@ test('a missing mandatory parameter refuses fast under -NonInteractive instead o
   assert.match(refusal, /missing mandatory parameters: ChildPath/i, 'отказ называет недостающий параметр: ' + refusal.slice(0, 300));
   assert.match(broken.stdout, /GOT:\s*$/m, 'путь не собран, потому что вызов отказал');
   const fixed = runScript(FIXED, 20000);
-  assert.strictEqual(fixed.status, 0, 'исправленная строка выполняется без отказа: ' + fixed.stderr.slice(0, 300));
+  assert.strictEqual(fixed.status, 0, 'исправленная строка выполняется без отказа: ' + clean(fixed.stderr).slice(0, 300));
   assert.match(fixed.stdout, /releases[\\/]installer/, 'исправленная строка собирает путь целиком: ' + fixed.stdout.trim());
 });
 
