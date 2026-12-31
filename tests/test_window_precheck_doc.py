@@ -349,6 +349,57 @@ def test_the_account_probe_block_is_pure_ascii() -> None:
     block.encode("ascii")
 
 
+def matrix_rows(section: str) -> dict:
+    """Строки матрицы проб: ячейки, где 0 проба, 1 программа, 2 учётка, 3 redirect, 4 станция, 5 исход."""
+    rows = {}
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) != 6:
+            continue
+        name = cells[0]
+        if not name or set(name) <= {"-", " "} or name == "Проба":
+            continue
+        rows[name] = cells
+    return rows
+
+
+def assert_probe_subjects(section: str) -> None:
+    """Предмет каждой пробы проверяется по её собственной строке, а не по тексту раздела."""
+    rows = matrix_rows(section)
+    expected = {"A", "B", "E1", "E2.1", "E2.2", "E2.3", "E3"}
+    assert set(rows) == expected, (
+        "матрица обязана содержать ровно семь строк проб, найдено: " + ", ".join(sorted(rows))
+    )
+    assert "perpl_probe" in rows["A"][2], "в строке A потерян предмет: учётка perpl_probe"
+    assert rows["A"][3] == "да", "в строке A потерян предмет: redirect да"
+    assert "LoadUserProfile" in rows["B"][4], (
+        "в строке B потерян предмет: LoadUserProfile и созданный профиль"
+    )
+    assert "администратор" in rows["E1"][2], (
+        "в строке E1 потерян предмет: свежий локальный администратор"
+    )
+    assert "System32" in rows["E1"][1], "в строке E1 потерян предмет: cmd.exe из System32"
+    assert "267011" in rows["E2.1"][5] or "0x80070569" in rows["E2.1"][5], (
+        "в строке E2.1 потерян предмет: код 267011 и причина 0x80070569"
+    )
+    assert "S4U" in rows["E2.2"][4], "в строке E2.2 потерян предмет: S4U-регистрация"
+    assert rows["E2.3"][3] == "нет", "в строке E2.3 потерян предмет: redirect нет"
+    assert "вывод файлом" in rows["E2.3"][1], (
+        "в строке E2.3 потерян предмет: вывод файлом через обёртку cmd"
+    )
+    assert "Register-ScheduledTask" in rows["E2.3"][2], (
+        "в строке E2.3 потерян предмет: пароль в Register-ScheduledTask"
+    )
+    assert "SeBatchLogonRight" in rows["E2.3"][4], (
+        "в строке E2.3 потерян предмет: право SeBatchLogonRight"
+    )
+    assert "Service-0x0-2b648b7$" in rows["E3"][4], (
+        "в строке E3 потерян предмет: станция Service-0x0-2b648b7$"
+    )
+
+
 def test_the_defect_matrix_names_every_probe_with_its_subject() -> None:
     section = section_between("### 2.8 ", "## 3. Общие правила окна")
     header = "| Проба | Программа | Учётка | Redirect | Станция и контекст запуска | Исход |"
@@ -377,6 +428,7 @@ def test_the_defect_matrix_names_every_probe_with_its_subject() -> None:
     assert "python.exe" in section and "perpl_svc" in section, (
         "предмет приёмки назван явно: python из окружения Prefect под perpl_svc"
     )
+    assert_probe_subjects(section)
 
 
 def test_the_precheck_is_named_an_appendix_script() -> None:
