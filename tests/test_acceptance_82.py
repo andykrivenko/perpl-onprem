@@ -157,7 +157,11 @@ class TestKeyProbeRun(unittest.TestCase):
     def test_probe_runs_under_service_account(self):
         text = module_text()
         self.assertIn("-UserName 'perpl_svc'", text)
-        self.assertIn("$psi.UserName = $UserName", text)
+        # Запуск с учётными данными из session 0 падает 0xC0000142 STATUS_DLL_INIT_FAILED
+        # у любой учётки (живой прогон FOK 31.12.2026), поэтому процесс идёт разовым
+        # заданием планировщика от той же учётки с её паролем.
+        self.assertIn("Register-ScheduledTask -TaskName $taskName -Action $action -User $UserName -Password $plain", text)
+        self.assertNotIn("$psi.UserName = $UserName", text, "запуск с учётными данными из session 0 не работает")
 
     def test_probe_python_comes_from_prefect_venv(self):
         text = module_text()
@@ -171,6 +175,60 @@ class TestKeyProbeRun(unittest.TestCase):
         owner = text.index("owner_vault_login_absent")
         failed = text.index("probe_failed:")
         self.assertLess(failed, owner, "поломка проверяется до отсутствия входа владельца")
+
+
+
+class TestKeyProbeScheduledTask(unittest.TestCase):
+    """Запуск пробы разовым заданием планировщика (живой дефект FOK 31.12.2026).
+
+    Запуск с учётными данными из задания планировщика в session 0 падает
+    0xC0000142 STATUS_DLL_INIT_FAILED у любой учётки, включая администратора.
+    Рабочий механизм, сверенный живым прогоном: разовое задание от целевой учётки
+    с паролем плюс право SeBatchLogonRight; без права планировщик отказывает
+    0x80070569 до старта задания.
+    """
+
+    def block(self) -> str:
+        text = module_text()
+        self.assertIn("function Invoke-Perpl82AsAccount {", text)
+        return text.split("function Invoke-Perpl82AsAccount {", 1)[1].split("# --- Цели окна ---", 1)[0]
+
+    def test_run_is_a_scheduled_task_with_the_account_password(self):
+        b = self.block()
+        self.assertIn("Register-ScheduledTask -TaskName $taskName -Action $action -User $UserName -Password $plain", b)
+        self.assertNotIn("$psi.UserName", b, "запуск от учётки через StartInfo в session 0 не работает")
+        self.assertNotIn("ProcessStartInfo", b)
+
+    def test_batch_logon_right_is_checked_before_the_task(self):
+        b = self.block()
+        self.assertIn("if (-not (Test-Perpl82BatchLogonRight -Sid $sid)) {", b)
+        self.assertIn("provisioning fault", b)
+        self.assertLess(b.index("Test-Perpl82BatchLogonRight -Sid $sid"), b.index("Register-ScheduledTask"),
+                        "право проверяется до создания задания")
+
+    def test_right_check_reads_the_policy_without_changing_it(self):
+        text = module_text()
+        helper = text.split("function Test-Perpl82BatchLogonRight {", 1)[1].split("# Запуск процесса от служебной учётки", 1)[0]
+        self.assertIn("/export /cfg", helper)
+        self.assertIn("SeBatchLogonRight", helper)
+        self.assertNotIn("/configure", helper, "проверка права политику не меняет")
+
+    def test_password_never_goes_to_the_command_line(self):
+        b = self.block()
+        runner = b.split("$runnerText = @(", 1)[1].split("Set-Content -Path $runner", 1)[0]
+        self.assertNotIn("$plain", runner, "пароль не попадает в командный файл")
+        self.assertNotIn("$Password", runner)
+        self.assertIn("$cred.GetNetworkCredential().Password", b)
+
+    def test_timeout_stops_the_task_and_keeps_the_shape(self):
+        b = self.block()
+        self.assertIn("Stop-ScheduledTask -TaskName $taskName", b)
+        self.assertIn("return @{ code = $code; stdout = $stdout; stderr = $stderr; timeout = $timeout }", b)
+
+    def test_task_and_temp_files_are_removed(self):
+        b = self.block()
+        self.assertIn("Unregister-ScheduledTask -TaskName $taskName -Confirm:$false", b)
+        self.assertIn("Remove-Item -Path $work -Recurse -Force", b)
 
 
 class TestConfigTargets(unittest.TestCase):
