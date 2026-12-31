@@ -1894,7 +1894,7 @@ class TestUninstallCleanlinessLive(unittest.TestCase):
     командлетов нет, без подмен скрипт до проверки чистоты не доходит.
     """
 
-    HARNESS = """param([string]$Script,[string]$Root,[string]$JournalDir,[switch]$NoRemove,[switch]$ServiceLeft,[switch]$AccountLeft,[switch]$ForceAccounts)
+    HARNESS = """param([string]$Script,[string]$Root,[string]$JournalDir,[switch]$NoRemove,[switch]$ServiceLeft,[switch]$AccountLeft,[switch]$ForceAccounts,[switch]$WithTasks)
 function global:Get-Service { param([string]$Name, $ErrorAction)
     if ($ServiceLeft) { return [pscustomobject]@{ Name = $(if ($Name) { $Name } else { 'perpl-engine' }); Status = 'Stopped' } }
     return $(if ($Name) { $null } else { @() }) }
@@ -1902,6 +1902,17 @@ function global:Get-LocalUser { param([string]$Name, $ErrorAction)
     if ($AccountLeft -and $Name) { return [pscustomobject]@{ Name = $Name } }
     return $null }
 function global:Remove-LocalUser { param([string]$Name) }
+$global:Removed = @()
+$global:FakeTasks = @()
+if ($WithTasks) { $global:FakeTasks = @('PerplInitdb', 'perpl-window-restore', 'perpl-window-tunnel', 'perpl-tunnel-mgmt-temp') }
+function global:Get-ScheduledTask { param([string]$TaskName, $ErrorAction)
+    if (-not $WithTasks) { return $null }
+    if ($TaskName.Contains('*')) { return @($global:FakeTasks | Where-Object { $_ -like $TaskName } | ForEach-Object { [pscustomobject]@{ TaskName = $_ } }) }
+    if ($global:FakeTasks -contains $TaskName) { return [pscustomobject]@{ TaskName = $TaskName } }
+    return $null }
+function global:Unregister-ScheduledTask { param([string]$TaskName, [switch]$Confirm, $ErrorAction)
+    $global:Removed += $TaskName
+    $global:FakeTasks = @($global:FakeTasks | Where-Object { $_ -ne $TaskName }) }
 $global:RemoveCalls = 0
 if ($NoRemove) { function global:Remove-Item { param($Path, [switch]$Recurse, [switch]$Force, $ErrorAction) $global:RemoveCalls++ } }
 $p = @{ Root = $Root; JournalDir = $JournalDir }
@@ -1909,6 +1920,8 @@ if ($ForceAccounts) { $p['ForceAccounts'] = $true }
 $out = & $Script @p *>&1
 $out | ForEach-Object { $_.ToString() }
 "REMOVECALLS=$global:RemoveCalls"
+"TASKS_REMOVED=$($global:Removed -join ',')"
+"TASKS_LEFT=$($global:FakeTasks -join ',')"
 "EXIT=$LASTEXITCODE"
 """
 
@@ -1968,6 +1981,28 @@ $out | ForEach-Object { $_.ToString() }
         self.assertIn("EXIT=2", out, out)
         self.assertIn("учётки остались: perpl_eng, perpl_svc, pplx_svc", out)
         self.assertIn("accounts_left=3", out)
+
+    def test_only_installer_task_is_unregistered(self):
+        # Блокер 2 P4E (31.12.2026): маска 'Perpl*' снимала задачи окна
+        # (perpl-window-restore, perpl-window-tunnel и остальные) и резерв
+        # владельца perpl-tunnel-mgmt-temp, то есть страховку канала — ровно в
+        # тот момент, когда канал снимают и она нужна.
+        out, _ = self.run_uninstall(WithTasks=True)
+        self.assertIn("EXIT=0", out, out)
+        self.assertIn("TASKS_REMOVED=PerplInitdb", out)
+        left = out.split("TASKS_LEFT=")[1].split("\n")[0]
+        for name in ("perpl-window-restore", "perpl-window-tunnel", "perpl-tunnel-mgmt-temp"):
+            self.assertIn(name, left)
+        # Задача окна остатком установки не считается: иначе снятие вечно
+        # отвечает кодом 2 на чужой страховке.
+        self.assertIn("tasks_left=0", out)
+
+    def test_task_removal_uses_the_exact_name_not_the_mask(self):
+        t = UNINSTALL.read_text(encoding="utf-8-sig")
+        self.assertIn("$installerTasks = @('PerplInitdb')", t)
+        self.assertNotIn("Get-ScheduledTask -TaskName 'Perpl*'", t)
+        # Снятие и проверка остатков считают по одному и тому же списку.
+        self.assertEqual(t.count("foreach ($tn in $installerTasks)"), 2)
 
 
 class TestBootstrapExitCode(unittest.TestCase):
@@ -2977,3 +3012,100 @@ Remove-Item $root -Recurse -Force
         self.assertIn("FREE=no-throw", out)
         self.assertIn("NOMAP=" + refusal, out)
         self.assertNotIn("cannot be found", out)
+
+    def test_port_owner_climbs_without_four_level_limit(self):
+        # Блокер 1 P4E (31.12.2026): подъём «до четырёх уровней» не находил
+        # службу, когда слушающий процесс пятый или седьмой в цепочке. Живой
+        # замер на laptop_2: 8100 — пятая ступень, 4200 — седьмая, 4096 —
+        # шестая, и свои порты считались чужими (exit 2 на повторе).
+        t = self.COMMON.read_text(encoding="utf-8-sig")
+        self.assertNotIn("$i -lt 4", t)
+        self.assertIn("$i -lt 16", t)
+        self.assertIn("if ($visited.Contains($procId)) { break }", t)
+        self.assertIn("$visited.Add($procId)", t)
+        self.assertIn("if ([datetime]$parentCreated -gt [datetime]$childCreated) { break }", t)
+
+    def test_port_owner_long_chains_live(self):
+        out = self._run_probe(self.PROBE_PORT_CHAIN)
+        # Своя служба на пятой и на седьмой ступени цепочки узнаётся, и порт не
+        # считается занятым: до правки подъём обрывался на четырёх уровнях.
+        self.assertIn("CHAIN5=no-throw", out)
+        self.assertIn("CHAIN7=no-throw", out)
+        # Чужая цепочка без службы, переиспользованный номер процесса и петля
+        # родительских ссылок остаются отказом: подъём не выдумывает службу и не
+        # зацикливается.
+        self.assertIn("FOREIGN=throw:", out)
+        self.assertIn("REUSED=throw:", out)
+        self.assertIn("CYCLE=throw:", out)
+
+    PROBE_PORT_CHAIN = r"""# probe: подъём по родителям до службы на длинной цепочке
+$ErrorActionPreference = 'Stop'
+Import-Module '__COMMON__' -Force
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ('pc-' + [guid]::NewGuid().ToString('N'))
+$jd = Join-Path $root 'state'
+New-Item -ItemType Directory -Path $jd -Force | Out-Null
+Initialize-PerplInstaller -Root $root -JournalDir $jd
+$nl = [string][char]10
+[System.IO.File]::WriteAllText((Join-Path $jd 'install-journal.jsonl'), ('{"ts":"t","event":"ok","step":"bridge","data":{}}' + $nl + '{"ts":"t","event":"ok","step":"prefect","data":{}}' + $nl))
+function global:Get-NetTCPConnection {
+    param([int]$LocalPort, [string]$State)
+    return [pscustomobject]@{ LocalPort = $LocalPort; State = $State; OwningProcess = [int]$global:LEAF }
+}
+function global:Get-CimInstance {
+    param([string]$ClassName, [string]$Filter)
+    $num = [int]($Filter -replace '[^0-9]', '')
+    if ($ClassName -eq 'Win32_Service') {
+        if ($global:MOCK_SVC.ContainsKey($num)) { return [pscustomobject]@{ Name = [string]$global:MOCK_SVC[$num]; ProcessId = $num } }
+        return $null
+    }
+    if ($ClassName -eq 'Win32_Process') {
+        if ($global:MOCK_PROC.ContainsKey($num)) {
+            $n = $global:MOCK_PROC[$num]
+            return [pscustomobject]@{ ProcessId = $num; ParentProcessId = [int]$n.parent; CreationDate = [datetime]$n.created }
+        }
+        return $null
+    }
+    return $null
+}
+$global:MOCK_SVC = @{}
+$global:MOCK_PROC = @{}
+# Цепочка 5 уровней: 105 -> 104 -> 103 -> 102 -> 101(служба perpl-bridge).
+for ($k = 0; $k -lt 5; $k++) {
+    $p = 101 + $k
+    $parent = $(if ($k -eq 0) { 0 } else { $p - 1 })
+    $global:MOCK_PROC[$p] = @{ parent = $parent; created = ('2026-12-31T10:0' + $k + ':00') }
+}
+$global:MOCK_SVC[101] = 'perpl-bridge'
+# Цепочка 7 уровней: 207 -> ... -> 201(служба perpl-prefect).
+for ($k = 0; $k -lt 7; $k++) {
+    $p = 201 + $k
+    $parent = $(if ($k -eq 0) { 0 } else { $p - 1 })
+    $global:MOCK_PROC[$p] = @{ parent = $parent; created = ('2026-12-31T09:0' + $k + ':00') }
+}
+$global:MOCK_SVC[201] = 'perpl-prefect'
+# Чужая цепочка 5 уровней без службы.
+for ($k = 0; $k -lt 5; $k++) {
+    $p = 401 + $k
+    $parent = $(if ($k -eq 0) { 0 } else { $p - 1 })
+    $global:MOCK_PROC[$p] = @{ parent = $parent; created = ('2026-12-31T08:0' + $k + ':00') }
+}
+# Номер процесса переиспользован: родитель 504 создан позже ребёнка 505.
+$global:MOCK_PROC[505] = @{ parent = 504; created = '2026-12-31T12:00:00' }
+$global:MOCK_PROC[504] = @{ parent = 503; created = '2026-12-31T13:00:00' }
+$global:MOCK_SVC[503] = 'perpl-bridge'
+# Петля родительских ссылок: 601 -> 602 -> 601.
+$global:MOCK_PROC[601] = @{ parent = 602; created = '2026-12-31T14:00:00' }
+$global:MOCK_PROC[602] = @{ parent = 601; created = '2026-12-31T13:59:00' }
+$map = Get-PerplServiceStepMap
+$global:LEAF = 105
+try { Assert-PerplPortFree -Port 8100 -What 'chain5' -OwnServices $map; Write-Output 'CHAIN5=no-throw' } catch { Write-Output ('CHAIN5=throw:' + $_.Exception.Message) }
+$global:LEAF = 207
+try { Assert-PerplPortFree -Port 4200 -What 'chain7' -OwnServices $map; Write-Output 'CHAIN7=no-throw' } catch { Write-Output ('CHAIN7=throw:' + $_.Exception.Message) }
+$global:LEAF = 405
+try { Assert-PerplPortFree -Port 8100 -What 'foreign' -OwnServices $map; Write-Output 'FOREIGN=no-throw' } catch { Write-Output ('FOREIGN=throw:' + $_.Exception.Message) }
+$global:LEAF = 505
+try { Assert-PerplPortFree -Port 8100 -What 'reused' -OwnServices $map; Write-Output 'REUSED=no-throw' } catch { Write-Output ('REUSED=throw:' + $_.Exception.Message) }
+$global:LEAF = 601
+try { Assert-PerplPortFree -Port 8100 -What 'cycle' -OwnServices $map; Write-Output 'CYCLE=no-throw' } catch { Write-Output ('CYCLE=throw:' + $_.Exception.Message) }
+Remove-Item $root -Recurse -Force
+"""

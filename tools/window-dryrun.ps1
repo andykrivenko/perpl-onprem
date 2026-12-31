@@ -6,7 +6,9 @@
 # rewrites the node paths C:\ngrok-window and C:\Perpl_onprem into a sandbox under
 # %TEMP%, writes the scripts there and runs them while every external dependency is
 # replaced by a stub defined in this process: Get-CimInstance, Invoke-WebRequest,
-# Start-Process, Stop-Process, Get-Service, Stop-Service, Start-Service, Start-Sleep.
+# Start-Process, Stop-Process, Get-Service, Stop-Service, Start-Service, Start-Sleep, and
+# taskkill, which is an alias of a stub here: the process ids of the dry run are invented
+# numbers, so the real taskkill must never receive them.
 # No installer, no uninstall, no nssm, no ngrok and no service is started: the real
 # programs are never called, only the control flow of the scripts is checked.
 #
@@ -81,6 +83,11 @@ function Convert-ToSandbox([string]$Text) {
 # Stubs of the external world. The scripts and the library call these names, and a
 # function wins over a cmdlet, so the real host is never touched.
 $global:fakeProcs = @()
+# The world of processes for the service tree case: id, parent, name and path of every fake
+# process, the process id of the tunnel service, and every tree kill as it was asked for.
+$global:dryProcs = @()
+$global:drySvcPid = 0
+$global:dryKills = @()
 # The failure modes of the scenarios below are switched by these flags. A script started by name runs
 # in its own scope, so a stub redefined on the fly does not reach it; a flag in the global scope does,
 # and every case sets its flag back to the normal value at its end.
@@ -92,6 +99,18 @@ $null = New-Item -ItemType File -Path (Join-Path $global:dryMgmt 'ngrok.exe') -F
 
 function Get-CimInstance {
     param([string]$ClassName, [string]$Filter)
+    # Empty by default, as before: a node with no process to show. The service tree case fills the
+    # lists below, so the tree of a service and its child is walked for real.
+    if ($ClassName -eq 'Win32_Service') {
+        if ($global:drySvcPid -le 0) { return @() }
+        if ($Filter -notlike '*perpl-ngrok-fok*') { return @() }
+        return @([pscustomobject]@{ Name = 'perpl-ngrok-fok'; ProcessId = $global:drySvcPid })
+    }
+    if ($ClassName -eq 'Win32_Process') {
+        return @($global:dryProcs | ForEach-Object {
+            [pscustomobject]@{ ProcessId = $_.Id; ParentProcessId = $_.Parent; Name = $_.Name; ExecutablePath = $_.Path }
+        })
+    }
     return @()
 }
 
@@ -130,6 +149,34 @@ function Stop-Process {
     [CmdletBinding()]
     param([int]$Id, [switch]$Force)
 }
+
+# The tree kill of a service. An alias wins over a function and over an executable of the same
+# name, so this fake runs and no process of this machine is touched. It records the call and
+# removes the killed process and, with /T, its children from the fake list: the script that
+# checks afterwards sees what the real taskkill would have left.
+function Invoke-DryTaskkill {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arg)
+    $global:dryKills += ($Arg -join ' ')
+    $killed = 0
+    for ($i = 0; $i -lt $Arg.Count; $i++) {
+        if ($Arg[$i] -eq '/PID' -and ($i + 1) -lt $Arg.Count) { $killed = [int]$Arg[$i + 1] }
+    }
+    if ($killed -le 0) { return 'ERROR: no process id' }
+    $drop = @($killed)
+    if ($Arg -contains '/T') {
+        $more = $true
+        while ($more) {
+            $more = $false
+            foreach ($p in $global:dryProcs) {
+                if (($drop -notcontains $p.Id) -and ($drop -contains $p.Parent)) { $drop += $p.Id; $more = $true }
+            }
+        }
+    }
+    $global:dryProcs = @($global:dryProcs | Where-Object { $drop -notcontains $_.Id })
+    if ($global:drySvcPid -eq $killed) { $global:drySvcPid = 0 }
+    return ('SUCCESS: The process with PID ' + $killed + ' has been terminated.')
+}
+Set-Alias -Name taskkill -Value Invoke-DryTaskkill
 
 function Get-Service {
     [CmdletBinding()]
@@ -332,10 +379,34 @@ $okFail = $threw -and ($message -like '*previous agent returned*')
 Write-Case 'move-previous-agent-return' ($okBack -and $okFail) ('return line ' + $okBack + ', move failure ' + $okFail + ': ' + $message)
 $global:dryApiMode = 'ok'
 
+# 11. The restore script: the tunnel service does not stop and its agent child is alive, so the tree
+#     kill must take the wrapper together with the child that holds the address, and the repair must
+#     go on. Finding P4E of window 1.5.24, blocker 3: the old code killed the wrapper alone and left
+#     the child alive, so the case said nothing about the address.
+$global:dryApiMode = 'dead'
+$global:drySvcPid = 5001
+$global:dryKills = @()
+$global:dryProcs = @(
+    @{ Id = 5001; Parent = 1; Name = 'nssm.exe'; Path = 'C:\Perpl_onprem\bin\nssm.exe' },
+    @{ Id = 5002; Parent = 5001; Name = 'ngrok.exe'; Path = (Join-Path $global:dryPerpl 'ngrok\ngrok.exe') }
+)
+$before = Get-Journal $journal
+try { & $restore } catch { }
+$fresh = (Get-Journal $journal).Substring($before.Length)
+$okTree = $fresh.Contains('killing its process tree 5001 of 2 processes')
+$okKill = (@($global:dryKills) -join ';') -like '*/PID 5001 /T /F*'
+$okChildGone = -not $fresh.Contains('was killed after the tree kill missed it')
+$okNotHeld = -not $fresh.Contains('is still running, the address stays held by it')
+$okGoOn = $fresh.Contains('is not stopped, the repair goes on without it')
+Write-Case 'restore-service-tree-kill' ($okTree -and $okKill -and $okChildGone -and $okNotHeld -and $okGoOn) ('tree line ' + $okTree + ', kill ' + $okKill + ', child gone with the tree ' + $okChildGone + ', address not held ' + $okNotHeld + ', go-on line ' + $okGoOn + ', kills: ' + (@($global:dryKills) -join ';'))
+$global:drySvcPid = 0
+$global:dryProcs = @()
+$global:dryApiMode = 'ok'
+
 if (-not $Keep) { Remove-Item -LiteralPath $global:dryRoot -Recurse -Force -ErrorAction SilentlyContinue }
 if ($global:dryFailures -gt 0) {
     Write-Output ('DRYRUN RESULT fail cases=' + $global:dryFailures)
     exit 1
 }
-Write-Output 'DRYRUN RESULT ok cases=10'
+Write-Output 'DRYRUN RESULT ok cases=11'
 exit 0

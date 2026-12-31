@@ -246,11 +246,16 @@ if (-not $KeepAccounts) {
 #    была бы непоследовательной. Решение архитектора 30.12.2026.
 try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } catch { }
 
-# 4а. Задачи планировщика Perpl*: установка регистрирует PerplInitdb, и при
+# 4а. Задачи планировщика, которые ставит установщик: PerplInitdb, и при
 #     жёстком убийстве установки между регистрацией и finally задача переживает
-#     снятие с паролем уже удалённой учётки, а итог звучал «чисто». Снимаются
-#     только задачи с префиксом Perpl: чужие задачи узла не трогаются.
-foreach ($t in @(Get-ScheduledTask -TaskName 'Perpl*' -ErrorAction SilentlyContinue)) {
+#     снятие с паролем уже удалённой учётки, а итог звучал «чисто». Снимается
+#     ровно это имя. Маска 'Perpl*' не годится: под неё попадают задачи окна
+#     (perpl-window-restore, perpl-window-tunnel и остальные) и резерв владельца
+#     perpl-tunnel-mgmt-temp, то есть страховка уничтожалась бы в тот самый
+#     момент, когда канал снимают и она нужна (блокер 2 P4E, 31.12.2026).
+$installerTasks = @('PerplInitdb')
+foreach ($tn in $installerTasks) {
+    $t = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
     if (-not $t) { continue }
     try {
         Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction Stop
@@ -275,8 +280,14 @@ if ($accountsLeft.Count -gt 0) { $problems += ('учётки остались: '
 # она не попадала в проверку, и снятие отвечало «чисто» при живой учётке.
 # Намеренный остаток pplx_svc без -ForceAccounts в problems не идёт: так решено
 # 30.12.2026, иначе код 0 недостижим по построению.
-# Задачи Perpl*, пережившие снятие, — остаток: проверка чистоты их видит.
-$tasksLeft = @(@(Get-ScheduledTask -TaskName 'Perpl*' -ErrorAction SilentlyContinue) | ForEach-Object { $_.TaskName })
+# Задачи установщика, пережившие снятие, — остаток: проверка чистоты их видит.
+# Считаются по тому же точному списку, что и снятие: задача окна или резерв
+# владельца остатком установки не являются, и предупреждать о них нельзя, иначе
+# снятие вечно отвечает кодом 2 на чужой страховке.
+$tasksLeft = @()
+foreach ($tn in $installerTasks) {
+    if (Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue) { $tasksLeft += $tn }
+}
 if ($tasksLeft.Count -gt 0) { $problems += ('задачи остались: ' + ($tasksLeft -join ', ')) }
 # Исключение Defender: Remove-MpPreference глушится, поэтому остаток иначе невидим.
 $mpLeft = @()

@@ -108,9 +108,16 @@ def test_ngrok_authtoken_machine_variable_survives_removal():
 
 
 def test_perpl_tasks_are_removed_and_checked():
-    """Задача PerplInitdb переживала снятие и оставалась с паролем удалённой учётки."""
+    """Задача PerplInitdb переживала снятие и оставалась с паролем удалённой учётки.
+
+    Блокер 2 P4E (31.12.2026): снимается ровно имя PerplInitdb, маска 'Perpl*'
+    не годится — она снимала задачи окна и резерв владельца, то есть страховку
+    канала в момент его снятия. Поэтому проверка утверждает точный список и
+    отсутствие маски.
+    """
     t = text()
-    assert "Get-ScheduledTask -TaskName 'Perpl*'" in t
+    assert "$installerTasks = @('PerplInitdb')" in t
+    assert "Get-ScheduledTask -TaskName 'Perpl*'" not in t
     assert "Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false" in t
     assert "$tasksLeft" in t
     assert "('задачи остались: '" in t
