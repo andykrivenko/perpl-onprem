@@ -431,6 +431,7 @@
 | `tools/mcp-limit.js` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-laptop2-params-baseline.json` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-okno-utrennego-paketa-30-12.md` | полный путь |
+| `tools/mcp-limit.js` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-plan-dovodki-laptop2.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-razbor-16-6.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-razbor-16-7.md` | полный путь |
@@ -585,7 +586,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 19 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 20 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
