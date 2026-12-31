@@ -93,7 +93,32 @@ def test_pplx_svc_stays_intentionally_without_force_accounts():
     assert "оставлено намеренно (pplx_svc, для удаления -ForceAccounts)" in t
     assert "учётки оставлены без -ForceAccounts" not in t
     assert "if (($n -eq 'pplx_svc') -and (-not $ForceAccounts))" in t
-    assert "if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }" in t
+
+
+def test_profiles_of_service_accounts_are_removed_without_force_accounts():
+    """Задача 1.5.29: профили perpl_eng и perpl_svc снимаются вместе с учётками.
+
+    До правки Remove-PerplUserProfile вызывался только под -ForceAccounts:
+    учётки удалялись, профили оставались за удалённым SID и попадали в
+    проверку чистоты, то есть код 2 был гарантирован на любой машине.
+    """
+    t = text()
+    assert "if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }" not in t
+    assert "\n            Remove-PerplUserProfile -Name $n\n" in t
+
+
+def test_profile_check_skips_pplx_svc_without_force_accounts():
+    """Код 0 достижим без -ForceAccounts при живом профиле pplx_svc.
+
+    Снятие оставляет профиль pplx_svc намеренно, поэтому проверка чистоты
+    обязана пропускать его без ключа: иначе намеренный остаток снова даёт
+    код 2 по построению.
+    """
+    t = text()
+    block = t[t.index("$profilesLeft = @()"):t.index("if ($profilesLeft.Count -gt 0)")]
+    assert "foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {" in block
+    assert "if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) { continue }" in block
+    assert "if (Test-Path $prof) { $profilesLeft += $n }" in block
 
 
 def test_ngrok_authtoken_machine_variable_survives_removal():
