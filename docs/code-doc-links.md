@@ -255,6 +255,7 @@
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
+| `installer/fok/modules/02-python.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
@@ -595,7 +596,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 25 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 26 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
