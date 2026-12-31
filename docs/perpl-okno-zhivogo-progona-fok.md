@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.26. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.27. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -375,6 +375,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 Модулей установки восемнадцать, шаг ограничителя `modules\09-limit.ps1` идёт после моста. Регистрация развёртываний — второй шаг внутри `modules\08-prefect.ps1`, отдельного модуля нет: пул `perpl-process` до старта воркера, пятнадцать развёртываний и девять расписаний из манифеста `prefect.yaml`, ожидаемое множество из манифеста, откат только добавленного шагом. Снятие установки убирает `prefect.yaml` из корня, фиксированный список путей вырос до двадцати пяти. Критериев приёмки тринадцать: к одиннадцати добавились W82-12 и W82-13.
 
 ## 12. История
+
+1.5.27 — 2026-12-31 — две правки по живым проверкам, обе в приложениях документа. А.11 получило подмену регистрации заданий окна для проверки снятия на копии: до снятия скрипт сам заводит шесть имён заданий окна с безвредным действием `cmd.exe /c exit 0` под учётной записью запуска, снимает по ним карту, сверяет её после снятия стека и только после сверки снимает свою подмену, записав это в лог; задание, которое уже стоит, скрипт не трогает. Причина: А.9 регистрирует задания с laptop_2 по каналу WinRM, которого на копии нет, и проверка снятия останавливалась на их отсутствии. Эти локальные задания — подмена регистрации А.9 только для проверки снятия, окно на FOK их не использует. А.9 исправлено по красному живой проверки Фок_ai 31.12.2026 с доказанной причиной: имя учётной записи узла больше не литерал, а `$env:PERPL_WINRM_USER_FOK` с отказом на пустое значение до любых действий — с литералом сессия отвечала AccessDenied кодом 1, а с именем из хранилища тем же портом и паролем открылась, узел ответил FOK-AI, код 0, то есть порт, туннель, пароль и TrustedHosts были в порядке. Команда запуска через хранилище заменена на рабочий CLI-вариант: `node.exe` из `releases\node` плюс `agentsecrets.js` из `releases\agentsecrets-cli` с `env --`, потому что прямой `agentsecrets.exe_3.4.0` на laptop_2 не стартует («Неверный дескриптор», файл на месте, 17632256 байт); так его запускает живой код стека. В текст добавлено, что сверка имени узла регистронезависима: `-ne` для строк регистр не различает, живая проверка 31.12.2026 даёт `'FOK-AI' -ne 'fok-ai'` = `False`, поэтому разница регистра дефектом не является. Числа пакета и отпечатки не менялись. Тесты: порядок «регистрация до снятия, проверка целости, снятие подмены после» — `tests/test_window_precheck_doc.py`; отсутствие литерала имени и чтение имени из хранилища до сессии — `tests/test_window_registration_doc.py`; оба файла в списке шага CI.
 
 1.5.26 — 2026-12-31 — числа приведены к пересборке П42 на laptop_2: пакет `fok-installer-20261231072347.zip`, 20573140 байт, sha256 `460F5EF7395B21913F57F1B44756DC90FDB94EEC2A28B5C81F21E5B1BA41F6FE`, `source_commit` `d7e627c2ab02352e68fc9d1e698aa85b0528c872`, время сборки `2026-12-31T04:24:23.2709822Z`; коммит пакета `6a0d501` меняет только `dist`. Новые отпечатки файлов из записей `files.json` нового пакета: `uninstall-fok.ps1` 23024 байт, sha256 `9A0A3DD7C574CCD4C3A1CE6D7EF4DDCA52F35BD2C11B7FC65D3EFC94744A7437`; `common.psm1` 68615 байт, sha256 `6284DA5BD99447A8C724AB496E7C3A5C40B6A09683958292B492CFD589327CC4`. Пометки версии 1.5.25 об устаревании пакета П41 сняты, оговорки о версии в критериях и в разделе 13 приведены к 1.5.26; места с числом прежнего пакета в истории не менялись.
 1.5.25 — 2026-12-31 — правки по вердикту P4E к окну 1.5.24: закрыты четыре блокера, сухой прогон расширен до одиннадцати случаев, А.9 переведено на пароль из хранилища, А.11 получило снятие с проверкой целости заданий окна. Блокер 1: `Get-PerplPortHolderService` в `installer/fok/common.psm1` поднимается по родителям до службы без жёсткого предела в четыре ступени; предел 16 ступеней остался защитой от цикла, добавлены `visited` и проверка `CreationDate`, иначе переиспользованный номер процесса уводил подъём к чужой службе; живой замер P4E дал 8100 пятой ступенью, 4200 седьмой, 4096 шестой. Блокер 2: `uninstall-fok.ps1` снимает и проверяет остатки по точному имени `PerplInitdb` (`$installerTasks = @('PerplInitdb')`), маска `Perpl*` убрана: она снимала задания окна и резерв владельца, то есть страховку канала в момент снятия. Блокер 3: в А.1 появились `Get-ProcessTree` и убийство дерева `taskkill /PID <root> /T /F`, после убийства отдельно проверяется агент стека — убийство одной обёртки nssm оставляло агента держать адрес. Блокер 4: в А.9 сессия открывается с `-Port $NodePort` и `-Credential`, пароль читается из хранилища как `$env:PERPL_WINRM_PASSWORD_FOK`, пустое значение — отказ до любой регистрации, добавлен отдельный блок проверки подключения без регистрации. А.10: одиннадцатый сухой случай `restore-service-tree-kill`, заглушка `taskkill` на алиасе, вывод `DRYRUN RESULT ok cases=11`, мутация старого одиночного убийства даёт `DRYRUN FAIL restore-service-tree-kill`. А.11: после зелёной приёмки идёт снятие скриптом снятия стека, карта шести заданий окна до и после снятия обязана совпасть, затем повторная установка с тринадцатью зелёными. Тесты: четыре новых в `tests/test_fok_modules.py`; правка `tests/test_uninstall_backup.py` согласована с архитектором — старое утверждение маски `Perpl*` утверждало дефект и заменено парой «точный список и запрет маски». Числа пакета не менялись: места про пакет П41 описывают его как есть с явной пометкой, что для окна после 1.5.25 он устарел, новые числа придут в 1.5.26 после пересборки П42.
@@ -959,11 +961,11 @@ agent:
 
 Полные команды всех шести заданий: регистрация идёт с laptop_2 из elevated PowerShell 5.1 в сессии PowerShell на узле, пароль учётной записи узла читается из хранилища laptop_2 в память как `$pw` и передаётся только в регистрацию — в файлы и в вывод он не попадает. Имя узла проверяется внутри сессии до первой регистрации, и каждое задание читается обратно после регистрации: задание, зарегистрированное не на том узле или с другой учётной записью, — отказ регистрации, а не подробность. Задание установки, снятия, перехода канала и пробы учётной записи стартуют рукой через `Start-ScheduledTask`, триггера у них нет; автозапуск есть только у задания туннеля. Задание страховки регистрируется заново прямо перед каждой установкой и перед снятием, поэтому 2:35 отсчитывается от момента регистрации, и снимается после каждого входа в окно.
 
-Порт и учётные данные заданы явно. Сессия открывается с `-Port $NodePort` и `-Credential` учётной записи `fok_ai`: без явного порта `New-PSSession` идёт на 5985 и через туннель управления не подключается, а без явных учётных данных сессия опирается на учётные данные вызывающего и в задании окна не работает (блокер 4 P4E, 31.12.2026). Порт берётся из зарезервированного адреса управления (раздел 3.4), а не из 5985: туннель публикует WinRM узла на порту адреса. Скрипт регистрации запускается через хранилище — `"C:\Users\pplx_svc\.agentsecrets\bin\agentsecrets.exe_3.4.0" env -- powershell -NoProfile -ExecutionPolicy Bypass -File <путь скрипта> -NodeAddress <адрес> -NodePort <порт> -NodeName <имя>`, — поэтому секреты активного проекта попадают в окружение только этого процесса. Активный проект хранилища привязан к каталогу, поэтому команда выполняется из `C:\Perpl_onprem`: из другого каталога бинарник отвечает `no active project` (живая сверка 31.12.2026). Пароль читается как `$env:PERPL_WINRM_PASSWORD_FOK`; пустое значение — отказ до первой регистрации, потому что задание с пустым паролем это сломанное задание. Наличие секрета в живом хранилище проверено 31.12.2026 без печати значения: `agentsecrets env --` из `C:\Perpl_onprem` подставляет шестнадцать секретов, `PERPL_WINRM_PASSWORD_FOK` среди них непустой, а контрольное имя `PERPL_NO_SUCH_NAME_PROBE` в том же замере отсутствует.
+Порт и учётные данные заданы явно. Сессия открывается с `-Port $NodePort` и `-Credential` учётной записи узла, имя которой читается из хранилища как `$env:PERPL_WINRM_USER_FOK`: без явного порта `New-PSSession` идёт на 5985 и через туннель управления не подключается, а без явных учётных данных сессия опирается на учётные данные вызывающего и в задании окна не работает (блокер 4 P4E, 31.12.2026). Порт берётся из зарезервированного адреса управления (раздел 3.4), а не из 5985: туннель публикует WinRM узла на порту адреса. Скрипт регистрации запускается через хранилище — `C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecrets\bin\agentsecrets.js env -- powershell -NoProfile -ExecutionPolicy Bypass -File <путь скрипта> -NodeAddress <адрес> -NodePort <порт> -NodeName <имя>`, — поэтому секреты активного проекта попадают в окружение только этого процесса. Это рабочий путь, а не удобство: прямой запуск `agentsecrets.exe_3.4.0` на laptop_2 не стартует («Неверный дескриптор», файл на месте, 17632256 байт), а CLI через `node.exe` запускается — так его запускает живой код стека: `node.exe` из `releases\node` плюс `agentsecrets.js` из `releases\agentsecrets-cli` (живая проверка Фок_ai 31.12.2026). Имя учётной записи узла берётся из хранилища, а не литералом: `$env:PERPL_WINRM_USER_FOK`, пустое значение — отказ до любых действий. Литерал имени был живым дефектом (проверка А.9 от Фок_ai 31.12.2026): в хранилище лежит другое имя, с литералом сессия отвечала AccessDenied кодом 1, а с именем из хранилища тем же портом и паролем открылась, узел ответил FOK-AI, код 0 — значит порт, туннель, пароль и TrustedHosts в порядке, дело было только в имени. Активный проект хранилища привязан к каталогу, поэтому команда выполняется из `C:\Perpl_onprem`: из другого каталога бинарник отвечает `no active project` (живая сверка 31.12.2026). Пароль читается как `$env:PERPL_WINRM_PASSWORD_FOK`; пустое значение — отказ до первой регистрации, потому что задание с пустым паролем это сломанное задание. Наличие секрета в живом хранилище проверено 31.12.2026 без печати значения: `agentsecrets env --` из `C:\Perpl_onprem` подставляет шестнадцать секретов, `PERPL_WINRM_PASSWORD_FOK` среди них непустой, а контрольное имя `PERPL_NO_SUCH_NAME_PROBE` в том же замере отсутствует.
 
 Доверие узлу. Клиент WinRM на laptop_2 требует записи узла в списке доверенных, иначе `New-PSSession` с явными учётными данными по HTTP отказывает с ошибкой доверия. Живая сверка 31.12.2026: список `WSMan:\localhost\Client\TrustedHosts` на laptop_2 не пуст — четыре записи, одна из них с образцом `*`, поэтому правки для адреса управления не требуется. На машине с пустым списком он дополняется один раз командой `Set-Item WSMan:\localhost\Client\TrustedHosts -Value <адрес управления> -Concatenate -Force`, проверка — `Get-Item WSMan:\localhost\Client\TrustedHosts`.
 
-Проверка подключения без регистрации. Перед регистрацией подключение проверяется отдельным скриптом тем же портом и теми же учётными данными: сессия открывается, имя узла читается внутри узла и сверяется с ожидаемым, сессия закрывается, ни одно задание не регистрируется. Только после этой проверки запускается скрипт регистрации.
+Проверка подключения без регистрации. Перед регистрацией подключение проверяется отдельным скриптом тем же портом и теми же учётными данными: сессия открывается, имя узла читается внутри узла и сверяется с ожидаемым, сессия закрывается, ни одно задание не регистрируется. Только после этой проверки запускается скрипт регистрации. Сверка имени узла регистронезависима: узел отвечает `FOK-AI` в верхнем регистре, а `-ne` в PowerShell для строк регистр не различает, поэтому ожидание `fok-ai` совпадает с ответом `FOK-AI`. Живая проверка 31.12.2026: `'FOK-AI' -ne 'fok-ai'` даёт `False`, а `-ceq` даёт `False`; разница регистра в этой сверке дефектом не является, и будущий разбор не должен принимать её за расхождение.
 
 Почему сессия PowerShell, а не CIM. `Register-ScheduledTask` принимает пароль учётной записи обычным параметром — `-User` вместе с `-Password`, — поэтому вызов обязан идти там, где живёт модуль `ScheduledTasks`, то есть внутри сессии PowerShell на узле; CIM-сессия переносит только объект CIM, и набор параметров с паролем остался бы у вызывающей стороны. WinRM на узле доказан: `Test-WSMan` отвечает `ProductVersion "OS: 0.0.0 SP: 0.0 Stack: 3.0"` (раздел 3.4), а связность DCOM/CIM в окне не проверена нигде. Проверка имени узла тоже требует полной сессии: имя берётся изнутри узла, а не из адреса, по которому шло подключение.
 
@@ -973,14 +975,19 @@ agent:
 # registered here, so a wrong port, wrong credentials or a missing trust record shows up before the
 # window depends on it (finding P4E of window 1.5.24, blocker 4).
 # Started through the vault, so the password is in the environment of this process only:
-#   "<vault>\agentsecrets.exe_3.4.0" env -- powershell -NoProfile -ExecutionPolicy Bypass -File <this script> -NodeAddress <address> -NodePort <port> -NodeName <name>
+#   C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecrets\bin\agentsecrets.js env -- powershell -NoProfile -ExecutionPolicy Bypass -File <this script> -NodeAddress <address> -NodePort <port> -NodeName <name>
 param(
     [Parameter(Mandatory = $true)][string]$NodeAddress,
     [Parameter(Mandatory = $true)][int]$NodePort,
     [Parameter(Mandatory = $true)][string]$NodeName
 )
 $ErrorActionPreference = 'Stop'
-$nodeUser = 'fok_ai'
+# The name of the node account comes from the vault too, never from a literal: a literal name was a
+# live defect (live check of A.9 on 31.12.2026), the vault keeps another name and the session with the
+# literal answered AccessDenied while the same port and password with the vault name worked. An empty
+# name is a refusal before anything is opened.
+$nodeUser = [string]$env:PERPL_WINRM_USER_FOK
+if ([string]::IsNullOrEmpty($nodeUser)) { throw 'PERPL_WINRM_USER_FOK is empty: the name of the node account comes from the vault, no session is opened' }
 # The password comes from the vault into this process only: no file, no command line, no output.
 # An empty value is a refusal: with no password the check would test the wrong thing.
 $pw = [string]$env:PERPL_WINRM_PASSWORD_FOK
@@ -1013,12 +1020,17 @@ param(
     [Parameter(Mandatory = $true)][string]$NodeName
 )
 $ErrorActionPreference = 'Stop'
-# The password of the node account fok_ai comes from the laptop_2 vault into this process only: it is
-# never written to a file, never printed and never put into a command line. The script is started
-# through the vault binary from C:\Perpl_onprem, so PERPL_WINRM_PASSWORD_FOK is in its environment.
+# The name and the password of the node account come from the laptop_2 vault into this process only:
+# the name as PERPL_WINRM_USER_FOK and the password as PERPL_WINRM_PASSWORD_FOK. Neither is written to
+# a file, printed or put into a command line. The script is started through the vault CLI from
+# C:\Perpl_onprem, so both are in its environment.
 # An empty value is a refusal before any registration: a task registered with an empty password would
 # be a broken task, and the read-back would not tell it from a correct one.
-$nodeUser = 'fok_ai'
+# The account name is never a literal: a literal name was a live defect (live check of A.9 on
+# 31.12.2026), the vault keeps another name and the session with the literal answered AccessDenied.
+# An empty name is a refusal before any registration, the same as an empty password.
+$nodeUser = [string]$env:PERPL_WINRM_USER_FOK
+if ([string]::IsNullOrEmpty($nodeUser)) { throw 'PERPL_WINRM_USER_FOK is empty: no task is registered, the name of the node account comes from the vault' }
 $pw = [string]$env:PERPL_WINRM_PASSWORD_FOK
 if ([string]::IsNullOrEmpty($pw)) { throw 'PERPL_WINRM_PASSWORD_FOK is empty: no task is registered, the script is started through the vault from C:\Perpl_onprem' }
 # The port is explicit: through the management tunnel WinRM of the node answers on the port of the
@@ -1111,7 +1123,7 @@ try {
 
 ### А.11 perpl-window-precheck.ps1
 
-Предоконная проверка на копии узла одной командой (раздел 3.6): первый прогон установки обязан дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных. После приёмки идёт снятие скриптом `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а карта заданий окна до и после снятия — совпасть, иначе снятие стековым скриптом задело окно (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым.
+Предоконная проверка на копии узла одной командой (раздел 3.6): первый прогон установки обязан дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных. После приёмки идёт снятие скриптом `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а карта заданий окна до и после снятия — совпасть, иначе снятие стековым скриптом задело окно (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым. Шесть заданий окна на копии заводит сам скрипт проверки: А.9 регистрирует их с laptop_2 по каналу WinRM, которого на копии нет, поэтому до снятия скрипт создаёт те же шесть имён с безвредным действием `cmd.exe /c exit 0` под учётной записью запуска, снимает по ним карту до снятия стека, сверяет её после снятия и только после сверки снимает свою подмену, записав это в лог. Эти локальные задания — подмена регистрации А.9 только для проверки снятия: окно на FOK их не использует, а задание, которое уже стоит, скрипт не трогает, поэтому на узле после А.9 подмены не появляется.
 
 ```powershell
 #requires -Version 5.1
@@ -1159,12 +1171,16 @@ function Get-ReportState([string]$Path) {
     return [pscustomobject]@{ Green = [bool]$doc.green; Rows = $rows.Count; Red = $red }
 }
 
+# The six tasks of the window, the same names A.9 registers over WinRM. The map before and after the
+# removal is built over them, and the substitute registration below reuses the same list.
+$windowTasks = @('perpl-window-tunnel', 'perpl-window-move', 'perpl-window-install', 'perpl-window-restore', 'perpl-window-uninstall', 'perpl-window-account-probe')
+
 # The tasks of the window are read as a map name to principal: the removal must leave every one of
 # them in place with the same account. The mask Perpl* used to take them down together with the stack
 # (blocker 2 P4E, 31.12.2026), so the removal is followed by this comparison.
 function Get-WindowTaskMap {
     $out = @{}
-    foreach ($n in @('perpl-window-tunnel', 'perpl-window-move', 'perpl-window-install', 'perpl-window-restore', 'perpl-window-uninstall', 'perpl-window-account-probe')) {
+    foreach ($n in $windowTasks) {
         $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
         if (-not $t) { $out[$n] = 'ABSENT' } else { $out[$n] = [string]$t.Principal.UserId }
     }
@@ -1203,6 +1219,24 @@ if (-not $st2.Green) { Stop-Precheck ('second run is not green, red criteria: ' 
 if ($st2.Rows -ne 13) { Stop-Precheck ('acceptance report has ' + [string]$st2.Rows + ' criteria, expected 13') }
 # The removal of the stack on the copy: code 0 means a clean removal, and the tasks of the window must
 # come out of it unchanged. Any other code, or any change in the map, stops the check.
+# A.9 registers the six tasks of the window from laptop_2 over WinRM, and a copy of the node has no
+# such channel. So this check registers the same six names itself, with a harmless action, under the
+# account that runs the script: the question of the step is whether the removal of the stack touches
+# the tasks of the window, not how they were created. A task that is already in place is left as it
+# is, so on a node where A.9 has done its work nothing is replaced.
+$stubTasks = @()
+foreach ($n in $windowTasks) {
+    if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { continue }
+    try {
+        $stubAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'
+        $stubPrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType S4U -RunLevel Highest
+        $null = Register-ScheduledTask -TaskName $n -Action $stubAction -Principal $stubPrincipal -Description 'perpl precheck: substitute of the window task of A.9, removal check only' -Force
+    } catch {
+        Stop-Precheck ('window task ' + $n + ' is absent and its substitute is not registered: ' + $_.Exception.Message + '; the removal check needs all six window tasks')
+    }
+    $stubTasks += $n
+}
+Write-Output ('precheck: window task substitutes registered: ' + [string]$stubTasks.Count + ' of ' + [string]$windowTasks.Count + ', the rest are the tasks in place')
 Write-Output 'precheck: removal of the stack, the window tasks must survive it'
 $tasksBefore = Get-WindowTaskMap
 foreach ($n in @($tasksBefore.Keys)) {
@@ -1224,6 +1258,11 @@ foreach ($n in @($tasksBefore.Keys)) {
     }
 }
 Write-Output ('precheck: removal exit 0, all ' + [string]$tasksBefore.Count + ' window tasks are in place with the same principals')
+# The substitutes are removed only now, after the map has been compared: until the comparison is done
+# they are the evidence of the step, and a copy must not keep tasks the window on FOK never had. Only
+# the names registered here are removed, the tasks of A.9 are never touched.
+foreach ($n in $stubTasks) { $null = Unregister-ScheduledTask -TaskName $n -Confirm:$false }
+Write-Output ('precheck: window task substitutes removed after the integrity check: ' + [string]$stubTasks.Count + ' removed, the map survived the removal')
 
 # The installation after the removal: the node that the removal left behind must install again and
 # come to thirteen green criteria, otherwise the removal leaves the node unready and the window would
