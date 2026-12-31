@@ -252,6 +252,7 @@
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/01-accounts.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
@@ -286,7 +287,7 @@
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-model-dannyh.md` | полный путь |
-| `installer/fok/modules/08-prefect.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
+| `installer/fok/modules/08-prefect.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `installer/fok/modules/08-prefect.ps1` | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | уникальное имя файла |
@@ -302,6 +303,7 @@
 | `installer/fok/modules/09-limit.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | явная запись |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
+| `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-pervaya-ploshadka.md` | уникальное имя файла |
@@ -321,6 +323,7 @@
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
@@ -586,7 +589,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 20 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 23 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
