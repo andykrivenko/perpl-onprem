@@ -42,6 +42,20 @@ def test_refusal_stderr_scrubs_secret_before_throwing():
     assert scrub_at < throw_at, "затирание обязано идти до выдачи текста отказа"
 
 
+def test_refusal_message_carries_scrubbed_stdout_tail():
+    # Красное окно 31.12.2026: secedit на вопрос подтверждения отвечает в stdout,
+    # stderr пуст, и отказ модуля в журнале не нёс причины. Хвост stdout обязан
+    # быть в тексте отказа, а затирание секретов — идти по обоим потокам.
+    block = helper_block()
+    refusal = block.split("if ($p.ExitCode -ne $ExpectedExitCode) {", 1)[1]
+    assert "$outTrim = $stdout.Trim()" in refusal, "хвост stdout не снят для текста отказа"
+    scrub_err = refusal.index("$errTrim = $errTrim.Replace($s, '***')")
+    scrub_out = refusal.index("$outTrim = $outTrim.Replace($s, '***')")
+    throw_at = refusal.index("stdout: $($outTrim.Substring(")
+    assert scrub_out < throw_at, "затирание секрета в stdout обязано идти до выдачи отказа"
+    assert scrub_err < throw_at, "затирание секрета в stderr обязано идти до выдачи отказа"
+
+
 def test_secret_list_never_lands_in_child_environment():
     # Окружение установщика и дочернего процесса не трогаем: список секретов
     # живёт только в тексте сообщений.

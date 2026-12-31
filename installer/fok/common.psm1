@@ -591,15 +591,22 @@ function Invoke-PerplProcess {
     $stderr = $errTask.Result
     if ($p.ExitCode -ne $ExpectedExitCode) {
         $errTrim = $stderr.Trim()
+        # Хвост stdout в тексте отказа обязателен: часть инструментов пишет
+        # причину туда, а не в stderr (secedit на вопрос подтверждения отвечает
+        # в stdout, и пустой stderr скрывал причину), поэтому отказ без stdout
+        # снова сделал бы разбор слепым.
+        $outTrim = $stdout.Trim()
         # Отказ инструмента тоже не должен печатать секрет, если тот пришёл
-        # аргументом и попал в вывод диагностики.
+        # аргументом и попал в вывод диагностики. Затирание идёт по обоим
+        # потокам: секрет может оказаться в любом из них.
         if ($Secret) {
             foreach ($s in $Secret) {
                 if ([string]::IsNullOrEmpty($s)) { continue }
                 $errTrim = $errTrim.Replace($s, '***')
+                $outTrim = $outTrim.Replace($s, '***')
             }
         }
-        throw "$FilePath вернул $($p.ExitCode), ожидался $ExpectedExitCode. stderr: $($errTrim.Substring(0, [Math]::Min(500, $errTrim.Length)))"
+        throw "$FilePath вернул $($p.ExitCode), ожидался $ExpectedExitCode. stderr: $($errTrim.Substring(0, [Math]::Min(500, $errTrim.Length))). stdout: $($outTrim.Substring(0, [Math]::Min(500, $outTrim.Length)))"
     }
     return @{ exit = $p.ExitCode; stdout = $stdout; stderr = $stderr }
 }
