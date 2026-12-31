@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.27. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.28. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -8,7 +8,7 @@
 
 Входит пять работ и один обязательный порядок. Работы: шаг 1 — сверка пакета `dist` из main без пересборки и его лока с полем `source_commit`; шаг 2 — полный прогон `bootstrap-fok.ps1` от доставки до установки; шаг 3 — прогон `uninstall-fok.ps1` с копией данных; шаг 4 — живой прогон приёмки окна 8.2 по тринадцати критериям; шаг 5 — негативные сценарии шага 19 на чистой Windows-машине.
 
-Порядок окна: шаг 1 → шаг 2 (установка с приёмкой 8.2 последним шагом установщика) → отчёт приёмки 8.2 по шагу 4 → живая проверка W82-08 независимым аудитором → одноразовые пробы 7.1 → отдельная проверка 8.1 → шаг 3 (снятие) → шаг 5 (негативные сценарии на чистой машине) → финальная установка на FOK по шагу 2 с зелёной приёмкой. Причина порядка: `uninstall-fok.ps1` удаляет `state\install` вместе с отчётом приёмки 8.2, поэтому отчёт, пробы 7.1 и проверка 8.1 выполняются до снятия, иначе читать их будет не из чего. Критерий готовности окна — стек на FOK стоит и работает: в конце окна продукт остаётся установленным, и последняя установка обязана быть зелёной.
+Порядок окна: шаг 1 → А.9 (регистрация шести заданий окна по реальному WinRM) → А.11.1 (первая установка с кодом 3 и одним красным W82-11, вход владельца в хранилище, вторая установка с тринадцатью зелёными и строкой `PRECHECK PASS`) → живая проверка W82-08 независимым аудитором, одноразовые пробы 7.1 и отдельная проверка 8.1 на стоящем стеке → А.11.2 (снятие стека с проверкой карты шести заданий окна) → шаг 5 (негативные сценарии на чистой машине) → финальная установка на FOK по шагу 2 с зелёной приёмкой 8.2. Причина порядка: `uninstall-fok.ps1` удаляет `state\install` вместе с отчётом приёмки 8.2, поэтому отчёт, пробы 7.1 и проверка 8.1 выполняются до снятия, иначе читать их будет не из чего. Критерий готовности окна — стек на FOK стоит и работает: в конце окна продукт остаётся установленным, и последняя установка обязана быть зелёной.
 
 Не входит: правки `config\ngrok-policy.yml` и его прав; правки `config\opencode.jsonc` вручную; изменения служб, задач планировщика и учёток рабочего узла laptop_2; перезапуск движка; ротация токенов; исключение антивируса; правка существующих тестов; любые действия в `C:\Perpl_p4e`; действия на позициях, которые шаг не называет.
 
@@ -145,23 +145,40 @@ ngrok и порт 4040. До окна проверяются процессы ng
 
 Ограничение площадки, записанное явно: любая незапланированная перезагрузка FOK оставляет узел без VPN и без любого доступа до входа пользователя, потому что VanyaVPN.exe стартует из ключа HKCU Run, а без VPN туннель ngrok не поднимается. Ни RDP, ни внешний замер этот разрыв не закрывают: RDP внешним замером не подтверждён, а единственный доказанный резерв — локальная консоль владельца. Из того же следует, что перезагрузка FOK в окне не проводится: тест автозапуска агента без входа пользователя на этой площадке невыполним.
 
-### 3.6 Предоконная проверка на копии одной командой
+### 3.6 Предоконная проверка на FOK двумя командами
 
-Проверка идёт на копии узла — одноразовой машине, где стек ставится с нуля, — и повторяет сценарий приёмки до окна: первый прогон установки даёт код 3 и ровно один красный критерий W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка даёт тринадцать зелёных. После приёмки идёт снятие стековым снятием `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а все шесть заданий окна — остаться на месте с теми же учётными записями, потому что снятие занимается стеком, а не окном (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым к установке. Команда одна:
+FOK — тестовая копия и место развёртывания одновременно. Решение владельца 31.12.2026: «все просто - FOK - это и есть тестовая копия, где разворачивается Perpl_onprem». Отдельной машины-копии нет, поэтому предоконная проверка идёт на самом FOK и является первой фазой окна, а не отдельным прогоном на стороне.
+
+Проверка идёт двумя командами, потому что пробы окна выполняются на стоящем стеке и не могут идти после снятия. Порядок окна: А.9 регистрирует шесть заданий окна по реальному WinRM → А.11.1: первая установка даёт код 3 и ровно один красный критерий W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка даёт тринадцать зелёных, и на этом печатается `PRECHECK PASS` → живая проверка W82-08 независимым аудитором, одноразовые пробы 7.1 и отдельная проверка 8.1 на стоящем стеке → А.11.2: снятие стековым снятием `bootstrap\uninstall-fok.ps1` обязано дать код 0, а карта шести заданий окна до и после снятия — совпасть, потому что снятие занимается стеком, а не окном (блокер 2 P4E, 31.12.2026) → негативные сценарии шага 5 → финальная установка окна с тринадцатью зелёными. Повторной установки после снятия в проверке нет: её место занимает финальная установка окна, а готовность узла к повторной установке доказывает само снятие с целой картой заданий.
+
+Смысл строки `PRECHECK PASS` для аудитора: первая установка видит отсутствие входа владельца, после входа приёмка зелёная. Целость заданий окна при снятии доказывается отдельной строкой `PRECHECK UNINSTALL PASS` второй команды.
+
+Команды две:
 
 `powershell -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-precheck.ps1 -ConfigPath C:\Perpl_onprem\config\node.json`
 
-Полный текст скрипта — приложение А, раздел А.11. Что нужно до запуска, всё обязательно:
+`powershell -ExecutionPolicy Bypass -File C:\ngrok-window\perpl-window-precheck-uninstall.ps1`
 
-1. Копия узла: Windows Server 2019 или новее либо Windows 10/11, чистая, `C:\Perpl_onprem` отсутствует или пуст, кроме `config\node.json`.
-2. `C:\Perpl_onprem\config\node.json` — копия образца с заполненным `tunnel.tcp_remote_addr`, проходит валидатор конфигурации кодом 0 (раздел 5).
+Полный текст скриптов — приложение А, разделы А.11.1 и А.11.2. Что нужно до запуска, всё обязательно:
+
+1. FOK: Windows Server 2019 или новее либо Windows 10/11, `C:\Perpl_onprem` отсутствует или пуст, кроме `config\node.json`.
+2. `C:\Perpl_onprem\config\node.json` — копия образца с заполненным зарезервированным адресом FOK в `tunnel.tcp_remote_addr`, проходит валидатор конфигурации кодом 0 (раздел 5).
 3. `C:\ngrok-window\bootstrap\run-bootstrap.cmd` и `bootstrap-fok.ps1` той же ревизии, что в окне (раздел 5): иначе проверяется не тот загрузчик; рядом `bootstrap\uninstall-fok.ps1` и `bootstrap\common.psm1` той же ревизии — снятие в проверке идёт ими, без модуля снятие не стартует.
-4. Три машинные переменные `NGROK_AUTHTOKEN`, `DEEPSEEK_API_KEY`, `MCP_BEARER` заданы на уровне Machine: без них установка не дойдёт до приёмки.
-5. Свободные порты 8099, 8100, 4200, 4096, 4040, 8000, 8790 и никаких посторонних `ngrok.exe`: занятый порт даёт код 2, и проверка дальше не идёт.
-6. Запуск из elevated PowerShell под административной учётной записью машины; вход владельца в хранилище выполняется в середине прогона, скрипт ждёт нажатия Enter.
+4. Три машинные переменные `NGROK_AUTHTOKEN`, `DEEPSEEK_API_KEY`, `MCP_BEARER` заданы на FOK на уровне Machine по разделу 3.3: без них установка не дойдёт до приёмки.
+5. Свободные порты 8099, 8100, 4200, 4096, 4040, 8000, 8790. Занятый порт даёт код 2, и проверка дальше не идёт. Посторонних `ngrok.exe` быть не должно; агенты окна по разделу 3.4 идут учётом агентов окна и посторонними не считаются.
+6. Запуск из elevated PowerShell под административной учётной записью машины; вход владельца в хранилище выполняется в середине первой команды, скрипт ждёт нажатия Enter.
 7. Репозиторий публичный, токен не нужен; лок и пакет в main те же, что в окне.
 
-Признак успеха — строка `PRECHECK PASS` и код 0; строка `PRECHECK FAIL <причина>` и код 1 означают, что сценарий окна на копии не подтверждён и окно не начинается. Вывод прогонов лежит в `C:\Perpl_onprem\state\install\precheck-<метка>-1.log`, `precheck-<метка>-2.log`, `precheck-<метка>-3-uninstall.log` и `precheck-<метка>-4.log`, отчёт приёмки — `C:\Perpl_onprem\state\install\fok-acceptance-8.2.json`.
+Закрытые вопросы. Ответы на вопросы, которые иначе пришлось бы задавать заново, каждое помечено «решение владельца 31.12.2026»:
+
+1. Решение владельца 31.12.2026: FOK — тестовая копия и место развёртывания одновременно. Отдельной копии узла не создаётся.
+2. Решение владельца 31.12.2026: подписка ngrok оплачена на тарифе Max, зарезервированный TCP-адрес доступен, вопрос оплаты закрыт. В проверке используется зарезервированный адрес FOK, второй адрес не нужен.
+3. Решение владельца 31.12.2026: ключи на FOK планируются для узла, отдельных тестовых ключей нет.
+4. Решение владельца 31.12.2026: VPN на FOK уже установлен, отдельная установка не требуется.
+5. Решение владельца 31.12.2026: утилизация не требуется, после окна FOK остаётся развёрнутым.
+6. Решение владельца 31.12.2026: единственный шаг владельца в окне — вход в хранилище на FOK между двумя прогонами установки.
+
+Признак успеха первой команды — строка `PRECHECK PASS` и код 0; строка `PRECHECK FAIL <причина>` и код 1 означают, что сценарий окна на FOK не подтверждён и окно не начинается. Признак успеха второй команды — строка `PRECHECK UNINSTALL PASS` и код 0; строка `PRECHECK UNINSTALL FAIL <причина>` и код 1 означают, что снятие стека задело задания окна либо завершилось ненулевым кодом. Вывод прогонов лежит в `C:\Perpl_onprem\state\install\precheck-<метка>-1.log`, `precheck-<метка>-2.log` и `precheck-<метка>-3-uninstall.log`, отчёт приёмки — `C:\Perpl_onprem\state\install\fok-acceptance-8.2.json`.
 
 ## 4. Шаг 1. Пакет из main без пересборки
 
@@ -375,6 +392,8 @@ ngrok и порт 4040. До окна проверяются процессы ng
 Модулей установки восемнадцать, шаг ограничителя `modules\09-limit.ps1` идёт после моста. Регистрация развёртываний — второй шаг внутри `modules\08-prefect.ps1`, отдельного модуля нет: пул `perpl-process` до старта воркера, пятнадцать развёртываний и девять расписаний из манифеста `prefect.yaml`, ожидаемое множество из манифеста, откат только добавленного шагом. Снятие установки убирает `prefect.yaml` из корня, фиксированный список путей вырос до двадцати пяти. Критериев приёмки тринадцать: к одиннадцати добавились W82-12 и W82-13.
 
 ## 12. История
+
+1.5.28 — 2026-12-31 — предоконная проверка перенесена на сам FOK по решению владельца 31.12.2026: «все просто - FOK - это и есть тестовая копия, где разворачивается Perpl_onprem». Отдельной копии узла нет, поэтому раздел 3.6 переписан на две команды: А.11.1 — первая установка с кодом 3 и ровно одним красным W82-11 с причиной `owner_vault_login_absent`, вход владельца в хранилище, вторая установка с тринадцатью зелёными и строкой `PRECHECK PASS`; А.11.2 — снятие стека после проб окна с проверкой карты шести заданий и своей строкой `PRECHECK UNINSTALL PASS`. Повторная установка после снятия убрана: её место занимает финальная установка окна, а готовность узла к повторной установке доказывает само снятие с целой картой заданий. Подмена регистрации заданий окна осталась в А.11.2 как страховка для гипотетической true-копии; на FOK она не сработает ни разу, потому что шесть заданий уже стоят после А.9, и задание, которое уже стоит, скрипт не трогает. Предпосылки отдельной машины убраны: тестовые ключи, второй зарезервированный адрес ngrok и машинные переменные для копии больше не нужны. В раздел 3.6 внесены шесть закрытых вопросов с пометкой «решение владельца 31.12.2026»: FOK как тестовая копия и место развёртывания одновременно, оплаченная подписка ngrok на тарифе Max с зарезервированным TCP-адресом FOK, ключи на FOK планируются для узла, VPN уже установлен, утилизация не требуется, единственный шаг владельца — вход в хранилище на FOK между двумя прогонами установки. Утверждения тестов окна приведены к новому тексту. Пакет П42 не менялся: документа в его описи нет, пересборка не нужна.
 
 1.5.27 — 2026-12-31 — две правки по живым проверкам, обе в приложениях документа. А.11 получило подмену регистрации заданий окна для проверки снятия на копии: до снятия скрипт сам заводит шесть имён заданий окна с безвредным действием `cmd.exe /c exit 0` под учётной записью запуска, снимает по ним карту, сверяет её после снятия стека и только после сверки снимает свою подмену, записав это в лог; задание, которое уже стоит, скрипт не трогает. Причина: А.9 регистрирует задания с laptop_2 по каналу WinRM, которого на копии нет, и проверка снятия останавливалась на их отсутствии. Эти локальные задания — подмена регистрации А.9 только для проверки снятия, окно на FOK их не использует. А.9 исправлено по красному живой проверки Фок_ai 31.12.2026 с доказанной причиной: имя учётной записи узла больше не литерал, а `$env:PERPL_WINRM_USER_FOK` с отказом на пустое значение до любых действий — с литералом сессия отвечала AccessDenied кодом 1, а с именем из хранилища тем же портом и паролем открылась, узел ответил FOK-AI, код 0, то есть порт, туннель, пароль и TrustedHosts были в порядке. Команда запуска через хранилище заменена на рабочий CLI-вариант: `node.exe` из `releases\node` плюс `agentsecrets.js` из `releases\agentsecrets-cli` с `env --`, потому что прямой `agentsecrets.exe_3.4.0` на laptop_2 не стартует («Неверный дескриптор», файл на месте, 17632256 байт); так его запускает живой код стека. В текст добавлено, что сверка имени узла регистронезависима: `-ne` для строк регистр не различает, живая проверка 31.12.2026 даёт `'FOK-AI' -ne 'fok-ai'` = `False`, поэтому разница регистра дефектом не является. Числа пакета и отпечатки не менялись. Тесты: порядок «регистрация до снятия, проверка целости, снятие подмены после» — `tests/test_window_precheck_doc.py`; отсутствие литерала имени и чтение имени из хранилища до сессии — `tests/test_window_registration_doc.py`; оба файла в списке шага CI.
 
@@ -1121,27 +1140,28 @@ try {
 
 Первый же прогон набора в версии 1.5.23 нашёл настоящий дефект библиотеки: `Say` возвращал строку журнала в конвейер, и проверка, которая пишет в журнал и отвечает булевым значением, возвращала непустой массив, а непустой массив — это истина. Мёртвый канал при живой службе назывался живым, и ремонт не начинался. Теперь `Say` пишет в консоль и журнал, но не в конвейер; сценарий со службой, которая не останавливается, и сценарий с одним пропущенным ответом API 4040 держат это поведение под проверкой.
 
-### А.11 perpl-window-precheck.ps1
+### А.11.1 perpl-window-precheck.ps1
 
-Предоконная проверка на копии узла одной командой (раздел 3.6): первый прогон установки обязан дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных. После приёмки идёт снятие скриптом `bootstrap\uninstall-fok.ps1` с проверкой целости заданий окна: снятие обязано дать код 0, а карта заданий окна до и после снятия — совпасть, иначе снятие стековым скриптом задело окно (блокер 2 P4E, 31.12.2026). Последним идёт повторная установка после снятия: код 0 и тринадцать зелёных, иначе снятие оставило узел неготовым. Шесть заданий окна на копии заводит сам скрипт проверки: А.9 регистрирует их с laptop_2 по каналу WinRM, которого на копии нет, поэтому до снятия скрипт создаёт те же шесть имён с безвредным действием `cmd.exe /c exit 0` под учётной записью запуска, снимает по ним карту до снятия стека, сверяет её после снятия и только после сверки снимает свою подмену, записав это в лог. Эти локальные задания — подмена регистрации А.9 только для проверки снятия: окно на FOK их не использует, а задание, которое уже стоит, скрипт не трогает, поэтому на узле после А.9 подмены не появляется.
+Предоконная проверка на FOK двумя командами (раздел 3.6). FOK — тестовая копия и место развёртывания одновременно (решение владельца 31.12.2026), поэтому проверка идёт на самом FOK первой фазой окна, а не на отдельной машине. А.11.1: первая установка обязана дать код 3 и ровно один красный W82-11 с причиной `owner_vault_login_absent`, затем владелец входит в хранилище, затем загрузчик запускается снова и приёмка обязана дать тринадцать зелёных, и на этом первая команда печатает `PRECHECK PASS`. Смысл строки для аудитора: первая установка видит отсутствие входа владельца, после входа приёмка зелёная. А.11.2 идёт после проб окна на стоящем стеке: снятие скриптом `bootstrap\\uninstall-fok.ps1` обязано дать код 0, карта шести заданий окна до и после снятия — совпасть, иначе снятие стековым скриптом задело окно (блокер 2 P4E, 31.12.2026), и своя итоговая строка `PRECHECK UNINSTALL PASS` говорит про код 0 и целость заданий. Повторной установки после снятия в проверке нет: её место занимает финальная установка окна, а готовность узла к повторной установке доказывает само снятие с целой картой заданий. Подмена регистрации заданий окна остаётся в А.11.2: на FOK она не сработает ни разу, потому что шесть заданий уже стоят после А.9, а путь подмены остаётся страховкой для гипотетической true-копии, где канала WinRM нет; задание, которое уже стоит, скрипт не трогает.
 
 ```powershell
 #requires -Version 5.1
-# perpl-window-precheck.ps1 - the pre-window run on a copy of the node, one command.
-# The script repeats the acceptance scenario of the window on the copy: the first installation run
-# must end with code 3 and exactly one red criterion W82-11 with the reason owner_vault_login_absent,
-# then the owner enters the vault, then the loader runs again and must give thirteen green criteria.
+# perpl-window-precheck.ps1 - the pre-window run on FOK, first command: installation and acceptance.
+# FOK is the test copy and the place of the deployment at once (owner decision of 31.12.2026), so the
+# check runs on FOK itself as the first phase of the window, not on a separate machine.
+# The command repeats the start of the window: the first installation run must end with code 3 and
+# exactly one red criterion W82-11 with the reason owner_vault_login_absent, then the owner enters the
+# vault, then the loader runs again and must give thirteen green criteria. The green second run is the
+# PRECHECK PASS point for the auditor: the first run sees the absent owner login, after the entry the
+# acceptance is green.
 # The last line is PRECHECK PASS with exit code 0, or PRECHECK FAIL <reason> with exit code 1.
+# The removal of the stack and the integrity check of the window tasks are the second command, A.11.2:
+# the probes of the window run on the installed stack between the two commands.
 param(
     [string]$ConfigPath = 'C:\Perpl_onprem\config\node.json',
     [string]$Launcher = 'C:\ngrok-window\bootstrap\run-bootstrap.cmd',
     [string]$Root = 'C:\Perpl_onprem',
-    [int]$TimeoutSec = 8400,
-    # The removal is run by the stack uninstall script itself, not by the window wrapper: the question
-    # of the check is whether the installer removal touches the tasks of the window, and the wrapper
-    # adds only the channel repair on top. The limit is the outer limit of the uninstall task.
-    [string]$UninstallScript = 'C:\ngrok-window\bootstrap\uninstall-fok.ps1',
-    [int]$UninstallTimeoutSec = 3600
+    [int]$TimeoutSec = 8400
 )
 $ErrorActionPreference = 'Stop'
 $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
@@ -1171,24 +1191,7 @@ function Get-ReportState([string]$Path) {
     return [pscustomobject]@{ Green = [bool]$doc.green; Rows = $rows.Count; Red = $red }
 }
 
-# The six tasks of the window, the same names A.9 registers over WinRM. The map before and after the
-# removal is built over them, and the substitute registration below reuses the same list.
-$windowTasks = @('perpl-window-tunnel', 'perpl-window-move', 'perpl-window-install', 'perpl-window-restore', 'perpl-window-uninstall', 'perpl-window-account-probe')
-
-# The tasks of the window are read as a map name to principal: the removal must leave every one of
-# them in place with the same account. The mask Perpl* used to take them down together with the stack
-# (blocker 2 P4E, 31.12.2026), so the removal is followed by this comparison.
-function Get-WindowTaskMap {
-    $out = @{}
-    foreach ($n in $windowTasks) {
-        $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
-        if (-not $t) { $out[$n] = 'ABSENT' } else { $out[$n] = [string]$t.Principal.UserId }
-    }
-    return $out
-}
-
 if (-not (Test-Path -LiteralPath $Launcher)) { Stop-Precheck ('launcher not found: ' + $Launcher) }
-if (-not (Test-Path -LiteralPath $UninstallScript)) { Stop-Precheck ('uninstall script not found: ' + $UninstallScript) }
 if (-not (Test-Path -LiteralPath $ConfigPath)) { Stop-Precheck ('node config not found: ' + $ConfigPath) }
 if (-not (Test-Path -LiteralPath $stateDir)) { New-Item -ItemType Directory -Path $stateDir -Force | Out-Null }
 
@@ -1217,13 +1220,68 @@ $st2 = Get-ReportState -Path $report
 if (-not $st2) { Stop-Precheck ('acceptance report is absent after the second run: ' + $report) }
 if (-not $st2.Green) { Stop-Precheck ('second run is not green, red criteria: ' + (@($st2.Red | ForEach-Object { [string]$_.Name }) -join ', ')) }
 if ($st2.Rows -ne 13) { Stop-Precheck ('acceptance report has ' + [string]$st2.Rows + ' criteria, expected 13') }
-# The removal of the stack on the copy: code 0 means a clean removal, and the tasks of the window must
-# come out of it unchanged. Any other code, or any change in the map, stops the check.
-# A.9 registers the six tasks of the window from laptop_2 over WinRM, and a copy of the node has no
-# such channel. So this check registers the same six names itself, with a harmless action, under the
-# account that runs the script: the question of the step is whether the removal of the stack touches
-# the tasks of the window, not how they were created. A task that is already in place is left as it
-# is, so on a node where A.9 has done its work nothing is replaced.
+Write-Output ('PRECHECK PASS first run exit 3 with one red W82-11 owner_vault_login_absent, second run exit 0 with ' + [string]$st2.Rows + ' green criteria')
+exit 0
+```
+
+### А.11.2 perpl-window-precheck-uninstall.ps1
+
+Вторая команда проверки: снятие стека с проверкой целости заданий окна, идёт после проб окна на стоящем стеке (раздел 3.6).
+
+```powershell
+#requires -Version 5.1
+# perpl-window-precheck-uninstall.ps1 - the pre-window run on FOK, second command: the removal of the
+# stack with the integrity check of the six window tasks. It runs after the probes of the window, on
+# the installed stack, that is why the removal is a separate command and not a step of the first one.
+# FOK is the test copy and the place of the deployment at once (owner decision of 31.12.2026). On FOK
+# the six window tasks are registered by A.9 over the real WinRM channel, so the substitute below never
+# triggers there: it stays as the guard for a hypothetical true copy, where that channel does not exist.
+# The last line is PRECHECK UNINSTALL PASS with exit code 0, or PRECHECK UNINSTALL FAIL <reason> with
+# exit code 1.
+param(
+    [string]$Root = 'C:\Perpl_onprem',
+    # The removal is run by the stack uninstall script itself, not by the window wrapper: the question
+    # of the check is whether the installer removal touches the tasks of the window, and the wrapper
+    # adds only the channel repair on top. The limit is the outer limit of the uninstall task.
+    [string]$UninstallScript = 'C:\ngrok-window\bootstrap\uninstall-fok.ps1',
+    [int]$UninstallTimeoutSec = 3600
+)
+$ErrorActionPreference = 'Stop'
+$stateDir = Join-Path $Root 'state\install'
+
+function Stop-Precheck([string]$Reason) {
+    Write-Output ('PRECHECK UNINSTALL FAIL ' + $Reason)
+    exit 1
+}
+
+# The six tasks of the window, the same names A.9 registers over WinRM. The map before and after the
+# removal is built over them, and the substitute registration below reuses the same list.
+$windowTasks = @('perpl-window-tunnel', 'perpl-window-move', 'perpl-window-install', 'perpl-window-restore', 'perpl-window-uninstall', 'perpl-window-account-probe')
+
+# The tasks of the window are read as a map name to principal: the removal must leave every one of
+# them in place with the same account. The mask Perpl* used to take them down together with the stack
+# (blocker 2 P4E, 31.12.2026), so the removal is followed by this comparison.
+function Get-WindowTaskMap {
+    $out = @{}
+    foreach ($n in $windowTasks) {
+        $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+        if (-not $t) { $out[$n] = 'ABSENT' } else { $out[$n] = [string]$t.Principal.UserId }
+    }
+    return $out
+}
+
+if (-not (Test-Path -LiteralPath $UninstallScript)) { Stop-Precheck ('uninstall script not found: ' + $UninstallScript) }
+if (-not (Test-Path -LiteralPath $stateDir)) { New-Item -ItemType Directory -Path $stateDir -Force | Out-Null }
+$stamp = (Get-Date).ToString('yyyyMMddHHmmss')
+
+# The removal of the stack on FOK: code 0 means a clean removal, and the tasks of the window must come
+# out of it unchanged. Any other code, or any change in the map, stops the check.
+# A.9 registers the six tasks of the window from laptop_2 over the real WinRM channel, and on FOK they
+# are already in place, so the substitute never triggers there: it stays as the guard for a
+# hypothetical true copy, where that channel does not exist. The check registers the same six names
+# with a harmless action under the account that runs the script: the question of the step is whether
+# the removal of the stack touches the tasks of the window, not how they were created. A task that is
+# already in place is left as it is, so on FOK nothing is replaced.
 $stubTasks = @()
 foreach ($n in $windowTasks) {
     if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { continue }
@@ -1259,22 +1317,11 @@ foreach ($n in @($tasksBefore.Keys)) {
 }
 Write-Output ('precheck: removal exit 0, all ' + [string]$tasksBefore.Count + ' window tasks are in place with the same principals')
 # The substitutes are removed only now, after the map has been compared: until the comparison is done
-# they are the evidence of the step, and a copy must not keep tasks the window on FOK never had. Only
-# the names registered here are removed, the tasks of A.9 are never touched.
+# they are the evidence of the step. Only the names registered here are removed, the tasks of A.9 are
+# never touched.
 foreach ($n in $stubTasks) { $null = Unregister-ScheduledTask -TaskName $n -Confirm:$false }
 Write-Output ('precheck: window task substitutes removed after the integrity check: ' + [string]$stubTasks.Count + ' removed, the map survived the removal')
 
-# The installation after the removal: the node that the removal left behind must install again and
-# come to thirteen green criteria, otherwise the removal leaves the node unready and the window would
-# meet it in the middle of its own work.
-$log4 = Join-Path $stateDir ('precheck-' + $stamp + '-4.log')
-Write-Output ('precheck: installation after the removal, log ' + $log4)
-$code3 = Invoke-Loader -LogPath $log4
-if ($code3 -ne 0) { Stop-Precheck ('installation after the removal exit ' + [string]$code3 + ', expected 0') }
-$st3 = Get-ReportState -Path $report
-if (-not $st3) { Stop-Precheck ('acceptance report is absent after the installation after the removal: ' + $report) }
-if (-not $st3.Green) { Stop-Precheck ('installation after the removal is not green, red criteria: ' + (@($st3.Red | ForEach-Object { [string]$_.Name }) -join ', ')) }
-if ($st3.Rows -ne 13) { Stop-Precheck ('acceptance report has ' + [string]$st3.Rows + ' criteria, expected 13') }
-Write-Output ('PRECHECK PASS first run exit 3 with one red W82-11, second run exit 0 with ' + [string]$st2.Rows + ' green criteria, removal exit 0 with ' + [string]$tasksBefore.Count + ' window tasks intact, installation after the removal exit 0 with ' + [string]$st3.Rows + ' green criteria')
+Write-Output ('PRECHECK UNINSTALL PASS removal exit 0, all ' + [string]$tasksBefore.Count + ' window tasks are in place with the same principals, substitutes removed: ' + [string]$stubTasks.Count)
 exit 0
 ```
