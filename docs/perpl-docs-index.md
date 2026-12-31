@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.231. Дата обновления: 2026-12-31 (Москва, снимок 2026-12-31T10:25:46Z UTC).
+Версия оглавления: 2.12.232. Дата обновления: 2026-12-31 (Москва, снимок 2026-12-31T10:37:09Z UTC).
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -25,7 +25,7 @@
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
 | perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
 | perpl-as-restore-system | Perpl_onprem - fallback: run the vault login in the SYSTEM context through PsExec. | 1.0.0 | 2026-12-23 | 8034 | 99B774A424D81C73 |
-| perpl-bridge-limits-plan | План этапа 5 шаг 4: ограничение частоты и объёма на мосте, поля журнала, срок хранения | 1.0.1 | 2026-12-31 | 27943 | 2B70D9B4C433EE07 |
+| perpl-bridge-limits-plan | План этапа 5 шаг 4: ограничение частоты и объёма на мосте, поля журнала, срок хранения | 1.0.2 | 2026-12-31 | 31421 | C831A9473594F1B6 |
 | perpl-dispatcher-bypass-plan | План обхода диспетчера: запрет по умолчанию и запись в утверждённый журнал | 1.0.0 | 2026-12-23 | 17523 | D014D8A34E0772D7 |
 | perpl-dostup-sessiya-i-tri-urovnya | Доступ к стеку Perpl_onprem: сессия как авторизация и три уровня прав | 1.0.0 | 2026-12-22 | 18800 | 0C2517A55C5E9F12 |
 | perpl-etap7-7-dokumenty-katalog | Этап 7.7: документы стека под версиями — регистрация, ссылки и зеркала | 1.0.0 | 2026-12-29 | 35756 | B86E5CD7B585E5B4 |
