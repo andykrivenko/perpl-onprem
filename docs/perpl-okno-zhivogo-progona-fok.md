@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.31. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.32. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -407,6 +407,8 @@ FOK — тестовая копия и место развёртывания о�
 Модулей установки восемнадцать, шаг ограничителя `modules\09-limit.ps1` идёт после моста. Регистрация развёртываний — второй шаг внутри `modules\08-prefect.ps1`, отдельного модуля нет: пул `perpl-process` до старта воркера, пятнадцать развёртываний и девять расписаний из манифеста `prefect.yaml`, ожидаемое множество из манифеста, откат только добавленного шагом. Снятие установки убирает `prefect.yaml` из корня, фиксированный список путей вырос до двадцати пяти. Критериев приёмки тринадцать: к одиннадцати добавились W82-12 и W82-13.
 
 ## 12. История
+
+1.5.32 — 2026-12-31 — правка только доковая, пакетные файлы не тронуты. Дефект чтения после регистрации в блоке А.9, найден живым прогоном на FOK (русская Windows Server 2025): сверка принципала шла по листу имени, `$gotLeaf` против 'system', а на этой локали S-1-5-18 называется СИСТЕМА и `Principal.UserId` возвращает локализованное имя, поэтому лист «система» не равен «system» — верная регистрация получала ложный отказ с кодом 1. Сверка переведена на SID: ожидаемый SID — константа S-1-5-18 для двух заданий SYSTEM и SID текущего процесса для четырёх заданий узловой учётки, потому что удалённый scriptblock исполняется в WinRM-сессии этой учётки; фактический SID читается из XML задания (элемент UserId внутри Principals), а если XML отдаёт имя, оно переводится через `NTAccount.Translate`. Семантика отказа сохранена: отсутствие задания и несовпадение SID дают throw с фактическим и ожидаемым SID, тексты ошибок прежние по форме. Комментарий над проверкой приведён к новой логике и называет дефект локали 31.12.2026 тем же классом, что литеральное имя учётки. Блоки А.1–А.8, проверка подключения А.9, А.10, А.11.1 и А.11.2 не менялись ни на байт; в тестах документа добавлено утверждение новой сверки по SID, прежние утверждения не ослаблены.
 
 1.5.31 — 2026-12-31 — правка только доковая, пакетные файлы не тронуты. Дефект блока А.1, найденный преемником на FOK и подтверждённый чтением кода: `Start-WindowAgent` и `Start-PrevAgent` собирали аргументы агента с голым адресом `$addr`, тогда как `Get-WindowAddr` возвращает `host:port` без схемы, а рабочий код везде передаёт адрес со схемой — `tools/start-ngrok-fok.ps1:34` даёт `("tcp://" + $remoteAddr)`, а `installer/fok/modules/11-tunnel.ps1` в комментариях прямо пишет, что адрес уходит агенту как `--url tcp://host:port` и что без схемы канал заведомо не поднимется. Обе строки аргументов заменены на `('--url', ('tcp://' + $addr))`; `Get-WindowAddr` и `Test-AgentApi` не менялись, потому что голый `host:port` там корректен: `Test-AgentApi` ищет подстроку в `public_url` вида `tcp://host:port`. `Repair-Channel` и блоки А.2–А.7 не менялись ни на байт: они получают исправление через точку подключения библиотеки. Три текстовые несостыковки выровнены в этой же версии: в разделе 3.3 строка про бюджет свободного тарифа ngrok заменена на тариф Max по решению владельца 31.12.2026, как в 3.4, с сохранением расчёта бюджета на трёх агентах как факта конструкции окна; раздел 3.6 называет не одну причину красного W82-11, а перечень хранилища из А.11.1 (`owner_vault_login_absent` либо `probe_failed` с текстом замера `no active project` (ERR-999) или `keychain-auth daemon did not match the installed binary`); порядок окна в разделе 1 приведён к порядку раздела 3.6: снимок `pre-install-baseline` до первой установки стоит перед регистрацией заданий А.9. Оговорки «на момент версии 1.5.30» у перечня коммитов после `source_commit` не менялись: числа пакета П43 в этой версии те же.
 
@@ -1123,26 +1125,45 @@ try {
         Register-ScheduledTask -TaskName 'perpl-window-account-probe' -Action $act -Settings $set -User $nodeUser -Password $pw -RunLevel Highest -Force | Out-Null
 
         # Read-back: a task that is absent after registration, or runs as another principal, fails the
-        # registration. The principal is compared by its leaf name: the node prefixes it with the
-        # machine name and SYSTEM appears either full or short, the account itself does not change.
+        # registration. Principals are compared by SID, not by name: a live run on a Russian Windows
+        # Server 2025 on 31.12.2026 showed S-1-5-18 named in the locale of the node, so the leaf name
+        # of the principal did not match "system" and a correct registration was refused with code 1.
+        # This is the same class of defect as the literal account name below: the node names an
+        # identity in its own locale, the identity itself does not change.
+        $systemSid = 'S-1-5-18'
+        # The four tasks of the node account run as the account of this WinRM session: the remote
+        # scriptblock executes in it, so the SID of the current process is the expected one.
+        $nodeSid = [string]([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
         $want = @(
-            @{ Name = 'perpl-window-tunnel'; User = 'NT AUTHORITY\SYSTEM' },
-            @{ Name = 'perpl-window-move'; User = 'NT AUTHORITY\SYSTEM' },
-            @{ Name = 'perpl-window-install'; User = $nodeUser },
-            @{ Name = 'perpl-window-restore'; User = $nodeUser },
-            @{ Name = 'perpl-window-uninstall'; User = $nodeUser },
-            @{ Name = 'perpl-window-account-probe'; User = $nodeUser }
+            @{ Name = 'perpl-window-tunnel'; Sid = $systemSid },
+            @{ Name = 'perpl-window-move'; Sid = $systemSid },
+            @{ Name = 'perpl-window-install'; Sid = $nodeSid },
+            @{ Name = 'perpl-window-restore'; Sid = $nodeSid },
+            @{ Name = 'perpl-window-uninstall'; Sid = $nodeSid },
+            @{ Name = 'perpl-window-account-probe'; Sid = $nodeSid }
         )
         foreach ($w in $want) {
             $t = Get-ScheduledTask -TaskName $w.Name -ErrorAction SilentlyContinue
             if (-not $t) { throw ('task read-back failed: ' + $w.Name + ' is absent after registration') }
-            $got = [string]$t.Principal.UserId
-            $gotLeaf = (($got -split '\\')[-1]).ToLower()
-            $wantLeaf = (($w.User -split '\\')[-1]).ToLower()
-            if ($gotLeaf -ne $wantLeaf) {
-                throw ('task read-back failed: ' + $w.Name + ' runs as ' + $got + ', expected ' + $w.User)
+            # The scheduler keeps the principal in the task XML. The UserId element is normally a SID;
+            # a name is translated through NTAccount, and the principal of the task object is the
+            # second source when the XML carries no UserId at all.
+            $uid = ''
+            try {
+                [xml]$taskXml = [string]$t.Xml
+                foreach ($p in @($taskXml.Task.Principals.Principal)) {
+                    if (-not $uid) { $uid = [string]$p.UserId }
+                }
+            } catch { $uid = '' }
+            if (-not $uid) { $uid = [string]$t.Principal.UserId }
+            $gotSid = $uid
+            if ($uid -notmatch '^S-\d-\d+(-\d+)+$') {
+                try { $gotSid = (New-Object System.Security.Principal.NTAccount($uid)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $gotSid = $uid }
             }
-            Write-Output ('registration read-back: ' + $w.Name + ' state ' + [string]$t.State + ', principal ' + $got)
+            if ($gotSid -ne $w.Sid) {
+                throw ('task read-back failed: ' + $w.Name + ' runs as ' + $gotSid + ', expected ' + $w.Sid)
+            }
+            Write-Output ('registration read-back: ' + $w.Name + ' state ' + [string]$t.State + ', principal ' + $gotSid)
         }
     }
     Invoke-Command -Session $session -ScriptBlock $sb -ArgumentList $nodeUser, $pw | ForEach-Object { Write-Output $_ }
