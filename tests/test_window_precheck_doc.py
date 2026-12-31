@@ -605,3 +605,24 @@ def test_both_slots_are_marked_before_the_merge() -> None:
         "событий 104/101",
     ):
         assert fact in probe, "в строке эталона L1 потерян факт: " + fact
+
+
+def test_probe_work_directory_is_outside_profiles_with_rights_on_the_whole_path() -> None:
+    """Рабочий каталог пробы не берётся из TEMP вызывающего: у задания своя учётка, и
+    прохода по чужому профилю у неё нет (живой FOK 31.12.2026, событие 201/0x8007010B)."""
+    probe = section_between("### А.7 perpl-window-account-probe.ps1", "### А.8 ")
+    assert "$workRoot = 'C:\\ngrok-window\\probe'" in probe, (
+        "рабочий каталог пробы не берётся из TEMP вызывающего: это чужой профиль"
+    )
+    assert "$work = Join-Path $workRoot ('perpl-account-probe-'" in probe
+    assert "$work = Join-Path $env:TEMP" not in probe, (
+        "рабочий каталог пробы не берётся из TEMP вызывающего: это чужой профиль"
+    )
+    assert "foreach ($p in @('C:\\ngrok-window', $workRoot)) {" in probe, (
+        "права выдаются на весь путь: проход по родителям до рабочего каталога"
+    )
+    assert "/grant ($ProbeUser + ':(X)')" in probe
+    assert "/grant ($ProbeUser + ':(OI)(CI)M')" in probe
+    assert probe.index("/grant ($ProbeUser + ':(X)')") < probe.index("/grant ($ProbeUser + ':(OI)(CI)M')"), (
+        "проход по пути выдаётся до записи в каталог вывода"
+    )
