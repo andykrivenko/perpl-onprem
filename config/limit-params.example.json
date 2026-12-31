@@ -9,7 +9,7 @@
     "call_bytes": 2097152,
     "concurrent": 8,
     "mode": "count",
-    "dedupe_ttl_ms": 300000,
+    "dedupe_ttl_ms": 5000,
     "dedupe_cap": 400
   }
 }
