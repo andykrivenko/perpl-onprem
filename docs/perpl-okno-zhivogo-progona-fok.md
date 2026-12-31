@@ -1,6 +1,6 @@
 ﻿# Живое окно приёмки стека Perpl_onprem на FOK: пакет из main, установка, снятие и негативные сценарии
 
-Версия 1.5.39. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
+Версия 1.5.40. Дата 2026-12-31. Владелец: архитектор стека. Статус: план. Ни одно действие по этому документу без слова владельца не выполняется; окно живое и по правилу владельца выполняется сразу по готовности, без ожидания расписания.
 
 Назначение: собрать в один документ пять работ живого окна на площадке FOK, дать по каждой порядок действий, признак успеха, дословный признак красного и откат, и задать критерии готовности окна целиком. Документ не выполняет живых действий: он описывает, что и в каком порядке делает исполнитель по слову владельца.
 
@@ -447,6 +447,8 @@ FOK — тестовая копия и место развёртывания о�
 5. Предусловие 3.3 (проба учётки) подтверждено внутри окна: строка `ACCOUNT_PROBE ok` получена около 11:40, тогда как окно открыто словом владельца в 10:59, то есть подтверждение пришло после открытия. Ворота сработали до переезда канала и установки. Запись сделана задним числом и помечена как таковая: время подтверждения и время открытия — факты, а не порядок, и правило «предусловие либо подтверждено записью до открытия, либо окно не открывается» (раздел 3.7, пункт 2) в этом окне по времени не выполнено.
 
 ## 12. История
+
+1.5.40 — 2026-12-31 — форма разового задания переведена на доказанную живьём L1, файл-обёртка убран. Дифференциальная матрица `tools/perpl-w82-taskform-matrix.ps1` (12302 байта, `sha256` 757DE989CB9B08C682B7B241D54F79997E19CA7A8D616A36EEFCD7923BA29CF4), исполненная на laptop_2 31.12.2026, дала `no_culprit`: ни один фактор формы по отдельности не вешает — контроль формы L1, вариант с рабочим каталогом действия, вариант с уровнем запуска Highest и вариант без набора параметров дали код 0, файл вывода и 7-8 с, то есть рабочий каталог действия, уровень запуска и набор параметров по отдельности нейтральны. Форма с файлом-обёрткой `run.cmd` ведёт себя нестабильно: в изоляции на laptop_2 быстрый отказ 255 без файла вывода, в сочетании (сим А и проба А.7 на FOK) — зависание; причина 255 отдельно не разбиралась, потому что форма выбрасывается целиком. Поэтому файл-обёртка `run.cmd` не используется вообще, а форма задания берётся из L1, доказанной живьём четырьмя прогонами матрицы: перенаправление стоит прямо в аргументе `cmd.exe /c`, набор параметров задания задан явно тремя значениями (`AllowStartIfOnBatteries`, `DontStopIfGoingOnBatteries`, `ExecutionTimeLimit` 5 минут), уровень запуска и рабочий каталог действия не задаются, а код возврата дочернего процесса `cmd.exe` отдаёт как свой. В `installer/fok/modules/91-acceptance-82.ps1` (функция `Invoke-Perpl82AsAccount`) обёртка убрана, перенаправление перенесено в аргумент, набор параметров L1 задан явно; каталог вывода по-прежнему вне профилей (`state\ops`), права целевой учётке по-прежнему выдаются на весь путь. Параметр рабочего каталога действия снят: проба `catalog/perpl-key-probe/flow.py` называет абсолютные пути и задаёт рабочий каталог своим подпроцессам сама, от рабочего каталога процесса она не зависит. В приложении А.7 скрипт пробы переведён на ту же форму L1. Пины: форма задания и рецепт пробы закреплены новыми проверками — нет файла-обёртки, перенаправление в аргументе, набор параметров из трёх значений, без уровня запуска; прежние проверки каталога вне профилей и прав на весь путь не изменены и не ослаблены. Уточнение истории 1.5.39: причина зависания на тот момент не установлена — A/B-сим показал, что каталог вне профилей не лечит, а `0x8007010B` есть код принудительного завершения после остановки по тайм-ауту. Правка каталога оставлена как защита от прохода по чужому профилю.
 
 1.5.39 — 2026-12-31 — правка кода, рецепта пробы и уточнение эталона. Живой красный пробы А.7 на FOK 31.12.2026: вход `perpl_probe` прошёл и `cmd.exe` стартовал, но обёртка не завершилась за 120 с, событие 201 с `0x8007010B`; причина — рабочий каталог задания лежал в `$env:TEMP` установщика, то есть внутри его профиля, а задание идёт от служебной учётки, у которой нет прохода по чужому профилю, и права на сам каталог этого не исправляют. В `installer/fok/modules/91-acceptance-82.ps1` (функция `Invoke-Perpl82AsAccount`) рабочий каталог перенесён в фиксированный корень вне профилей — существующий `state\ops` под корнем установки, который снимается вместе с установкой, — и целевой учётке выдаются права на весь путь: проход по каждому родительскому каталогу и запись в каталог вывода; пароль по-прежнему уходит только в `Register-ScheduledTask`. В приложении А.7 то же исправление в рецепте пробы: рабочий каталог `C:\ngrok-window\probe`, права на весь путь, снятие выданных прав в `finally` до удаления временной учётки. Диагноз доказывается A/B-симом `tools/perpl-w82-workdir-ab.ps1` (8501 байт, `sha256` `C4B9E77FBA99A04B4C503B71F5FC5ED612E7F7946CC41066614C809D8228A028`): вариант A с рабочим каталогом в `TEMP` вызывающего и правами только на каталог, вариант B в фиксированном корне с правами на весь путь; исполняет преемник по слову владельца, пароль спрашивается интерактивно и в файлы не попадает. Уточнение эталона L1 по артефактам прогонов: второй прогон шёл сохранённым `w82sim.ps1` 6955 байт, `sha256` 5E19BA2C… без сверки после выдачи — успех определялся только кодом задания и файлом «W82SIM ok»; контрольная выгрузка в 12:24:43 показывала `perpl_svc` именем; скрипт первого (ложного GREEN) прогона не сохранился — перезаписан; противоречие снято: падать было не на чем. Пины: рабочие каталоги этих заданий не берутся из `$env:TEMP` и явная выдача прав целевой учётке на весь путь закреплены тестами модуля и документа.
 
@@ -955,7 +957,7 @@ Say 'tunnel: autostart action finished'
 
 ### А.7 perpl-window-account-probe.ps1
 
-Ворота механизма. Безвредная проверка до окна: задание под административной учёткой узла создаёт временную локальную учётку `perpl_probe` с обычными правами пользователя и случайным паролем, который живёт только в памяти, выдаёт ей право `SeBatchLogonRight` по рецепту secedit с контрольной выгрузкой, регистрирует от неё разовое задание планировщика с паролем, читает вывод `whoami` из файла, который пишет обёртка cmd, и в finally снимает задание, выданное право, учётку и её профиль. Успех считается по факту, а не по печатной метке: код возврата задания `0` (`$taskCode -eq 0`) и файл вывода `whoami.out`, содержимое которого оканчивается именем `perpl_probe` (`$who -match ($ProbeUser + '$')`); проверка в скрипте идёт именно так, и строка `ACCOUNT_PROBE ok` печатается только после неё. Ни один сохранённый пароль не используется: пароль узла в этой проверке не участвует вообще.
+Ворота механизма. Безвредная проверка до окна: задание под административной учёткой узла создаёт временную локальную учётку `perpl_probe` с обычными правами пользователя и случайным паролем, который живёт только в памяти, выдаёт ей право `SeBatchLogonRight` по рецепту secedit с контрольной выгрузкой, регистрирует от неё разовое задание планировщика с паролем, читает вывод `whoami` из файла, куда вывод перенаправляет сама командная строка задания, и в finally снимает задание, выданное право, учётку и её профиль. Успех считается по факту, а не по печатной метке: код возврата задания `0` (`$taskCode -eq 0`) и файл вывода `whoami.out`, содержимое которого оканчивается именем `perpl_probe` (`$who -match ($ProbeUser + '$')`); проверка в скрипте идёт именно так, и строка `ACCOUNT_PROBE ok` печатается только после неё. Ни один сохранённый пароль не используется: пароль узла в этой проверке не участвует вообще.
 
 Предмет пробы. Проба — ворота МЕХАНИЗМА и только механизма: она доказывает, что разовое задание планировщика от временной учётки с паролем и правом `SeBatchLogonRight` запускает процесс и возвращает его вывод. Запуск процесса с явными учётными данными (`ProcessStartInfo` с `UserName` и `Password`) из задания в session 0 не работает — дефект и матрица проб в разделе 2.8, поэтому прежняя редакция этой пробы на FOK пройти не могла. Предметная эквивалентность приёмке W82-11 на чистом узле недостижима: до установки на узле нет ни окружения Prefect, ни учётки `perpl_svc`, а приёмка запускает `python.exe` из окружения Prefect именно под `perpl_svc`. Эталон предмета — проба на laptop_2 (реальный `python.exe` из окружения Prefect под `perpl_svc` тем же кодом запуска, вывод файлом): её строка — эталон L1 ниже. Окончательное доказательство предмета — живой W82-11 первой установки: остановка по живому прогону PRECHECK при причине вне перечня даёт `PRECHECK FAIL` и останавливает окно, а не выдаёт зелёный отчёт.
 
@@ -970,8 +972,11 @@ Say 'tunnel: autostart action finished'
 # matrix in section 2.8 of the window document. The working mechanism is a one-shot scheduled task
 # registered with the account password plus SeBatchLogonRight granted to that account: the script
 # grants the right through secedit with a control export, registers the task, reads the whoami
-# output from a file written by a cmd wrapper, then removes the task, the right, the account and
-# its profile in finally. No stored password is used at all.
+# output from a file the command line of the task redirects into, then removes the task, the
+# right, the account and its profile in finally. No stored password is used at all. The form of
+# the task is the proven form L1: the redirection stands on the command line itself, there is no
+# runner file, the settings set is named explicitly, and neither the run level nor the action
+# working directory is set (matrix of 31.12.2026, see the history of 1.5.40).
 param([string]$ProbeUser = 'perpl_probe')
 $ErrorActionPreference = 'Stop'
 $log = 'C:\ngrok-window\account-probe.log'
@@ -1088,28 +1093,28 @@ try {
     if ($right.result -eq 'added') { $granted = $true }
     Say ('probe: SeBatchLogonRight ' + $right.result + ', entries ' + [string]$right.entries)
     New-Item -ItemType Directory -Path $work -Force | Out-Null
-    # The wrapper writes both streams to files of its own, so the task needs write access to the
-    # directory, and the probe process itself never redirects anything. The work directory sits in
-    # a fixed root outside every profile: a directory under TEMP of the calling administrator lies
-    # in someone else's profile, the task account cannot traverse it, and the wrapper dies with
-    # event 201 and 0x8007010B (live FOK 31.12.2026). Rights are granted on the whole path:
-    # traverse on every parent, write on the work directory itself.
+    # The task writes both streams into files of the work directory through the redirection on its
+    # own command line, so the task needs write access to the directory, and the probe process
+    # itself never redirects anything. The work directory sits in a fixed root outside every
+    # profile: a directory under TEMP of the calling administrator lies in someone else's profile
+    # and the task account cannot traverse it, so the directory outside the profiles stays as
+    # protection. Rights are granted on the whole path: traverse on every parent, write on the
+    # work directory itself.
     foreach ($p in @('C:\ngrok-window', $workRoot)) {
         & $icacls $p /grant ($ProbeUser + ':(X)') | Out-Null
     }
     & $icacls $work /grant ($ProbeUser + ':(OI)(CI)M') | Out-Null
     $outPath = Join-Path $work 'whoami.out'
     $errPath = Join-Path $work 'whoami.err'
-    $runner = Join-Path $work 'run.cmd'
-    $batch = @(
-        '@echo off',
-        '"' + $cmdExe + '" /c whoami > "' + $outPath + '" 2> "' + $errPath + '"',
-        'exit /b %ERRORLEVEL%'
-    )
-    Set-Content -LiteralPath $runner -Value $batch -Encoding Default
-    $action = New-ScheduledTaskAction -Execute $cmdExe -Argument ('/c "' + $runner + '"') -WorkingDirectory $env:SystemRoot
+    # Form L1 as proven live: the redirection stands on the command line of the task itself, no
+    # runner file, the settings set names the three values proven live, no run level and no action
+    # working directory. The wrapper form is not used: the matrix of 31.12.2026 showed it unstable,
+    # while this form passed four times with task code 0 in 7-8 seconds.
+    $argument = '/c whoami > "' + $outPath + '" 2> "' + $errPath + '"'
+    $l1Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    $action = New-ScheduledTaskAction -Execute $cmdExe -Argument $argument
     # The password goes into Register-ScheduledTask only: never into a command line, never to the log.
-    Register-ScheduledTask -TaskName $taskName -Action $action -User $ProbeUser -Password $plain -Force | Out-Null
+    Register-ScheduledTask -TaskName $taskName -Action $action -Settings $l1Settings -User $ProbeUser -Password $plain -Force | Out-Null
     $plain = $null
     Say ('probe: one-shot task ' + $taskName + ' registered for ' + $ProbeUser)
     $started = Get-Date

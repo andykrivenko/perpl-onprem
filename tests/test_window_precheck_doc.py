@@ -359,13 +359,36 @@ def test_the_account_probe_never_redirects_and_never_prints_the_password() -> No
         "перенаправление вывода делает обёртка cmd, а не сама проба"
     )
     assert "/c whoami > \"" in block, (
-        "вывод whoami обязан уходить в файл через обёртку cmd"
+        "вывод whoami обязан уходить в файл перенаправлением в аргументе задания"
     )
     assert "-Password $plain" in block, (
         "пароль уходит параметром Register-ScheduledTask"
     )
     assert "$plain = $null" in block, (
         "после регистрации задания открытый пароль обнуляется"
+    )
+
+
+def test_the_account_probe_task_carries_the_proven_form() -> None:
+    block = account_probe_block()
+    assert "run.cmd" not in block, (
+        "файл-обёртка выбрасывается целиком: матрица 31.12.2026 показала его нестабильность"
+    )
+    assert "$argument = '/c whoami > \"" in block, (
+        "перенаправление стоит прямо в аргументе cmd.exe, как в доказанной живьём форме L1"
+    )
+    assert (
+        "New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-ExecutionTimeLimit (New-TimeSpan -Minutes 5)" in block
+    ), "набор параметров задания L1 назван явно тремя значениями"
+    assert "-Settings $l1Settings" in block, (
+        "набор параметров L1 обязан уходить в регистрацию задания"
+    )
+    assert "-RunLevel" not in block, "уровень запуска в форме L1 не задаётся"
+    action = [ln for ln in block.splitlines() if "New-ScheduledTaskAction" in ln]
+    assert len(action) == 1, action
+    assert "-WorkingDirectory" not in action[0], (
+        "рабочий каталог действия в форме L1 не задаётся"
     )
 
 

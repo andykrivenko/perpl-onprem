@@ -160,7 +160,10 @@ class TestKeyProbeRun(unittest.TestCase):
         # Запуск с учётными данными из session 0 падает 0xC0000142 STATUS_DLL_INIT_FAILED
         # у любой учётки (живой прогон FOK 31.12.2026), поэтому процесс идёт разовым
         # заданием планировщика от той же учётки с её паролем.
-        self.assertIn("Register-ScheduledTask -TaskName $taskName -Action $action -User $UserName -Password $plain", text)
+        register = [ln for ln in text.splitlines() if "Register-ScheduledTask -TaskName $taskName -Action $action" in ln]
+        self.assertEqual(len(register), 1, register)
+        for part in ("-Settings $l1Settings", "-User $UserName", "-Password $plain"):
+            self.assertIn(part, register[0], "в регистрации задания нет " + part)
         self.assertNotIn("$psi.UserName = $UserName", text, "запуск с учётными данными из session 0 не работает")
 
     def test_probe_python_comes_from_prefect_venv(self):
@@ -193,9 +196,16 @@ class TestKeyProbeScheduledTask(unittest.TestCase):
         self.assertIn("function Invoke-Perpl82AsAccount {", text)
         return text.split("function Invoke-Perpl82AsAccount {", 1)[1].split("# --- Цели окна ---", 1)[0]
 
+    def register_line(self) -> str:
+        lines = [ln for ln in self.block().splitlines() if "Register-ScheduledTask -TaskName $taskName -Action $action" in ln]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
     def test_run_is_a_scheduled_task_with_the_account_password(self):
         b = self.block()
-        self.assertIn("Register-ScheduledTask -TaskName $taskName -Action $action -User $UserName -Password $plain", b)
+        line = self.register_line()
+        self.assertIn("-User $UserName", line)
+        self.assertIn("-Password $plain", line)
         self.assertNotIn("$psi.UserName", b, "запуск от учётки через StartInfo в session 0 не работает")
         self.assertNotIn("ProcessStartInfo", b)
 
@@ -215,10 +225,12 @@ class TestKeyProbeScheduledTask(unittest.TestCase):
 
     def test_password_never_goes_to_the_command_line(self):
         b = self.block()
-        runner = b.split("$runnerText = @(", 1)[1].split("Set-Content -Path $runner", 1)[0]
-        self.assertNotIn("$plain", runner, "пароль не попадает в командный файл")
-        self.assertNotIn("$Password", runner)
+        argument = [ln for ln in b.splitlines() if "$argument = " in ln]
+        self.assertEqual(len(argument), 1, argument)
+        self.assertNotIn("$plain", argument[0], "пароль не попадает в аргумент задания")
+        self.assertNotIn("$Password", argument[0])
         self.assertIn("$cred.GetNetworkCredential().Password", b)
+        self.assertIn("-Password $plain", self.register_line())
 
     def test_timeout_stops_the_task_and_keeps_the_shape(self):
         b = self.block()
@@ -249,6 +261,36 @@ class TestKeyProbeScheduledTask(unittest.TestCase):
         self.assertIn("/grant \"' + $UserName + ':(OI)(CI)M\"", b)
         self.assertLess(b.index("/grant \"' + $UserName + ':(X)\""), b.index("/grant \"' + $UserName + ':(OI)(CI)M\""),
                         "проход по пути выдаётся до записи в каталог вывода")
+
+    def test_the_task_has_no_runner_file(self):
+        """Файл-обёртка выбрасывается целиком: матрица 31.12.2026 показала его нестабильность
+        (255 без вывода в изоляции, зависание в сочетании), а форма без обёртки прошла
+        четыре раза кодом 0 за 7-8 с."""
+        b = self.block()
+        self.assertNotIn("run.cmd", b)
+        self.assertNotIn("$runnerText", b)
+        self.assertNotIn("Set-Content", b)
+
+    def test_the_redirect_stands_in_the_cmd_argument(self):
+        """Форма L1: перенаправление стоит прямо в аргументе cmd.exe, как в доказанной живьём."""
+        b = self.block()
+        self.assertIn("$argument = '/c \"\"' + $FilePath + '\" ' + $Arguments + ' > \"' + $outFile + '\" 2> \"' + $errFile + '\"\"'", b)
+        self.assertIn("-Execute (Join-Path $env:SystemRoot 'System32\\cmd.exe') -Argument $argument", b)
+
+    def test_the_settings_set_names_the_three_proven_values(self):
+        b = self.block()
+        self.assertIn("New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)", b)
+        self.assertIn("-Settings $l1Settings", self.register_line())
+
+    def test_no_run_level_and_no_action_working_directory(self):
+        """Форма L1 не задаёт ни уровень запуска, ни рабочий каталог действия, и параметр
+        рабочего каталога снят: проба называет абсолютные пути сама."""
+        b = self.block()
+        self.assertNotIn("-RunLevel", b)
+        self.assertNotIn("[string]$WorkingDirectory", b)
+        action = [ln for ln in b.splitlines() if "New-ScheduledTaskAction" in ln]
+        self.assertEqual(len(action), 1, action)
+        self.assertNotIn("-WorkingDirectory", action[0], "рабочий каталог действия в форме L1 не задаётся")
 
 
 class TestConfigTargets(unittest.TestCase):

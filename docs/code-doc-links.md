@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 204. Со связью: 149. Без связи, под исключением: 55.
+Модулей в карте модулей: 204. Со связью: 150. Без связи, под исключением: 54.
 
 Документов в реестре: 75. Продуктовых: 46. Служебных: 29.
 
@@ -163,7 +163,7 @@
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-etap8-ustanovshchik-fok.md` | каталог задачи |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-karta-rabot.md` | каталог задачи |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
-| `catalog/perpl-key-probe/flow.py` | `docs/perpl-okno-zhivogo-progona-fok.md` | каталог задачи |
+| `catalog/perpl-key-probe/flow.py` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
 | `catalog/perpl-limiter-watchdog/flow.py` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
 | `catalog/perpl-limiter-watchdog/flow.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
@@ -449,6 +449,7 @@
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-paket-revyu-shag23.md` | полный путь |
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `tools/perpl-inspect-verify.ps1` | `docs/perpl-razbor-shag18-verifier-inspect.md` | полный путь |
+| `tools/perpl-w82-taskform-matrix.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/perpl-w82-workdir-ab.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/plugin-credits.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/plugin-credits.test.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
@@ -594,7 +595,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 24 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 25 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
