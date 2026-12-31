@@ -95,11 +95,48 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         return $false
     }
 
-    # Запуск процесса от служебной учётки с перенаправлением вывода. Пароль
-    # живёт в защищённой строке в памяти установщика: ни в командной строке, ни
-    # в окружении, ни в журнале его нет. Start-Process взят не был: он не даёт
-    # одновременно задать учётные данные и перенаправить вывод в память, а
-    # воротам нужен именно разбор вывода.
+    # Право «Вход в качестве элемента пакетного задания» у учётки: только чтение
+    # политики узла (выгрузка secedit и разбор строки права), без изменения. SID в
+    # выгруженной политике идёт со звёздочкой, поэтому своя запись узнаётся в обоих
+    # видах. Выгрузка не удалась — права считать отсутствующим, и запуск не идёт.
+    function Test-Perpl82BatchLogonRight {
+        param([string]$Sid)
+        $inf = Join-Path $env:TEMP ('perpl-batch-check-' + [guid]::NewGuid().ToString('N') + '.inf')
+        try {
+            try { $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\secedit.exe') -Arguments ('/export /cfg "' + $inf + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 120 } catch { }
+            if (-not (Test-Path $inf)) { return $false }
+            $needle = '*' + $Sid
+            foreach ($line in @(Get-Content -Path $inf -Encoding Unicode)) {
+                if ($line -match '^\s*SeBatchLogonRight\s*=') {
+                    $v = [string](($line -split '=', 2)[1]).Trim()
+                    if (-not $v) { return $false }
+                    foreach ($e in @($v -split ',' | ForEach-Object { $_.Trim() })) {
+                        if ($e -eq $Sid -or $e -eq $needle) { return $true }
+                    }
+                    return $false
+                }
+            }
+            return $false
+        } finally {
+            Remove-Item -Path $inf -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Запуск процесса от служебной учётки разовым заданием планировщика. Причина:
+    # запуск с учётными данными (ProcessStartInfo с UserName и Password) из задания
+    # планировщика в session 0 падает 0xC0000142 STATUS_DLL_INIT_FAILED у любой
+    # учётки — и у администратора, и с профилем, и с LoadUserProfile; доказано
+    # живыми пробами на FOK 31.12.2026. На laptop_2 дефект не всплывал: установка
+    # шла из интерактивного сеанса. Рабочий механизм, сверенный живым прогоном на
+    # FOK: разовое задание от целевой учётки с паролем плюс право
+    # SeBatchLogonRight у неё; без права планировщик отказывает 0x80070569 до
+    # старта задания. Пароль уходит только в Register-ScheduledTask: ни в
+    # командную строку, ни в окружение, ни в журнал он не попадает.
+    # Задание не отдаёт потоки родителю, поэтому вывод идёт в файлы: каталог
+    # создаётся установщиком, право записи в него выдаётся целевой учётке явно,
+    # чтобы не зависеть от прав по умолчанию. Код возврата берётся из итога
+    # задания, а вывод читается по разбору ключей ASCII, поэтому кодировка
+    # остальных строк на ворота не влияет.
     function Invoke-Perpl82AsAccount {
         param(
             [string]$UserName,
@@ -109,29 +146,68 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
             [string]$WorkingDirectory,
             [int]$TimeoutSec = 300
         )
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $FilePath
-        $psi.Arguments = $Arguments
-        $psi.WorkingDirectory = $WorkingDirectory
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.RedirectStandardInput = $true
-        $psi.UserName = $UserName
-        $psi.Password = $Password
-        $psi.Domain = $env:COMPUTERNAME
-        $p = New-Object System.Diagnostics.Process
-        $p.StartInfo = $psi
-        $null = $p.Start()
-        $p.StandardInput.Close()
-        $out = $p.StandardOutput.ReadToEnd()
-        $err = $p.StandardError.ReadToEnd()
-        if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-            try { $null = Invoke-PerplProcess -FilePath "$env:SystemRoot\System32\taskkill.exe" -Arguments ('/T /F /PID ' + $p.Id) -WorkingDirectory $env:SystemRoot -TimeoutSec 30 } catch { }
-            return @{ code = -1; stdout = $out; stderr = $err; timeout = $true }
+        $acct = Get-LocalUser -Name $UserName -ErrorAction SilentlyContinue
+        if (-not $acct) { throw ('provisioning fault: учётка ' + $UserName + ' не найдена, задание пробы не создаётся') }
+        $sid = [string]$acct.SID.Value
+        # Право проверяется до запуска: его отсутствие — отказ подготовки, а не
+        # красный W82-11, поэтому перечень причин А.11.1 остаётся стабильным.
+        if (-not (Test-Perpl82BatchLogonRight -Sid $sid)) {
+            throw ('provisioning fault: у учётки ' + $UserName + ' нет права SeBatchLogonRight, задание пробы не создаётся')
         }
-        return @{ code = [int]$p.ExitCode; stdout = $out; stderr = $err; timeout = $false }
+        $tag = [guid]::NewGuid().ToString('N')
+        $work = Join-Path $env:TEMP ('perpl-w82-11-' + $tag)
+        $taskName = 'perpl-w82-11-probe-' + $tag
+        $runner = Join-Path $work 'run.cmd'
+        $outFile = Join-Path $work 'probe.out'
+        $errFile = Join-Path $work 'probe.err'
+        $stdout = ''
+        $stderr = ''
+        $code = -1
+        $timeout = $false
+        try {
+            $null = New-Item -ItemType Directory -Path $work -Force
+            # Право записи целевой учётке на каталог вывода: без него перенаправление
+            # из задания не создаст файлы и ворота увидели бы пустой вывод.
+            $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $work + '" /grant "' + $UserName + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+            # Обёртка нужна ради перенаправления: у задания нет потоков родителя, а
+            # cmd.exe отдаёт код возврата дочернего процесса как свой.
+            $runnerText = @(
+                '@echo off'
+                ('"' + $FilePath + '" ' + $Arguments + ' > "' + $outFile + '" 2> "' + $errFile + '"')
+                'exit /b %ERRORLEVEL%'
+            ) -join "`r`n"
+            Set-Content -Path $runner -Value $runnerText -Encoding Default
+            $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument ('/c "' + $runner + '"') -WorkingDirectory $WorkingDirectory
+            $cred = New-Object System.Management.Automation.PSCredential($UserName, $Password)
+            $plain = $cred.GetNetworkCredential().Password
+            Register-ScheduledTask -TaskName $taskName -Action $action -User $UserName -Password $plain -Force | Out-Null
+            $plain = $null
+            $started = Get-Date
+            $deadline = $started.AddSeconds($TimeoutSec)
+            Start-ScheduledTask -TaskName $taskName
+            while ($true) {
+                Start-Sleep -Seconds 2
+                $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+                $state = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State
+                # Признак завершения: задание уже стартовало и больше не идёт.
+                $ran = [bool]($info -and $info.LastRunTime -and ([datetime]$info.LastRunTime) -ge $started.AddSeconds(-5))
+                if ($ran -and $state -ne 'Running' -and $state -ne 'Queued') { $code = [int]$info.LastTaskResult; break }
+                if ((Get-Date) -gt $deadline) { $timeout = $true; break }
+            }
+            if ($timeout) {
+                # Принудительное завершение: иначе процесс учётки пережил бы приёмку.
+                try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
+                $code = -1
+            }
+            if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
+            if (Test-Path $errFile) { $stderr = [string](Get-Content -Path $errFile -Raw -Encoding Default) }
+        } finally {
+            try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+            Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return @{ code = $code; stdout = $stdout; stderr = $stderr; timeout = $timeout }
     }
+
 
     # --- Цели окна ---
 

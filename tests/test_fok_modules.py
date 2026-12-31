@@ -1077,6 +1077,47 @@ class TestProcessHelperCarriesSecretsSafely(unittest.TestCase):
         self.assertNotIn("$StandardInput", block.split("таймаут", 1)[1].split("\n", 1)[0])
 
 
+class TestBatchLogonRightForProbe(unittest.TestCase):
+    """Право SeBatchLogonRight для perpl_svc (живой дефект session 0, FOK 31.12.2026).
+
+    Проба ключа приёмки 8.2 идёт разовым заданием планировщика от perpl_svc, а без
+    права «Вход в качестве элемента пакетного задания» планировщик отказывает
+    0x80070569 до старта задания. Право выдаётся шагом accounts и снимается откатом.
+    """
+
+    def block(self) -> str:
+        t = module_text("01-accounts.ps1")
+        self.assertIn("function Set-PerplBatchLogonRight {", t)
+        return t.split("function Set-PerplBatchLogonRight {", 1)[1].split("\nInvoke-PerplStep -Name 'accounts'", 1)[0]
+
+    def test_right_is_applied_with_secedit_and_checked_by_control_export(self):
+        b = self.block()
+        self.assertIn("/export /cfg", b)
+        self.assertIn("/configure /db", b)
+        self.assertIn("/areas USER_RIGHTS", b)
+        # Код возврата secedit доказательством не служит: он бывает 1 и при успехе.
+        self.assertIn("контрольная выгрузка", b)
+        self.assertIn("if ($Mode -eq 'add' -and -not $nowPresent) { throw", b)
+        self.assertIn("if ($Mode -eq 'remove' -and $nowPresent) { throw", b)
+
+    def test_sid_comes_from_the_account_not_from_its_name(self):
+        t = module_text("01-accounts.ps1")
+        self.assertIn("$svcSid = [string]$svcUser.SID.Value", t)
+        self.assertIn("Get-LocalUser -Name 'perpl_svc'", t)
+        self.assertIn("if (-not $svcUser) { throw", t)
+
+    def test_grant_is_idempotent_and_rollback_covers_only_a_new_grant(self):
+        b = self.block()
+        self.assertIn("if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'", b)
+        t = module_text("01-accounts.ps1")
+        self.assertIn("if ($batch.result -eq 'added') {", t)
+        self.assertIn("Register-PerplRollback -Undo { param($s) $null = Set-PerplBatchLogonRight -Sid $s -Mode remove }", t)
+
+    def test_journal_keeps_fact_and_length_only(self):
+        t = module_text("01-accounts.ps1")
+        self.assertIn("batch_logon_right = @{ result = $batch.result; entries = $batch.entries }", t)
+
+
 class TestInstallWiring(unittest.TestCase):
     """Проводка модулей в install-fok.ps1: полный состав и порядок дизайна."""
 

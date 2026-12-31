@@ -165,3 +165,33 @@ def test_frozen_value_carriers_are_reported():
 def test_backup_copy_is_described_as_dpapi_of_install_account():
     t = text()
     assert "копия содержит DPAPI-блобы учётной записи установки" in t
+
+
+def test_batch_logon_right_is_removed_with_the_service_account():
+    """Право SeBatchLogonRight снимается вместе с учёткой perpl_svc.
+
+    Установщик выдаёт право для разового задания пробы ключа в приёмке 8.2; без
+    снятия политика узла оставила бы SID удалённой учётки. Способ тот же, что в
+    установщике, и решение принимает контрольная выгрузка, а не код возврата
+    secedit: он бывает 1 и при успехе.
+    """
+    t = text()
+    assert "function Remove-PerplBatchLogonRight {" in t
+    helper = t.split("function Remove-PerplBatchLogonRight {", 1)[1].split("if (-not $KeepAccounts) {", 1)[0]
+    assert "/export /cfg" in helper
+    assert "/configure /db" in helper
+    assert "/areas USER_RIGHTS" in helper
+    assert "if (-not $present) { return 'absent' }" in helper, "отсутствие SID — пропуск, а не ошибка"
+    assert "if ($stillPresent) { throw" in helper
+
+
+def test_batch_logon_right_removal_runs_before_the_account_is_deleted():
+    t = text()
+    assert "$svcSid = [string](Get-LocalUser -Name $n).SID.Value" in t, "SID берётся у учётки, не по имени"
+    assert t.index("$null = Remove-PerplBatchLogonRight -Sid $svcSid") < t.index("Remove-LocalUser -Name $n")
+
+
+def test_unsuccessful_right_removal_is_reported_as_a_remainder():
+    t = text()
+    assert "$policyLeft += $n" in t
+    assert "право SeBatchLogonRight не снято: " in t
