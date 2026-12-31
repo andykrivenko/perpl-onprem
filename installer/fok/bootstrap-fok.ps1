@@ -131,7 +131,7 @@ try {
     #    прежняя рабочая копия не уничтожается до успешной распаковки новой.
     #    Если прошлый прогон упал на обмене и оставил .old при отсутствующем $dst —
     #    сначала восстанавливаем рабочую копию из .old.
-    $instBase = Join-Path (Join-Path $Root 'releases\installer')
+    $instBase = Join-Path $Root 'releases\installer'
     $dst = Join-Path $instBase $sha.Substring(0, 12)
     $new = $dst + '.new'
     $old = $dst + '.old'
