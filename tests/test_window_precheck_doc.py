@@ -277,6 +277,31 @@ def test_the_first_command_accepts_only_the_measured_vault_causes() -> None:
     )
 
 
+def test_the_missing_batch_logon_right_is_a_provisioning_fault() -> None:
+    prose = section_between(SECTION_FIRST, SECTION_SECOND)
+    assert "Рядом с этим перечнем стоит отказ подготовки" in prose, (
+        "отказ подготовки обязан стоять рядом с перечнем причин А.11.1, иначе первый случай прочтут как обычный красный"
+    )
+    assert "provisioning fault" in prose, (
+        "отказ подготовки обязан быть назван тем же текстом, что даёт код приёмки"
+    )
+    assert "91-acceptance-82.ps1" in prose and "строка 155" in prose, (
+        "место отказа обязано быть указано файлом и строкой, иначе формулировку не сверить с кодом"
+    )
+    assert "SeBatchLogonRight" in prose, (
+        "причина отказа подготовки обязана быть названа: отсутствие права SeBatchLogonRight у учётной записи пробы"
+    )
+    assert "не красный критерий W82-11" in prose, (
+        "отказ подготовки обязан быть отделён от красного критерия W82-11"
+    )
+    assert "не повод зачитать окно с кодом 3" in prose, (
+        "отказ подготовки не даёт права зачесть окно с кодом 3"
+    )
+    assert "отказ подготовки, который разбирается до зачёта прогона" in prose, (
+        "порядок обязан быть назван: отказ подготовки разбирается до зачёта прогона"
+    )
+
+
 def section_between(start_marker: str, end_marker: str) -> str:
     """Кусок документа между двумя маркерами: заголовок начала входит, конец нет."""
     text = DOC.read_text(encoding="utf-8")
@@ -541,11 +566,24 @@ def test_the_fifth_deviation_is_recorded_retroactively() -> None:
 
 def test_both_slots_are_marked_before_the_merge() -> None:
     package = section_between("### 2.1 Пакет и лок", "### 2.2 Загрузчик")
-    assert "Слот до слияния, незаполненный: числа пакета П44" in package, (
-        "слот чисел П44 и отпечатка нового uninstall-fok.ps1 обязан быть помечен"
+    assert "Слот до слияния, незаполненный: числа пакета П44" not in package, (
+        "слот П44 заполнен числами пересборки, пометки о незаполненности быть не должно"
     )
-    assert "слияние запрещено" in package, (
-        "без заполненного слота слияние запрещено"
+    assert "Слот П44 заполнен по описи нового пакета" in package, (
+        "слот чисел П44 и отпечатка нового uninstall-fok.ps1 обязан нести числа пересборки"
+    )
+    for fact in (
+        "fok-installer-20261231123930.zip",
+        "20578655",
+        "8167D5DAE5C330ADA367271C800D12DE54E2A7D6B97AEC16A67FE027E0EFB861",
+        "d02d01480defb36a7082ab6f21db30a343ac7fa6",
+        "2026-12-31T09:40:16Z",
+        "29059 байт",
+        "62395E6D13DB59D6851B3C75068C91C1D26CE4DD2A5A66541CCFC419FA5FDB08",
+    ):
+        assert fact in package, "в слоте П44 потерян факт пересборки: " + fact
+    assert "слияние этой ветки держит только слово владельца" in package, (
+        "заполненный слот не держит слияние, его держит только слово владельца"
     )
     probe = section_between("### А.7 perpl-window-account-probe.ps1", "### А.8 ")
     assert "Слот L1, незаполненный до слияния" not in probe, (
@@ -567,6 +605,3 @@ def test_both_slots_are_marked_before_the_merge() -> None:
         "событий 104/101",
     ):
         assert fact in probe, "в строке эталона L1 потерян факт: " + fact
-    assert "слияние запрещено" in package, (
-        "слот чисел П44 остаётся незаполненным, и без него слияние запрещено"
-    )
