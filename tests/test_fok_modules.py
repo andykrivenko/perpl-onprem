@@ -5407,6 +5407,130 @@ class TestAclRemovalBySid(unittest.TestCase):
                         t.index(call), "снятие ACE регистрируется раньше, чем ACE выданы")
 
 
+class TestProfileRightsBySid(unittest.TestCase):
+    r"""Права служебных учёток на профиль хранилища выдаются по SID (дефект D10).
+
+    Живой факт 26.12: движок не стартовал, пока perpl_eng не получил права на
+    C:\Users\pplx_svc\.cache, а установщик не выдавал прав вовсе. Набор прав минимальный,
+    источник — живой laptop_2: движку Modify на .cache, .config и .local профиля
+    хранилища, мосту — на AppData\Local\opencode-mcp. Прав на корень профиля у служебных
+    учёток нет: каталоги создаются заранее, права наследуются вниз.
+    """
+
+    def grant_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Grant-PerplAclSid {", t, "в установщике нет выдачи прав по SID")
+        return t.split("function Grant-PerplAclSid {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_helper_grants_by_sid_with_downward_inheritance(self):
+        block = self.grant_block()
+        self.assertIn("$Sid = Get-PerplAccountSid -Account $Account", block, "права выдаются не по SID")
+        self.assertIn("New-Object System.Security.Principal.SecurityIdentifier($Sid)", block,
+                      "ACE строится не по SID")
+        self.assertIn("'ContainerInherit, ObjectInherit'", block, "права не наследуются вниз")
+        self.assertIn("Set-Acl -LiteralPath $Path -AclObject $acl", block, "ACL не записывается")
+        self.assertNotIn("icacls", block, "права выдаются через icacls, а не по SID")
+
+    def test_helper_refuses_an_unresolved_account_and_a_missing_folder(self):
+        block = self.grant_block()
+        self.assertIn("SID учётки ' + $Account + ' не разрешился", block,
+                      "нераспознанная учётка не даёт отказа")
+        self.assertIn("каталога ' + $Path + ' нет", block, "отсутствие каталога не даёт отказа")
+
+    def test_helper_registers_removal_and_reads_the_acl_back(self):
+        block = self.grant_block()
+        self.assertIn("Register-PerplRollback -Undo { param($p, $s) $null = Remove-PerplAclSid -Path $p -Sid $s }",
+                      block, "выданное право не снимается откатом")
+        self.assertIn("state = 'present'", block,
+                      "уже стоящая запись того же SID не отличима от выданной")
+        self.assertIn("контрольное чтение ACL", block, "выдача не проверяется обратным чтением ACL")
+
+    def test_helper_is_exported(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("Grant-PerplAclSid", t.split("Export-ModuleMember -Function")[1],
+                      "выдача прав не экспортирована: шаги её не увидят")
+
+    def test_engine_creates_folders_grants_rights_and_only_then_starts(self):
+        t = module_text("09-engine.ps1")
+        self.assertIn("foreach ($rel in @('.cache', '.config', '.local'))", t,
+                      "движку не выданы права на каталоги профиля хранилища")
+        self.assertIn("Grant-PerplAclSid -Path $dir -Account $acct -Rights 'Modify'", t,
+                      "права движку выдаются не на каталоги профиля хранилища")
+        self.assertLess(t.index("New-Item -ItemType Directory -Path $dir"),
+                        t.index("Grant-PerplAclSid -Path $dir"), "права выдаются до создания каталога")
+        self.assertLess(t.index("Grant-PerplAclSid -Path $dir"),
+                        t.index("$result.started = (Start-PerplService"),
+                        "права выдаются после старта службы")
+        self.assertNotIn("Grant-PerplAclSid -Path $profile ", t, "права выданы на корень профиля")
+        self.assertIn("Источник прав — живой laptop_2, снятие преемника 01.01.2027, только чтение.", t,
+                      "источник набора прав не назван")
+
+    def test_bridge_grants_its_own_folder_and_only_then_starts(self):
+        t = module_text("09-bridge.ps1")
+        self.assertIn("$mcpData = Join-Path $profile 'AppData\\Local\\opencode-mcp'", t,
+                      "каталог моста не берётся из профиля хранилища")
+        self.assertIn("Grant-PerplAclSid -Path $mcpData -Account $acct -Rights 'Modify'", t,
+                      "мосту не выдано право на его каталог в профиле хранилища")
+        self.assertLess(t.index("New-Item -ItemType Directory -Path $mcpData"),
+                        t.index("Grant-PerplAclSid -Path $mcpData"), "право выдаётся до создания каталога")
+        self.assertLess(t.index("Grant-PerplAclSid -Path $mcpData"),
+                        t.index("$result.started = (Start-PerplService"),
+                        "право выдаётся после старта службы")
+        self.assertNotIn("Grant-PerplAclSid -Path $profile ", t, "права выданы на корень профиля")
+        self.assertIn("Источник прав — живой laptop_2, снятие преемника 01.01.2027, только чтение.", t,
+                      "источник набора прав не назван")
+
+    def test_bridge_tells_the_truth_about_installing_its_runtime_parts(self):
+        t = module_text("09-bridge.ps1")
+        code = "\n".join(line for line in t.splitlines() if not line.strip().startswith("#"))
+        self.assertNotIn("the manifest has no entry for it", code,
+                         "текст ошибки говорит, что пина в манифесте нет")
+        self.assertNotIn("the manifest does not pin", t,
+                         "шапка говорит, что части не пинятся манифестом")
+        self.assertIn("step 2 of this module installs it at place from the pinned input of the manifest", code,
+                      "текст ошибки не говорит, что часть ставит сам модуль")
+        self.assertIn("step 3 of this module installs it at place from the pinned input of the manifest", code,
+                      "текст ошибки не говорит, что часть ставит сам модуль")
+
+
+class TestProfileRightsLive(unittest.TestCase):
+    """Живой отказ выдачи прав, когда имя учётки не разрешилось в SID (дефект D10)."""
+
+    def test_grant_refuses_an_account_that_does_not_resolve(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой отказ выдачи прав не проверяется")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            target = tmp / "cache"
+            target.mkdir()
+            script = tmp / "grant.ps1"
+            script.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                f"Import-Module '{COMMON}' -Force\n"
+                f"try {{ Grant-PerplAclSid -Path '{target}' -Account 'perpl_no_such_account' -Rights 'Modify' }}\n"
+                "catch { Write-Output ('REFUSED=' + $_.Exception.Message); exit 0 }\n"
+                "Write-Output 'REFUSED=none'\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+            still_there = target.exists()
+        out = proc.stdout + proc.stderr
+        self.assertIn("не разрешился", out, "права выданы по нераспознанному имени: " + out)
+        self.assertTrue(still_there, "каталог тронут при отказе: " + out)
+
+
 class TestAccountRollbackProfile(unittest.TestCase):
     """Откат учётки снимает и профиль, созданный установкой (живой факт 8r5).
 
@@ -5425,25 +5549,51 @@ class TestAccountRollbackProfile(unittest.TestCase):
         self.assertIn("function Remove-PerplInstalledAccount {", t, "нет единого снятия учётки в откате")
         return t.split("function Remove-PerplInstalledAccount {", 1)[1].split("\nfunction ", 1)[0]
 
-    def test_profile_hive_is_unloaded_before_the_folder_goes(self):
+    def test_hive_state_is_read_before_and_after_the_unload(self):
         block = self.profile_block()
-        self.assertIn("('HKU\\' + $Sid)", block, "куст профиля не выгружается")
-        self.assertIn("('HKU\\' + $Sid + '_Classes')", block, "куст _Classes не выгружается")
-        self.assertIn("ProfileList", block, "запись ProfileList не снимается")
+        self.assertIn("foreach ($suffix in @('', '_Classes'))", block, "кусты профиля перебираются не по суффиксам")
+        self.assertIn("$hive = 'HKU\\' + $Sid + $suffix", block, "куст профиля не выгружается")
+        self.assertIn("$key = 'HKU:\\' + $Sid + $suffix", block, "состояние куста не читается по HKU:")
+        self.assertIn("$loadedBefore = Test-Path -LiteralPath $key", block,
+                      "факт загрузки куста до выгрузки не читается")
+        self.assertIn("$loadedAfter = Test-Path -LiteralPath $key", block,
+                      "факт загрузки куста после выгрузки не читается")
+        self.assertLess(block.index("$loadedBefore = Test-Path"), block.index("& $reg unload $hive"),
+                        "состояние куста читается после выгрузки")
+        self.assertLess(block.index("& $reg unload $hive"), block.index("$loadedAfter = Test-Path"),
+                        "состояние куста читается до выгрузки")
+        self.assertIn("loaded_before = [bool]$loadedBefore; code = $code; loaded_after = [bool]$loadedAfter", block,
+                      "исходы выгрузки куста не попадают в журнал")
         self.assertLess(block.index("reg.exe"), block.index("ProfileList\\' + $Sid"))
         self.assertLess(block.index("ProfileList\\' + $Sid"), block.index("Remove-Item -LiteralPath $prof"),
                         "каталог профиля снимается раньше записи реестра")
-        self.assertIn("$Sid + '_Classes'", block)
 
     def test_profile_removal_is_not_silent(self):
         block = self.profile_block()
         self.assertIn("profile-rollback", block, "неудача снятия профиля не попадает в журнал")
 
-    def test_pre_existing_profile_is_left_alone(self):
+    def test_account_removal_has_no_pre_existing_profile_flag(self):
         block = self.account_block()
-        self.assertIn("if ((-not $HadProfile) -and $sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }",
-                      block, "профиль снимается без учёта того, был ли он до установки")
-        self.assertIn("[Parameter(Mandatory=$true)][bool]$HadProfile", block)
+        self.assertIn("if ($sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }", block,
+                      "профиль созданной учётки снимается не всегда: дефект D11")
+        self.assertNotIn("HadProfile", block, "флаг «профиль был до установки» остался: дефект D11")
+
+    def test_profile_folder_comes_from_the_profile_list_record(self):
+        block = self.profile_block()
+        self.assertIn("$prof = Get-PerplProfilePath -Sid $Sid", block,
+                      "каталог профиля не берётся из ProfileImagePath записи ProfileList: дефект D11")
+        self.assertNotIn("Join-Path (Join-Path $env:SystemDrive 'Users') $Name", block,
+                         "каталог профиля собирается из имени учётки: дефект D11")
+        self.assertLess(block.index("$prof = Get-PerplProfilePath"), block.index("& $reg delete"),
+                        "путь профиля читается после снятия записи ProfileList")
+
+    def test_busy_hive_keeps_the_profile_list_record(self):
+        block = self.profile_block()
+        self.assertIn("if ($busy) {", block, "занятый куст не останавливает снятие записи ProfileList")
+        self.assertIn("profilelist = 'kept'", block, "остаток записи ProfileList не фиксируется явно")
+        self.assertLess(block.index("if ($busy) {"), block.index("& $reg delete"),
+                        "запись ProfileList снимается даже при занятом кусте: дефект D12")
+        self.assertIn("state = 'busy'", block, "занятый куст не отражён в возврате снятия профиля")
 
     def test_profile_goes_before_the_account(self):
         block = self.account_block()
@@ -5451,28 +5601,29 @@ class TestAccountRollbackProfile(unittest.TestCase):
                         block.index("Remove-LocalUser -Name $Name"),
                         "учётка удаляется раньше профиля: профиль остаётся без владельца")
 
-    def test_accounts_rollback_uses_the_helper_and_learns_the_profile_up_front(self):
+    def test_accounts_rollback_does_not_guess_the_profile_by_folder(self):
         t = module_text("01-accounts.ps1")
-        call = "Register-PerplRollback -Undo { param($a, $had) Remove-PerplInstalledAccount -Name $a -HadProfile $had } -UndoArgs @($name, [bool]$hadProfile)"
+        call = "Register-PerplRollback -Undo { param($a) Remove-PerplInstalledAccount -Name $a } -UndoArgs @($name)"
         self.assertIn(call, t, "откат учётки не снимает профиль")
-        self.assertIn("$hadProfile = Test-Path -LiteralPath (Join-Path (Join-Path $env:SystemDrive 'Users') $name)", t)
-        self.assertLess(t.index("$hadProfile = Test-Path"), t.index("New-LocalUser -Name $name"),
-                        "признак профиля снимается после создания учётки")
+        self.assertNotIn("$hadProfile", t, "догадка о профиле по папке осталась: дефект D11")
+        self.assertNotIn("Join-Path (Join-Path $env:SystemDrive 'Users') $name", t,
+                         "признак профиля снимается по папке: дефект D11")
 
 
 class TestAccountRollbackProfileLive(unittest.TestCase):
-    """Живой прогон снятия учётки в откате на подменённом reg.exe.
+    """Живой прогон снятия учётки в откате на подставном reg.exe.
 
-    reg.exe подменён скриптом, который пишет вызовы в журнал; ProfilList и каталог
-    профиля живут в подставном SystemDrive. Проверяется порядок: куст → запись
-    ProfileList → каталог → учётка, и то, что профиль, существовавший до установки,
-    не трогается.
+    reg.exe подменён скриптом, который пишет вызовы в журнал; каталоги профиля живут в
+    подставном SystemDrive. Реестра на прогоне нет, поэтому путь профиля и состояние
+    кустов подменяются в области модуля. Проверяется порядок куст → запись ProfileList →
+    каталог → учётка, поведение при занятом кусте (дефект D12) и то, что каталог берётся
+    из записи ProfileList, а не из имени учётки (дефект D11).
     """
 
     SID = "S-1-5-21-4444444444-5555555555-6666666666-1041"
     NAME = "pplx_svc"
 
-    def _run(self, had_profile: bool) -> str:
+    def _run(self, busy: bool, record: bool = True) -> str:
         import subprocess
         import tempfile
 
@@ -5487,6 +5638,8 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
             fake.mkdir()
             log = tmp / "calls.log"
             log.write_text("", encoding="utf-8")
+            journal = tmp / "journal.log"
+            journal.write_text("", encoding="utf-8")
             (fake / "System32").mkdir()
             reg = fake / "System32" / "reg.exe"
             reg.write_text(
@@ -5501,17 +5654,34 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
             body = (
                 "$ErrorActionPreference = 'Stop'\n"
                 f"Import-Module '{COMMON}' -Force\n"
+                f"$mod = @(Get-Module | Where-Object {{ $_.Path -eq '{COMMON}' }})[0]\n"
                 f"$env:SystemRoot = '{fake}'\n"
                 f"$env:SystemDrive = '{fake}'\n"
                 f"$env:PERPL_TEST_LOG = '{log}'\n"
-                "$prof = Join-Path (Join-Path $env:SystemDrive 'Users') '" + self.NAME + "'\n"
+                f"$env:PERPL_TEST_JOURNAL = '{journal}'\n"
+                f"$env:PERPL_TEST_HIVE = '{'1' if busy else '0'}'\n"
+                f"$env:PERPL_TEST_RECORD = '{'1' if record else '0'}'\n"
+                "$prof = Join-Path (Join-Path $env:SystemDrive 'Users') '" + self.NAME + ".FOK-AI'\n"
+                "$guess = Join-Path (Join-Path $env:SystemDrive 'Users') '" + self.NAME + "'\n"
                 "$null = New-Item -ItemType Directory -Path $prof -Force\n"
+                "$null = New-Item -ItemType Directory -Path $guess -Force\n"
+                "$env:PERPL_TEST_PROFILE = $(if ($env:PERPL_TEST_RECORD -eq '1') { $prof } else { '' })\n"
+                "& $mod {\n"
+                "    $script:JournalPath = $env:PERPL_TEST_JOURNAL\n"
+                "    function script:Get-PerplProfilePath { param([string]$Account, [string]$Sid) return [string]$env:PERPL_TEST_PROFILE }\n"
+                "    function script:Test-Path {\n"
+                "        param([string]$LiteralPath)\n"
+                "        if ($LiteralPath -like 'HKU:*') { return ($env:PERPL_TEST_HIVE -eq '1') }\n"
+                "        return Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath\n"
+                "    }\n"
+                "}\n"
                 "function global:Get-LocalUser { param([string]$Name, $ErrorAction)\n"
                 "    return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = '" + self.SID + "' } } }\n"
                 "function global:Remove-LocalUser { param([string]$Name, $ErrorAction)\n"
                 "    Add-Content -Path $env:PERPL_TEST_LOG -Value ('account ' + $Name) }\n"
-                f"Remove-PerplInstalledAccount -Name '{self.NAME}' -HadProfile ${'true' if had_profile else 'false'}\n"
+                f"$null = Remove-PerplInstalledAccount -Name '{self.NAME}'\n"
                 "Write-Output ('PROFILE_EXISTS=' + (Test-Path -LiteralPath $prof))\n"
+                "Write-Output ('GUESS_EXISTS=' + (Test-Path -LiteralPath $guess))\n"
             )
             script = tmp / "rollback.ps1"
             script.write_text(body, encoding="utf-8")
@@ -5528,12 +5698,14 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
                 env=env,
             )
             calls = log.read_text(encoding="utf-8").splitlines()
-        return (proc.stdout + proc.stderr) + "|CALLS=" + ";".join(calls)
+            journal_text = journal.read_text(encoding="utf-8")
+        return (proc.stdout + proc.stderr) + "|CALLS=" + ";".join(calls) + "|JOURNAL=" + journal_text
 
-    def test_hive_registry_and_folder_go_before_the_account(self):
+    def test_hive_registry_and_record_folder_go_before_the_account(self):
         out = self._run(False)
-        self.assertIn("PROFILE_EXISTS=False", out, "каталог профиля не снят: " + out)
-        calls = out.split("|CALLS=")[1]
+        self.assertIn("PROFILE_EXISTS=False", out, "каталог профиля из записи ProfileList не снят: " + out)
+        self.assertIn("GUESS_EXISTS=True", out, "снят каталог, собранный из имени учётки: дефект D11: " + out)
+        calls = out.split("|CALLS=")[1].split("|JOURNAL=")[0]
         self.assertIn("reg unload HKU\\" + self.SID, calls, "куст профиля не выгружен: " + out)
         self.assertIn("reg unload HKU\\" + self.SID + "_Classes", calls, "куст _Classes не выгружен: " + out)
         self.assertIn("ProfileList\\" + self.SID, calls, "запись ProfileList не снята: " + out)
@@ -5541,13 +5713,26 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
                         "запись реестра снимается раньше выгрузки куста: " + out)
         self.assertTrue(calls.rstrip(";").endswith("account " + self.NAME),
                         "учётка удаляется не последней: " + out)
+        journal = out.split("|JOURNAL=")[1]
+        self.assertIn('"loaded_before":false', journal, "факт загрузки куста до выгрузки не записан: " + out)
+        self.assertIn('"loaded_after":false', journal, "факт загрузки куста после выгрузки не записан: " + out)
+        self.assertNotIn("busy", journal, "снятие профиля записало занятый куст без причины: " + out)
 
-    def test_profile_that_existed_before_the_install_is_left_alone(self):
+    def test_busy_hive_keeps_the_record_and_reports_the_leftover(self):
         out = self._run(True)
-        self.assertIn("PROFILE_EXISTS=True", out, "профиль, существовавший до установки, снят: " + out)
-        calls = out.split("|CALLS=")[1]
-        self.assertNotIn("reg unload", calls, "трогались кусты профиля, стоявшего до установки: " + out)
-        self.assertIn("account " + self.NAME, calls, "учётка не снята: " + out)
+        self.assertIn("PROFILE_EXISTS=True", out, "занятый профиль снят: " + out)
+        calls = out.split("|CALLS=")[1].split("|JOURNAL=")[0]
+        self.assertNotIn("ProfileList", calls,
+                         "запись ProfileList снята молча при занятом кусте: дефект D12: " + out)
+        self.assertTrue(calls.rstrip(";").endswith("account " + self.NAME), "учётка не снята: " + out)
+        journal = out.split("|JOURNAL=")[1]
+        self.assertIn('"state":"busy"', journal, "остаток не зафиксирован в журнале: " + out)
+        self.assertIn('"profilelist":"kept"', journal, "судьба записи ProfileList не записана: " + out)
+
+    def test_absent_record_leaves_both_folders_alone(self):
+        out = self._run(False, record=False)
+        self.assertIn("PROFILE_EXISTS=True", out, "каталог снят без записи ProfileList: дефект D11: " + out)
+        self.assertIn("GUESS_EXISTS=True", out, "каталог снят по имени учётки: дефект D11: " + out)
 
 
 class TestProfilePathBySid(unittest.TestCase):

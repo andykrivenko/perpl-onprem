@@ -130,9 +130,10 @@ Invoke-PerplStep -Name 'accounts' -Body {
             Set-LocalUser -Name $name -Password $sec
             $result[$name] = 'reset-password'
         } else {
-            # Профиль, существовавший до установки, откат не трогает: флаг снимается
-            # ДО создания учётки, потому что после первого входа каталог уже есть.
-            $hadProfile = Test-Path -LiteralPath (Join-Path (Join-Path $env:SystemDrive 'Users') $name)
+            # Дефект D11 замечаний 8r6: флага «профиль был до установки» нет. Он решался
+            # догадкой по папке C:\Users\<имя>, а живой 8r5 оставил там папку прошлого
+            # прогона; у созданной учётки SID новый, её запись ProfileList и каталог
+            # созданы установкой, поэтому откат снимает профиль по SID всегда.
             New-LocalUser -Name $name -Password $sec -Description 'Perpl_onprem service account (installer)' -UserMayNotChangePassword -PasswordNeverExpires | Out-Null
             $result[$name] = 'created'
             # Откат: учётки, созданные установщиком, снимаются откатом вместе с профилем,
@@ -140,7 +141,7 @@ Invoke-PerplStep -Name 'accounts' -Body {
             # HKU\<SID> оставались, профиль pplx_svc снять не удалось). Порядок в откате:
             # ACE учётки снимает откат модуля 06 (он зарегистрирован позже и идёт раньше),
             # затем профиль, затем учётка — пока SID ещё сопоставляется.
-            Register-PerplRollback -Undo { param($a, $had) Remove-PerplInstalledAccount -Name $a -HadProfile $had } -UndoArgs @($name, [bool]$hadProfile)
+            Register-PerplRollback -Undo { param($a) Remove-PerplInstalledAccount -Name $a } -UndoArgs @($name)
         }
         # Единственный реестр паролей — в common.psm1: пишем через его функцию,
         # иначе шаги 06/07 читают другую переменную и пароль теряется.

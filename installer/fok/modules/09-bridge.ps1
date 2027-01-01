@@ -28,10 +28,11 @@
 # limiter on 8099 and this step sets the bridge to 8100 from the installer
 # config (services.perpl-bridge.port); the wrapper itself is not edited.
 #
-# The wrapper starts two runtime parts that the package does not carry and the
-# manifest does not pin: mcp-proxy.exe of releases\mcp-proxy-venv and the
-# opencode-mcp node package of releases\opencode-mcp. Both are proven present
-# here by their full paths before the service exists, because a service created
+# The wrapper starts two runtime parts that the package does not carry: mcp-proxy.exe
+# of releases\mcp-proxy-venv and the opencode-mcp node package of releases\opencode-mcp.
+# This step builds both at place from the pinned inputs of the manifest (steps 2 and 3
+# below), so these parts come from the pins and not from the package. Both are proven
+# present by their full paths before the service is started, because a service started
 # without them starts and dies, which reads as a broken install later.
 #
 # Readiness is a living HTTP answer from the bridge port, the same measure the
@@ -145,11 +146,11 @@ Invoke-PerplStep -Name 'bridge' -Body {
     # 2) Runtime parts the wrapper starts, with their full paths.
     $proxy = Join-Path $root 'releases\mcp-proxy-venv\Scripts\mcp-proxy.exe'
     if (-not (Test-Path -LiteralPath $proxy)) {
-        throw "bridge runtime part is absent: $proxy. The wrapper bin\start-mcp-bridge.cmd starts it, the package does not carry it and the manifest has no entry for it, so the step stops with the file instead of creating a service that cannot start."
+        throw "bridge runtime part is absent: $proxy. The wrapper bin\start-mcp-bridge.cmd starts it, and step 2 of this module installs it at place from the pinned input of the manifest, so the step stops with the file instead of starting a service that cannot start."
     }
     $mcpIndex = Join-Path $root 'releases\opencode-mcp\node_modules\opencode-mcp\dist\index.js'
     if (-not (Test-Path -LiteralPath $mcpIndex)) {
-        throw "bridge runtime part is absent: $mcpIndex. The wrapper bin\start-mcp-bridge.cmd starts it, the package does not carry it and the manifest has no entry for it, so the step stops with the file instead of creating a service that cannot start."
+        throw "bridge runtime part is absent: $mcpIndex. The wrapper bin\start-mcp-bridge.cmd starts it, and step 3 of this module installs it at place from the pinned input of the manifest, so the step stops with the file instead of starting a service that cannot start."
     }
     $result.mcp_proxy = $proxy
     $result.opencode_mcp = $mcpIndex
@@ -193,6 +194,19 @@ Invoke-PerplStep -Name 'bridge' -Body {
         throw "profile of $vaultAccount is absent in ProfileList: the profile variables of perpl-bridge point at it (design section 4 item 10). The vault step creates that profile before this step; a missing record means it did not, and the installer does not guess with C:\Users\<name> (defect D9)"
     }
     $result.profile = $profile
+
+    # 6a) Права учётки моста на её каталог в профиле хранилища (дефект D10 замечаний
+    #     8r6). Набор прав минимальный: Modify на AppData\Local\opencode-mcp профиля
+    #     хранилища, по SID учётки моста, наследование вниз (OI)(CI), как в записях узла.
+    #     Источник прав — живой laptop_2, снятие преемника 01.01.2027, только чтение.
+    #     Каталог создаётся здесь: прав на корень профиля у служебной учётки нет и быть
+    #     не должно, поэтому порядок — создать каталог, выдать право, стартовать службу.
+    #     Снятие права идёт откатом выдачи (Remove-PerplAclSid по SID) до снятия профиля.
+    $mcpData = Join-Path $profile 'AppData\Local\opencode-mcp'
+    if (-not (Test-Path -LiteralPath $mcpData)) { $null = New-Item -ItemType Directory -Path $mcpData -Force }
+    $bridgeRight = Grant-PerplAclSid -Path $mcpData -Account $acct -Rights 'Modify'
+    $result.profile_rights = @($bridgeRight.path + '=' + $bridgeRight.state)
+
     $vars = @{
         USERPROFILE = $profile
         HOME = $profile
