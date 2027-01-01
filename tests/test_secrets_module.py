@@ -928,7 +928,7 @@ def test_fingerprint_names_a_value_without_printing_it():
 
 def test_port_owned_by_a_foreign_process_is_not_our_service():
     # Чужой процесс на порту отвечает за нас: его ответ не доказательство.
-    fn = _func_block("Test-PerplServiceOwnsPort")
+    fn = _func_block("Test-PerplServiceOwnsPort") + "\n" + _func_block("Test-PerplProcessDescendsFrom")
     prelude = (
         "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
         "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
@@ -945,6 +945,92 @@ def test_port_owned_by_a_foreign_process_is_not_our_service():
     for setup, expected in cases:
         out = _run_ps(prelude + fn + "\n" + setup + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
         assert "RES=" + expected in out, f"{setup}: " + out[-500:]
+
+
+def test_a_port_held_by_a_grandchild_belongs_to_the_service():
+    # Живой узел: nssm.exe запускает uvicorn.exe, тот python.exe из окружения,
+    # тот базовый python.exe — порт держит правнук службы. Аудитор 01.01.2027:
+    # цепочка python[9760] <- python[9720] <- uvicorn[9548] <- nssm[6200],
+    # служба получала отказ «порт не наш» на исправной установке.
+    fn = _func_block("Test-PerplServiceOwnsPort") + "\n" + _func_block("Test-PerplProcessDescendsFrom")
+    prelude = (
+        "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
+        "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
+        "  foreach ($p in @($script:procs)) { if ($Filter -eq ('ProcessId=' + $p.ProcessId)) { return $p } }\n"
+        "  return $null }\n"
+        "function Get-NetTCPConnection { param([string]$State, [int]$LocalPort) return @($script:listeners) }\n")
+    chain = (
+        "$script:svcPid = 6200\n"
+        "$script:listeners = @([pscustomobject]@{ OwningProcess = 9760 })\n"
+        "$script:procs = @(\n"
+        "  [pscustomobject]@{ ProcessId = 6200; ParentProcessId = 4;    CreationDate = [datetime]'2027-01-01T10:00:00' },\n"
+        "  [pscustomobject]@{ ProcessId = 9548; ParentProcessId = 6200; CreationDate = [datetime]'2027-01-01T10:00:01' },\n"
+        "  [pscustomobject]@{ ProcessId = 9720; ParentProcessId = 9548; CreationDate = [datetime]'2027-01-01T10:00:02' },\n"
+        "  [pscustomobject]@{ ProcessId = 9760; ParentProcessId = 9720; CreationDate = [datetime]'2027-01-01T10:00:03' })\n")
+    out = _run_ps(prelude + fn + "\n" + chain
+                  + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
+    assert "RES=True" in out, "правнук службы не признан: " + out[-500:]
+
+
+def test_a_chain_deeper_than_the_limit_is_not_the_service():
+    # Предел глубины: подъём по родителям не бесконечен и отвечает отказом.
+    fn = _func_block("Test-PerplServiceOwnsPort") + "\n" + _func_block("Test-PerplProcessDescendsFrom")
+    prelude = (
+        "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
+        "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
+        "  foreach ($p in @($script:procs)) { if ($Filter -eq ('ProcessId=' + $p.ProcessId)) { return $p } }\n"
+        "  return $null }\n"
+        "function Get-NetTCPConnection { param([string]$State, [int]$LocalPort) return @($script:listeners) }\n")
+    deep = ("$script:svcPid = 1\n"
+            "$script:listeners = @([pscustomobject]@{ OwningProcess = 1001 })\n"
+            "$script:procs = @()\n"
+            "for ($i = 1; $i -le 40; $i++) {\n"
+            "  $script:procs += [pscustomobject]@{ ProcessId = 1000 + $i; ParentProcessId = 999 + $i;\n"
+            "    CreationDate = [datetime]'2027-01-01T10:00:00'.AddSeconds($i) }\n"
+            "}\n")
+    out = _run_ps(prelude + fn + "\n" + deep
+                  + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
+    assert "RES=False" in out, "предел глубины не соблюдён: " + out[-500:]
+
+
+def test_a_cycle_in_the_parent_chain_does_not_hang_the_walk():
+    # Цикл в родителях не должен вешать подъём: два процесса не могут быть
+    # родителями друг друга, ответ — отказ, а не зависание.
+    fn = _func_block("Test-PerplServiceOwnsPort") + "\n" + _func_block("Test-PerplProcessDescendsFrom")
+    prelude = (
+        "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
+        "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
+        "  foreach ($p in @($script:procs)) { if ($Filter -eq ('ProcessId=' + $p.ProcessId)) { return $p } }\n"
+        "  return $null }\n"
+        "function Get-NetTCPConnection { param([string]$State, [int]$LocalPort) return @($script:listeners) }\n")
+    loop = ("$script:svcPid = 100\n"
+            "$script:listeners = @([pscustomobject]@{ OwningProcess = 250 })\n"
+            "$script:procs = @(\n"
+            "  [pscustomobject]@{ ProcessId = 250; ParentProcessId = 300; CreationDate = [datetime]'2027-01-01T10:00:02' },\n"
+            "  [pscustomobject]@{ ProcessId = 300; ParentProcessId = 250; CreationDate = [datetime]'2027-01-01T10:00:01' })\n")
+    out = _run_ps(prelude + fn + "\n" + loop
+                  + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
+    assert "RES=False" in out, "цикл родителей не остановлен: " + out[-500:]
+
+
+def test_a_parent_created_after_its_child_breaks_the_chain():
+    # PID переиспользуются: родитель, созданный позже потомка, — другой процесс,
+    # и цепочка на нём обрывается, иначе чужой порт сошёл бы за наш.
+    fn = _func_block("Test-PerplServiceOwnsPort") + "\n" + _func_block("Test-PerplProcessDescendsFrom")
+    prelude = (
+        "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
+        "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
+        "  foreach ($p in @($script:procs)) { if ($Filter -eq ('ProcessId=' + $p.ProcessId)) { return $p } }\n"
+        "  return $null }\n"
+        "function Get-NetTCPConnection { param([string]$State, [int]$LocalPort) return @($script:listeners) }\n")
+    reused = ("$script:svcPid = 100\n"
+              "$script:listeners = @([pscustomobject]@{ OwningProcess = 250 })\n"
+              "$script:procs = @(\n"
+              "  [pscustomobject]@{ ProcessId = 250; ParentProcessId = 300; CreationDate = [datetime]'2027-01-01T10:00:05' },\n"
+              "  [pscustomobject]@{ ProcessId = 300; ParentProcessId = 100; CreationDate = [datetime]'2027-01-01T10:00:09' })\n")
+    out = _run_ps(prelude + fn + "\n" + reused
+                  + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
+    assert "RES=False" in out, "переиспользованный PID принят за предка: " + out[-500:]
 
 
 def test_api_gate_refuses_a_port_held_by_someone_else():
