@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "installer" / "fok" / "modules" / "91-acceptance-82.ps1"
 CHECKLIST = ROOT / "installer" / "fok" / "acceptance-8.2-checklist.json"
 ORCH = ROOT / "installer" / "fok" / "install-fok.ps1"
+COMMON = ROOT / "installer" / "fok" / "common.psm1"
 
 
 def module_text() -> str:
@@ -219,9 +220,19 @@ class TestKeyProbeScheduledTask(unittest.TestCase):
     def test_right_check_reads_the_policy_without_changing_it(self):
         text = module_text()
         helper = text.split("function Test-Perpl82BatchLogonRight {", 1)[1].split("# Запуск процесса от служебной учётки", 1)[0]
-        self.assertIn("/export /cfg", helper)
-        self.assertIn("SeBatchLogonRight", helper)
+        # Своего цикла чтения приёмка не держит: она зовёт общий помощник правки политики
+        # в режиме чтения, и политика при этом не переписывается.
+        self.assertIn(
+            "Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode read -ExportTimeoutSec 120",
+            helper, "приёмка 8.2 не зовёт общий цикл права в режиме чтения")
+        self.assertNotIn("/export /cfg", helper, "у приёмки снова свой цикл выгрузки политики")
         self.assertNotIn("/configure", helper, "проверка права политику не меняет")
+        common = COMMON.read_text(encoding="utf-8-sig")
+        cycle = common.split("function Invoke-PerplUserRightPolicy {", 1)[1].split("\nfunction ", 1)[0]
+        read_answer = "if ($Mode -eq 'read') { return @{ result = $(if ($present) { 'present' } else { 'absent' }); entries = $entries.Count } }"
+        self.assertIn(read_answer, cycle, "чтение не отвечает до применения политики")
+        self.assertLess(cycle.index(read_answer), cycle.index("/configure /db"),
+                        "чтение политики доходит до применения: проверка переписала бы настройку узла")
 
     def test_password_never_goes_to_the_command_line(self):
         b = self.block()

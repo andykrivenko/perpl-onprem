@@ -628,11 +628,116 @@ function ConvertTo-PerplRightSid {
     try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
 }
 
+function Invoke-PerplUserRightPolicy {
+    # Цикл правки политики узла через secedit — один на весь пакет: выгрузка политики,
+    # правка строки права, применение, ОБЯЗАТЕЛЬНАЯ проверка контрольной выгрузкой.
+    # Код возврата secedit доказательством не служит: он бывает 1 и при успехе, поэтому
+    # решение принимает только состояние строки права в контрольной выгрузке.
+    # Имя права и режим — параметры: прав у пакета два (пакетное задание и вход в
+    # качестве службы), а мест четыре — выдача и снятие в установщике, снятие установки
+    # и чтение приёмкой 8.2. Раньше цикл лежал четырьмя копиями, и копии разошлись:
+    # снятие не умело дописывать отсутствующую строку права, приёмка считала неудачную
+    # выгрузку отсутствием права, ответы были трёх разных форм. Точки вызова держат
+    # только свои ответы, сам цикл — здесь.
+    # Режим чтения политику не меняет и отвечает до применения: приёмка 8.2 проверяет
+    # право, не переписывая настройку узла. Неудачная выгрузка в чтении — это отсутствие
+    # права, а не отказ шага: так проверка отказывала подготовкой пробы, а не падала.
+    param(
+        [Parameter(Mandatory=$true)][string]$Right,
+        [Parameter(Mandatory=$true)][string]$Sid,
+        [Parameter(Mandatory=$true)][ValidateSet('read', 'add', 'remove')][string]$Mode,
+        [int]$ExportTimeoutSec = 180
+    )
+    $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
+    $tag = [guid]::NewGuid().ToString('N')
+    $src = Join-Path $env:TEMP ('perpl-right-' + $tag + '-src.inf')
+    $dst = Join-Path $env:TEMP ('perpl-right-' + $tag + '-dst.inf')
+    $db = Join-Path $env:TEMP ('perpl-right-' + $tag + '.sdb')
+    $toolError = ''
+    try {
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec $ExportTimeoutSec } catch { $toolError = $_.Exception.Message }
+        if (-not (Test-Path $src)) {
+            if ($Mode -eq 'read') { return @{ result = 'absent'; entries = 0 } }
+            throw ('право ' + $Right + ': политика не выгружена. ' + $toolError)
+        }
+        $lines = @(Get-Content -Path $src -Encoding Unicode)
+        $idx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ('^\s*' + $Right + '\s*=')) { $idx = $i; break } }
+        $entries = @()
+        if ($idx -ge 0) {
+            $value = [string](($lines[$idx] -split '=', 2)[1]).Trim()
+            if ($value) { $entries = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+        }
+        # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
+        # (*S-1-5-18), а локальную учётку — именем (perpl_svc). Сверка по строке такого
+        # права на узле не находила и валила установку «право не выдано» (красный №3
+        # этапа 4, живой FOK 31.12.2026), поэтому каждая запись переводится в SID.
+        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
+        # Чтение отвечает здесь и политику не трогает.
+        if ($Mode -eq 'read') { return @{ result = $(if ($present) { 'present' } else { 'absent' }); entries = $entries.Count } }
+        # Идемпотентность: право уже стоит — не трогаем, откат на него не регистрируется.
+        if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }
+        if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }
+        if ($Mode -eq 'remove') {
+            # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись
+            # того же права переживёт снятие, и контрольная выгрузка снова его найдёт.
+            $entries = @($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -ne $Sid })
+        } else {
+            $entries += ('*' + $Sid)
+        }
+        $newLine = $Right + ' = ' + ($entries -join ',')
+        if ($idx -ge 0) {
+            $lines[$idx] = $newLine
+        } else {
+            # Строки права нет: она дописывается в раздел [Privilege Rights], потому что
+            # secedit читает права только оттуда.
+            $section = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[Privilege Rights\]') { $section = $i; break } }
+            if ($section -lt 0) { throw ('право ' + $Right + ': в выгруженной политике нет раздела [Privilege Rights]') }
+            $grown = New-Object System.Collections.Generic.List[string]
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                $grown.Add($lines[$i])
+                if ($i -eq $section) { $grown.Add($newLine) }
+            }
+            $lines = $grown.ToArray()
+        }
+        Set-Content -Path $dst -Value $lines -Encoding Unicode
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
+        # Откат регистрируется сразу после применения политики и ДО контрольной проверки:
+        # если проверка ниже упадёт, выданное право всё равно снимется откатом, а не
+        # останется на узле (красный №3 этапа 4, FOK 31.12.2026). Сюда доходим только с
+        # новым правом: уже стоявшее вернулось выше как already-present и отката не
+        # получает, поэтому чужую настройку узла снятие не унесёт. Откат зовёт этот же
+        # цикл: право то же, режим — снятие.
+        if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($r, $s) $null = Invoke-PerplUserRightPolicy -Right $r -Sid $s -Mode remove } -UndoArgs @($Right, $Sid) }
+        # Контрольная выгрузка: она и только она решает, применилась ли политика.
+        Remove-Item -Path $src -Force -ErrorAction SilentlyContinue
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec $ExportTimeoutSec } catch { $toolError = $_.Exception.Message }
+        $check = @()
+        if (Test-Path $src) {
+            foreach ($line in @(Get-Content -Path $src -Encoding Unicode)) {
+                if ($line -match ('^\s*' + $Right + '\s*=')) {
+                    $v = [string](($line -split '=', 2)[1]).Trim()
+                    if ($v) { $check = @($v -split ',' | ForEach-Object { $_.Trim() }) }
+                    break
+                }
+            }
+        }
+        $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
+        if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $Right + ' не выдано: контрольная выгрузка его не содержит. ' + $toolError) }
+        if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $Right + ' не снято: контрольная выгрузка его содержит. ' + $toolError) }
+        return @{ result = $(if ($Mode -eq 'add') { 'added' } else { 'removed' }); entries = $check.Count }
+    } finally {
+        foreach ($f in @($src, $dst, $db)) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Set-PerplServiceLogonRight {
-    # Право «Вход в качестве службы» (SeServiceLogonRight) на политике узла: выдача и снятие
-    # через secedit тем же порядком, что Set-PerplBatchLogonRight модуля 01 — выгрузка
-    # политики, правка строки права, configure, ОБЯЗАТЕЛЬНАЯ контрольная выгрузка. Код
-    # возврата secedit доказательством не служит: он бывает 1 и при успехе, поэтому решение
+    # Право «Вход в качестве службы» (SeServiceLogonRight) на политике узла: выдача и
+    # снятие. Сам цикл правки политики — выгрузка, правка строки права, применение и
+    # ОБЯЗАТЕЛЬНАЯ проверка контрольной выгрузкой — живёт одним общим помощником
+    # Invoke-PerplUserRightPolicy выше: раньше он лежал четырьмя копиями. Код возврата
+    # secedit доказательством не служит: он бывает 1 и при успехе, поэтому решение
     # принимает только состояние политики в контрольной выгрузке.
     # Кто выдаёт это право без нас — сам nssm при set ObjectName. Документация nssm (nssm.cc)
     # обещает: nssm will automatically ensure that the account you choose has the necessary
@@ -648,81 +753,7 @@ function Set-PerplServiceLogonRight {
         [Parameter(Mandatory=$true)][string]$Sid,
         [Parameter(Mandatory=$true)][ValidateSet('add', 'remove')][string]$Mode
     )
-    $right = 'SeServiceLogonRight'
-    $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
-    $tag = [guid]::NewGuid().ToString('N')
-    $src = Join-Path $env:TEMP ('perpl-right-' + $tag + '-src.inf')
-    $dst = Join-Path $env:TEMP ('perpl-right-' + $tag + '-dst.inf')
-    $db = Join-Path $env:TEMP ('perpl-right-' + $tag + '.sdb')
-    $toolError = ''
-    try {
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
-        if (-not (Test-Path $src)) { throw ('право ' + $right + ': политика не выгружена. ' + $toolError) }
-        $lines = @(Get-Content -Path $src -Encoding Unicode)
-        $idx = -1
-        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ('^\s*' + $right + '\s*=')) { $idx = $i; break } }
-        $entries = @()
-        if ($idx -ge 0) {
-            $value = [string](($lines[$idx] -split '=', 2)[1]).Trim()
-            if ($value) { $entries = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
-        }
-        # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
-        # (*S-1-5-18), а локальную учётку — именем (pplx_svc). Сверка по строке такого
-        # права на узле не находит, и снятие ушло бы с ответом «absent», оставив запись.
-        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
-        # Идемпотентность: право уже стоит — не трогаем, откат на него не регистрируется.
-        if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }
-        if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }
-        if ($Mode -eq 'remove') {
-            # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись того
-            # же права переживёт снятие, и контрольная выгрузка снова его найдёт.
-            $entries = @($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -ne $Sid })
-        } else {
-            $entries += ('*' + $Sid)
-        }
-        $newLine = $right + ' = ' + ($entries -join ',')
-        if ($idx -ge 0) {
-            $lines[$idx] = $newLine
-        } else {
-            # Строки права нет: она дописывается в раздел [Privilege Rights], потому что
-            # secedit читает права только оттуда.
-            $section = -1
-            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[Privilege Rights\]') { $section = $i; break } }
-            if ($section -lt 0) { throw ('право ' + $right + ': в выгруженной политике нет раздела [Privilege Rights]') }
-            $grown = New-Object System.Collections.Generic.List[string]
-            for ($i = 0; $i -lt $lines.Count; $i++) {
-                $grown.Add($lines[$i])
-                if ($i -eq $section) { $grown.Add($newLine) }
-            }
-            $lines = $grown.ToArray()
-        }
-        Set-Content -Path $dst -Value $lines -Encoding Unicode
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
-        # Откат регистрируется сразу после применения политики и ДО контрольной проверки:
-        # если проверка ниже упадёт, выданное право всё равно снимется откатом, а не останется
-        # на узле. Сюда доходим только с новым правом: уже стоявшее вернулось выше как
-        # already-present и отката не получает, поэтому чужую настройку узла снятие не унесёт.
-        if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = Set-PerplServiceLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }
-        # Контрольная выгрузка: она и только она решает, применилась ли политика.
-        Remove-Item -Path $src -Force -ErrorAction SilentlyContinue
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
-        $check = @()
-        if (Test-Path $src) {
-            foreach ($line in @(Get-Content -Path $src -Encoding Unicode)) {
-                if ($line -match ('^\s*' + $right + '\s*=')) {
-                    $v = [string](($line -split '=', 2)[1]).Trim()
-                    if ($v) { $check = @($v -split ',' | ForEach-Object { $_.Trim() }) }
-                    break
-                }
-            }
-        }
-        $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
-        if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $right + ' не выдано: контрольная выгрузка его не содержит. ' + $toolError) }
-        if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $right + ' не снято: контрольная выгрузка его содержит. ' + $toolError) }
-        return @{ result = $(if ($Mode -eq 'add') { 'added' } else { 'removed' }); entries = $check.Count }
-    } finally {
-        foreach ($f in @($src, $dst, $db)) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
-    }
+    return Invoke-PerplUserRightPolicy -Right 'SeServiceLogonRight' -Sid $Sid -Mode $Mode
 }
 
 function Remove-PerplAclSid {
@@ -1693,7 +1724,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Invoke-PerplUserRightPolicy, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `

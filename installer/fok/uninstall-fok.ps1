@@ -245,63 +245,17 @@ function Remove-PerplUserProfile {
 # политики узла вместе с каждой удаляемой учёткой: установщик выдаёт его учётке
 # perpl_svc шагом accounts для разового задания пробы ключа в приёмке 8.2 и учётке
 # pplx_svc шагом AgentSecrets для разовой задачи initdb, и без снятия политика
-# оставила бы висячий SID удалённой учётки. Способ тот же, что в установщике: выгрузка secedit, правка
-# строки права, configure, контрольная выгрузка. Код возврата secedit
-# доказательством не служит — он бывает 1 и при успехе, поэтому решение принимает
-# только контрольная выгрузка. Терпимо к отсутствию: SID в строке нет — пропуск,
-# это не остаток. Запись права переводится в SID общей сверкой ConvertTo-PerplRightSid
-# из common.psm1: своей копии снятие установки не держит.
+# оставила бы висячий SID удалённой учётки. Сам цикл правки политики — выгрузка
+# secedit, правка строки права, применение, контрольная выгрузка — живёт одним общим
+# помощником Invoke-PerplUserRightPolicy в common.psm1: своей копии снятие установки
+# не держит. Код возврата secedit доказательством не служит — он бывает 1 и при
+# успехе, поэтому решение принимает только контрольная выгрузка. Терпимо к
+# отсутствию: SID в строке нет — помощник отвечает absent, и это не остаток.
 function Remove-PerplBatchLogonRight {
     param([Parameter(Mandatory=$true)][string]$Sid)
-    $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
-    $tag = [guid]::NewGuid().ToString('N')
-    $src = Join-Path $env:TEMP ('perpl-right-' + $tag + '-src.inf')
-    $dst = Join-Path $env:TEMP ('perpl-right-' + $tag + '-dst.inf')
-    $db = Join-Path $env:TEMP ('perpl-right-' + $tag + '.sdb')
-    $toolError = ''
-    try {
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
-        if (-not (Test-Path $src)) { throw ('политика не выгружена. ' + $toolError) }
-        $lines = @(Get-Content -Path $src -Encoding Unicode)
-        $idx = -1
-        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*SeBatchLogonRight\s*=') { $idx = $i; break } }
-        $entries = @()
-        if ($idx -ge 0) {
-            $value = [string](($lines[$idx] -split '=', 2)[1]).Trim()
-            if ($value) { $entries = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
-        }
-        # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
-        # (*S-1-5-18), а локальную учётку — именем (perpl_svc). Сверка по строке такого
-        # права не находила, и снятие уходило с ответом «absent», оставляя запись на узле.
-        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
-        if (-not $present) { return 'absent' }
-        # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись того
-        # же права переживёт снятие и контрольная выгрузка снова его найдёт.
-        $entries = @($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -ne $Sid })
-        $lines[$idx] = 'SeBatchLogonRight = ' + ($entries -join ',')
-        Set-Content -Path $dst -Value $lines -Encoding Unicode
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
-        # Контрольная выгрузка: она и только она решает, применилась ли политика.
-        Remove-Item -Path $src -Force -ErrorAction SilentlyContinue
-        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
-        $check = @()
-        if (Test-Path $src) {
-            foreach ($line in @(Get-Content -Path $src -Encoding Unicode)) {
-                if ($line -match '^\s*SeBatchLogonRight\s*=') {
-                    $v = [string](($line -split '=', 2)[1]).Trim()
-                    if ($v) { $check = @($v -split ',' | ForEach-Object { $_.Trim() }) }
-                    break
-                }
-            }
-        }
-        $stillPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
-        if ($stillPresent) { throw ('право SeBatchLogonRight не снято: контрольная выгрузка его содержит. ' + $toolError) }
-        return 'removed'
-    } finally {
-        foreach ($f in @($src, $dst, $db)) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
-    }
+    $cycle = Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode remove
+    return $cycle.result
 }
-
 if (-not $KeepAccounts) {
     # $accountsOk вычислен в предусловиях ДО удаления state\install (шаг 2).
     if (-not $accountsOk) {

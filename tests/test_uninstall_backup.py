@@ -10,6 +10,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UNINSTALL = ROOT / "installer" / "fok" / "uninstall-fok.ps1"
+COMMON = ROOT / "installer" / "fok" / "common.psm1"
 
 
 def text() -> str:
@@ -180,11 +181,19 @@ def test_batch_logon_right_is_removed_with_the_service_account():
     t = text()
     assert "function Remove-PerplBatchLogonRight {" in t
     helper = t.split("function Remove-PerplBatchLogonRight {", 1)[1].split("if (-not $KeepAccounts) {", 1)[0]
-    assert "/export /cfg" in helper
-    assert "/configure /db" in helper
-    assert "/areas USER_RIGHTS" in helper
-    assert "if (-not $present) { return 'absent' }" in helper, "отсутствие SID — пропуск, а не ошибка"
-    assert "if ($stillPresent) { throw" in helper
+    # Своего цикла снятие не держит: оно зовёт общий помощник правки политики в режиме
+    # снятия, а само решение принимает контрольная выгрузка внутри помощника.
+    assert "Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode remove" in helper
+    assert "/export /cfg" not in helper, "у снятия снова свой цикл выгрузки политики"
+    common = COMMON.read_text(encoding="utf-8-sig")
+    assert "function Invoke-PerplUserRightPolicy {" in common, "нет общего цикла правки политики"
+    cycle = common.split("function Invoke-PerplUserRightPolicy {", 1)[1].split("\nfunction ", 1)[0]
+    assert "/export /cfg" in cycle
+    assert "/configure /db" in cycle
+    assert "/areas USER_RIGHTS" in cycle
+    assert "if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }" in cycle, \
+        "отсутствие SID — пропуск, а не ошибка"
+    assert "не снято: контрольная выгрузка его содержит" in cycle
 
 
 def test_batch_logon_right_configure_runs_silently_and_never_asks_to_overwrite():
@@ -195,12 +204,17 @@ def test_batch_logon_right_configure_runs_silently_and_never_asks_to_overwrite()
     применяется. В снятии вызов был написан так же; тест пинит рецепт по всем
     вызовам /configure в файле.
     """
+    # Свой вызов применения политики у снятия не завёлся: цикл один на пакет и живёт в
+    # common.psm1, поэтому рецепт /quiet без /overwrite пинится по общему циклу.
     t = text()
+    assert "/configure /db" not in t, "у снятия снова свой вызов secedit /configure"
+    common = COMMON.read_text(encoding="utf-8-sig")
+    cycle = common.split("function Invoke-PerplUserRightPolicy {", 1)[1].split("\nfunction ", 1)[0]
     calls = [
-        line for line in t.splitlines()
+        line for line in cycle.splitlines()
         if "Invoke-PerplProcess" in line and "/configure /db" in line
     ]
-    assert calls, "в снятии нет вызова secedit /configure: право не снимется"
+    assert calls, "в общем цикле нет вызова secedit /configure: право не снимется"
     for line in calls:
         assert "/areas USER_RIGHTS /quiet" in line, (
             "вызов secedit /configure без /quiet ждёт ответа в неинтерактивном запуске: " + line.strip()
