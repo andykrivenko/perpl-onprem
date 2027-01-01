@@ -5553,7 +5553,8 @@ class TestAccountRollbackProfile(unittest.TestCase):
         block = self.profile_block()
         self.assertIn("foreach ($suffix in @('', '_Classes'))", block, "кусты профиля перебираются не по суффиксам")
         self.assertIn("$hive = 'HKU\\' + $Sid + $suffix", block, "куст профиля не выгружается")
-        self.assertIn("$key = 'HKU:\\' + $Sid + $suffix", block, "состояние куста не читается по HKU:")
+        self.assertIn("$key = 'Registry::HKEY_USERS\\' + $Sid + $suffix", block,
+                      "состояние куста не читается через Registry::HKEY_USERS: дефект D13")
         self.assertIn("$loadedBefore = Test-Path -LiteralPath $key", block,
                       "факт загрузки куста до выгрузки не читается")
         self.assertIn("$loadedAfter = Test-Path -LiteralPath $key", block,
@@ -5567,6 +5568,14 @@ class TestAccountRollbackProfile(unittest.TestCase):
         self.assertLess(block.index("reg.exe"), block.index("ProfileList\\' + $Sid"))
         self.assertLess(block.index("ProfileList\\' + $Sid"), block.index("Remove-Item -LiteralPath $prof"),
                         "каталог профиля снимается раньше записи реестра")
+
+    def test_hive_state_is_not_read_through_the_hku_drive(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertNotIn("HKU:\\", t,
+                         "обращение к диску HKU: в модуле: такого диска в PowerShell по умолчанию нет, "
+                         "Test-Path по нему даёт False всегда, и занятый куст вживую не виден: дефект D13")
+        self.assertIn("'Registry::HKEY_USERS\\'", t,
+                      "факт загрузки куста не читается через Registry::HKEY_USERS: дефект D13")
 
     def test_profile_removal_is_not_silent(self):
         block = self.profile_block()
@@ -5671,7 +5680,7 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
                 "    function script:Get-PerplProfilePath { param([string]$Account, [string]$Sid) return [string]$env:PERPL_TEST_PROFILE }\n"
                 "    function script:Test-Path {\n"
                 "        param([string]$LiteralPath)\n"
-                "        if ($LiteralPath -like 'HKU:*') { return ($env:PERPL_TEST_HIVE -eq '1') }\n"
+                "        if ($LiteralPath -like 'Registry::HKEY_USERS\\*') { return ($env:PERPL_TEST_HIVE -eq '1') }\n"
                 "        return Microsoft.PowerShell.Management\\Test-Path -LiteralPath $LiteralPath\n"
                 "    }\n"
                 "}\n"

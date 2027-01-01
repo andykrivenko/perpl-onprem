@@ -769,7 +769,11 @@ function Remove-PerplAccountProfile {
     # 8r5 дала суффиксную папку pplx_svc.FOK-AI по прецеденту perpl_probe.FOK-AI.
     # Факт загрузки куста читается до и после выгрузки, потому что код возврата reg
     # unload равен 1 и при загруженном кусте (живой 8r5), то есть доказательством не
-    # служит; все исходы идут в журнал. Занятая папка не даёт молча удалить запись
+    # служит; все исходы идут в журнал. Читается он по пути Registry::HKEY_USERS, а не
+    # через диск HKU: — такого диска в PowerShell по умолчанию нет, Test-Path по нему
+    # даёт False всегда, и занятый куст вживую не обнаруживался (дефект D13 замечаний
+    # 8r6, живая проба laptop_2: чтение через диск даёт False, чтение через
+    # Registry::HKEY_USERS даёт True). Занятая папка не даёт молча удалить запись
     # ProfileList: запись остаётся, а остаток фиксируется в журнале явно.
     # Профиль, существовавший до установки, сюда не приходит: вызывающий удаляет
     # профиль только в ветке созданной учётки, где SID новый, а запись ProfileList и
@@ -783,7 +787,7 @@ function Remove-PerplAccountProfile {
     $busy = $false
     foreach ($suffix in @('', '_Classes')) {
         $hive = 'HKU\' + $Sid + $suffix
-        $key = 'HKU:\' + $Sid + $suffix
+        $key = 'Registry::HKEY_USERS\' + $Sid + $suffix
         $loadedBefore = Test-Path -LiteralPath $key
         & $reg unload $hive 2>$null | Out-Null
         $code = $LASTEXITCODE
