@@ -95,26 +95,12 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         return $false
     }
 
-    function ConvertTo-PerplRightSid {
-        # Запись права в выгрузке secedit приходит в двух видах: SID со звёздочкой
-        # (*S-1-5-18) и имя учётной записи, причём имя secedit пишет для ЛОКАЛЬНОЙ
-        # учётки (живой FOK 31.12.2026: «SeBatchLogonRight = perpl_probe,*S-1-5-32-544»).
-        # Сверка по строке такую запись не находила, и проверка права отказывала при
-        # выданном праве. Сравниваем только по SID; неразрешимая запись остаётся
-        # несопоставленной. Локальный SAM первым: на доменном узле NTAccount один
-        # увёл бы к доменной учётке с тем же именем, а secedit пишет локальную.
-        param([Parameter(Mandatory=$true)][string]$Entry)
-        $text = ([string]$Entry).Trim()
-        if (-not $text) { return $null }
-        if ($text -match '^\*?S-1-[\d-]+$') { return ($text -replace '^\*', '') }
-        try { $local = Get-LocalUser -Name $text -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
-        try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
-    }
-
     # Право «Вход в качестве элемента пакетного задания» у учётки: только чтение
     # политики узла (выгрузка secedit и разбор строки права), без изменения. Своя
     # запись узнаётся по SID: secedit пишет SID со звёздочкой, а локальную учётку —
     # именем, и сверка по строке имя не находила (тот же класс, что красный №3).
+    # Запись переводится в SID общей сверкой ConvertTo-PerplRightSid из common.psm1:
+    # своей копии приёмка не держит.
     # Выгрузка не удалась — права считать отсутствующим, и запуск не идёт.
     function Test-Perpl82BatchLogonRight {
         param([string]$Sid)

@@ -3727,9 +3727,12 @@ class TestBatchLogonRightSidMatchingLive(unittest.TestCase):
     NAME = "perpl_svc"
     ACCOUNTS = ((COMMON, "function ConvertTo-PerplRightSid {", "\nfunction Set-PerplServiceLogonRight {"),
                 (MODULES / "01-accounts.ps1", "function Set-PerplBatchLogonRight {", "\nInvoke-PerplStep -Name 'accounts'"))
-    UNINSTALL_SPEC = (UNINSTALL, "function ConvertTo-PerplRightSid {", "\nif (-not $KeepAccounts) {")
-    ACCEPTANCE = (MODULES / "91-acceptance-82.ps1", "    function ConvertTo-PerplRightSid {",
-                  "    # Запуск процесса от служебной учётки")
+    SHARED = (COMMON, "function ConvertTo-PerplRightSid {", "\nfunction Set-PerplServiceLogonRight {")
+    UNINSTALL_SPEC = (SHARED,
+                      (UNINSTALL, "function Remove-PerplBatchLogonRight {", "\nif (-not $KeepAccounts) {"))
+    ACCEPTANCE = (SHARED,
+                  (MODULES / "91-acceptance-82.ps1", "    function Test-Perpl82BatchLogonRight {",
+                   "    # Запуск процесса от служебной учётки"))
 
     HARNESS = """param([string]$Script, [string]$Target, [string]$Sid, [string]$Mode, [string]$Entries, [string]$ResolveName, [string]$ResolveSid, [switch]$HideAfterConfigure)
 $global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-sid-' + [guid]::NewGuid().ToString('N'))
@@ -3866,9 +3869,8 @@ try {
         self.assertIn("RESULT=True", out, out)
 
     def test_every_place_resolves_the_entry_through_the_local_sam_first(self):
-        # Общая сверка записи права по SID живёт в common.psm1: модуль 01 зовёт её как
-        # общую и своей копии не держит, а снятие установки и приёмка 8.2 пока держат
-        # свои копии — они переводятся отдельно, чтобы не валить это в один PR.
+        # Общая сверка записи права по SID живёт в common.psm1: модуль 01, снятие
+        # установки и приёмка 8.2 зовут её как общую и своих копий не держат.
         shared = COMMON.read_text(encoding="utf-8-sig")
         self.assertIn("function ConvertTo-PerplRightSid {", shared, "нет общей сверки записи права по SID")
         head = shared[shared.index("function ConvertTo-PerplRightSid {"):][:2500]
@@ -3885,11 +3887,23 @@ try {
             self.assertIn("ConvertTo-PerplRightSid -Entry", text, "запись не переводится в SID: " + path.name)
         for path in (UNINSTALL, MODULES / "91-acceptance-82.ps1"):
             text = path.read_text(encoding="utf-8-sig")
-            self.assertIn("function ConvertTo-PerplRightSid {", text, path.name)
-            head = text[text.index("function ConvertTo-PerplRightSid {"):][:2500]
-            self.assertLess(head.index("Get-LocalUser -Name $text"),
-                            head.index("[System.Security.Principal.NTAccount]::new($text)"),
-                            "имя обязано разрешаться сначала через локальный SAM: " + path.name)
+            self.assertNotIn("function ConvertTo-PerplRightSid {", text,
+                             "копия общей сверки права вернулась: " + path.name)
+            self.assertIn("ConvertTo-PerplRightSid -Entry", text,
+                          "запись не переводится в SID: " + path.name)
+
+    def test_the_sid_entry_conversion_is_defined_once_in_the_package(self):
+        # D45: повторяющийся блок снят в общий помощник. Сверка записи права по SID
+        # определена один раз — в common.psm1, — а снятие установки и приёмка 8.2
+        # зовут её как общую: две копии уже расходились однажды.
+        root = ROOT / "installer" / "fok"
+        files = sorted(list(root.rglob("*.ps1")) + list(root.rglob("*.psm1")))
+        self.assertGreater(len(files), 10, "не найдены файлы установщика для сверки")
+        defined = [path.name for path in files
+                   if "function ConvertTo-PerplRightSid {" in path.read_text(encoding="utf-8-sig")]
+        self.assertEqual(defined, ["common.psm1"],
+                         "сверка записи права по SID обязана быть определена один раз: "
+                         + ", ".join(defined))
 
 
 class TestNssmVersionProbe(unittest.TestCase):
