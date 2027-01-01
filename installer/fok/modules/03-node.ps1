@@ -23,17 +23,23 @@ Invoke-PerplStep -Name 'node' -Body {
 
     $zip = Join-Path $env:TEMP ($e.dist + '.zip')
     Invoke-PerplDownload -Url $e.archive_url -OutFile $zip -ExpectedSize $e.archive_size_bytes -ExpectedSha256 $e.archive_sha256
+    $madeBase = -not (Test-Path -LiteralPath $nodeBase)
     New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
     Expand-Archive -Path $zip -DestinationPath $nodeBase -Force
     # Откат: удалить новое, вернуть прежнее из бэкапа. Бэкап содержит каталог
     # версии ЦЕЛИКОМ ($bak\<dist>), возврат — на прежнее место $nodeBase\<dist>.
+    # Каталог releases\node, созданный этим запуском, откат убирает за собой:
+    # иначе после отката остаётся пустой каталог, которого до установки не было.
     Register-PerplRollback -Undo {
-        param($nd, $bkp, $dist)
+        param($nd, $base, $made, $bkp, $dist)
         if (Test-Path $nd) { Remove-Item $nd -Recurse -Force }
         if ($bkp -and (Test-Path (Join-Path $bkp $dist))) {
             Move-Item (Join-Path $bkp $dist) (Split-Path $nd -Parent) -Force
         }
-    } -UndoArgs @($nodeDir, $bak, $e.dist)
+        if ($made -and (Test-Path -LiteralPath $base) -and -not (Get-ChildItem -LiteralPath $base -Force)) {
+            Remove-Item -LiteralPath $base -Force
+        }
+    } -UndoArgs @($nodeDir, $nodeBase, $madeBase, $bak, $e.dist)
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 
     if (-not (Test-Path $nodeExe)) { throw "node.exe не появился: $nodeExe" }
