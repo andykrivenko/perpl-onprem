@@ -6774,6 +6774,7 @@ class TestModuleReadOrder(unittest.TestCase):
         "07-secrets.ps1": {
             r"bin": "self",
             r"bin\opaque-sidecar.exe": "06-agentsecrets.ps1",
+            r"logs": "self",
             r"releases\as-server-src\agentsecrets-server-main": "06-agentsecrets.ps1",
             r"releases\as-venv": "self",
             r"releases\nssm\nssm.exe": "04-nssm.ps1",
