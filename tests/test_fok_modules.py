@@ -4297,6 +4297,277 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
                       "случай остатка не записан отдельной строкой с причиной: " + out)
 
 
+class TestNgrokRollbackLive(unittest.TestCase):
+    """Живой прогон шага 05: тело шага берётся из самого модуля и исполняется.
+
+    Проверяется отказ после Copy-Item (бинарник из архива не совпал с манифестом)
+    и отказ загрузки до копирования. Регистрация отката после & $fetch оставляет
+    распакованный ngrok.exe на площадке, снятие уборки временных файлов оставляет
+    архив и каталог распаковки — оба случая переводят тесты в красный.
+
+    Отклонение окружения: хост не Windows, поэтому в тексте шага разделители
+    пути в двух литералах ('ngrok\\ngrok.exe' и 'state\\backup') заменяются на
+    прямые перед вызовом. Логика шага не меняется, меняется только запись пути.
+    """
+
+    HARNESS = r"""param([string]$Module)
+$ErrorActionPreference = 'Stop'
+
+# Stubs only for what the body of step 05 calls.
+function Assert-PerplManifestEntry { param($Entry, $Name) }
+function Get-PerplFileHash { param($Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+function Invoke-PerplDownload { param($Url, $OutFile, $ExpectedSize, $ExpectedSha256)
+    if ($script:Download -eq 'fail') { throw 'download failed on the stand' }
+    Copy-Item -LiteralPath $script:SourceZip -Destination $OutFile -Force
+}
+function Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    return @{ stdout = 'ngrok version 3.39.11' }
+}
+function Get-MpPreference { return @{ ExclusionPath = @($script:Root) } }
+function Add-MpPreference { param($ExclusionPath) }
+
+$script:RollbackStack = @()
+$script:RollbackErrors = 0
+function Register-PerplRollback { param([scriptblock]$Undo, [object[]]$UndoArgs = @())
+    $script:RollbackStack += ,@{ block = $Undo; args = @($UndoArgs) }
+}
+function Invoke-RollbackAll {
+    for ($i = $script:RollbackStack.Count - 1; $i -ge 0; $i--) {
+        $entry = $script:RollbackStack[$i]
+        $undoArgs = [object[]]$entry.args
+        try { & $entry.block @undoArgs } catch { $script:RollbackErrors = $script:RollbackErrors + 1 }
+    }
+    $script:RollbackStack = @()
+}
+
+$text = [IO.File]::ReadAllText($Module)
+$anchor = "Invoke-PerplStep -Name 'ngrok' -Body {"
+$start = $text.IndexOf($anchor)
+if ($start -lt 0) { Write-Host 'BODY=MISSING'; exit 2 }
+$open = $start + $anchor.Length - 1
+$close = $text.IndexOf("`n}", $open)
+if ($close -lt 0) { Write-Host 'BODY=MISSING'; exit 2 }
+$body = $text.Substring($open + 1, $close - $open - 1)
+$body = $body.Replace("'ngrok\ngrok.exe'", "'ngrok/ngrok.exe'")
+$body = $body.Replace("'state\backup'", "'state/backup'")
+if ($body.IndexOf('Register-PerplRollback') -lt 0) { Write-Host 'BODY=NO-ROLLBACK'; exit 2 }
+$script:step = [scriptblock]::Create($body)
+Write-Host 'BODY=OK'
+
+# The step body is executed the way Invoke-PerplStep does it: a failure runs the
+# registered rollback and the harness records the message instead of dying.
+function Run-Step {
+    try { & $script:step } catch {
+        $script:StepFailed = $true
+        $script:StepMessage = $_.Exception.Message
+        Invoke-RollbackAll
+    }
+}
+
+$goodLen = (Get-Item -LiteralPath $env:PERPL_GOOD_EXE).Length
+$goodSha = (Get-FileHash -LiteralPath $env:PERPL_GOOD_EXE -Algorithm SHA256).Hash
+
+function Reset-Run { param($RootName)
+    $script:RollbackStack = @()
+    $script:RollbackErrors = 0
+    $script:StepFailed = $false
+    $script:StepMessage = ''
+    $script:Download = 'ok'
+    $script:SourceZip = $env:PERPL_BAD_ZIP
+    $script:Root = Join-Path $env:PERPL_SCRATCH $RootName
+    New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
+    Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force | Remove-Item -Recurse -Force
+}
+
+# A: fresh install, the archive unpacks a binary that does not match the manifest.
+Reset-Run 'a'
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('A_FAILED=' + $script:StepFailed)
+Write-Host ('A_MESSAGE=' + $script:StepMessage)
+Write-Host ('A_EXE=' + (Test-Path -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe')))
+Write-Host ('A_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+Write-Host ('A_RBERR=' + $script:RollbackErrors)
+
+# B: a foreign binary is already in place, the replacement fails after the copy.
+Reset-Run 'b'
+New-Item -ItemType Directory -Path (Join-Path $script:Root 'ngrok') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe') -Value 'OLD' -NoNewline
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('B_FAILED=' + $script:StepFailed)
+Write-Host ('B_MESSAGE=' + $script:StepMessage)
+Write-Host ('B_EXE=' + (Test-Path -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe')))
+Write-Host ('B_CONTENT=' + (Get-Content -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe') -Raw))
+Write-Host ('B_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+Write-Host ('B_RBERR=' + $script:RollbackErrors)
+
+# C: the download fails before anything is copied.
+Reset-Run 'c'
+$script:Download = 'fail'
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('C_FAILED=' + $script:StepFailed)
+Write-Host ('C_MESSAGE=' + $script:StepMessage)
+Write-Host ('C_EXE=' + (Test-Path -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe')))
+Write-Host ('C_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+Write-Host ('C_RBERR=' + $script:RollbackErrors)
+
+# D: the archive matches the manifest, the step succeeds and leaves no temp files.
+Reset-Run 'd'
+$script:SourceZip = $env:PERPL_GOOD_ZIP
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('D_FAILED=' + $script:StepFailed)
+$installPath = Join-Path $script:Root 'ngrok/ngrok.exe'
+Write-Host ('D_EXE=' + (Test-Path -LiteralPath $installPath))
+if (Test-Path -LiteralPath $installPath) {
+    Write-Host ('D_HASH=' + (Get-FileHash -LiteralPath $installPath -Algorithm SHA256).Hash)
+}
+Write-Host ('D_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+# E: the archive has no ngrok.exe inside, the copy fails after the unpack.
+Reset-Run 'e'
+$script:SourceZip = $env:PERPL_WRONG_ZIP
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('E_FAILED=' + $script:StepFailed)
+Write-Host ('E_MESSAGE=' + $script:StepMessage)
+Write-Host ('E_EXE=' + (Test-Path -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe')))
+Write-Host ('E_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+Write-Host ('E_RBERR=' + $script:RollbackErrors)
+# F: a foreign binary is in place and the replacement archive has no ngrok.exe.
+Reset-Run 'f'
+New-Item -ItemType Directory -Path (Join-Path $script:Root 'ngrok') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe') -Value 'OLD' -NoNewline
+$script:SourceZip = $env:PERPL_WRONG_ZIP
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('F_FAILED=' + $script:StepFailed)
+Write-Host ('F_EXE=' + (Test-Path -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe')))
+Write-Host ('F_CONTENT=' + (Get-Content -LiteralPath (Join-Path $script:Root 'ngrok/ngrok.exe') -Raw))
+Write-Host ('F_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+Write-Host ('F_RBERR=' + $script:RollbackErrors)
+Write-Host 'DONE=1'
+"""
+
+    GOOD = b"GOOD-NGROK-PAYLOAD\n"
+    BAD = b"BAD-NGROK-PAYLOAD\n"
+
+    def _run(self):
+        import shutil
+        import subprocess
+        import tempfile
+        import zipfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой прогон отката шага 05 не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-ngrok-rollback-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        good_exe = tmp / "good-ngrok.exe"
+        good_exe.write_bytes(self.GOOD)
+        for name, payload in (("good.zip", self.GOOD), ("bad.zip", self.BAD)):
+            with zipfile.ZipFile(tmp / name, "w") as zf:
+                zf.writestr("ngrok.exe", payload)
+        with zipfile.ZipFile(tmp / "wrong.zip", "w") as zf:
+            zf.writestr("not-ngrok.exe", self.GOOD)
+        harness = tmp / "ngrok-rollback.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        env = dict(os.environ)
+        env["PERPL_SCRATCH"] = str(tmp)
+        env["PERPL_GOOD_EXE"] = str(good_exe)
+        env["PERPL_GOOD_ZIP"] = str(tmp / "good.zip")
+        env["PERPL_BAD_ZIP"] = str(tmp / "bad.zip")
+        env["PERPL_WRONG_ZIP"] = str(tmp / "wrong.zip")
+        env["TEMP"] = str(tmp / "temp")
+        env["TMP"] = str(tmp / "temp")
+        (tmp / "temp").mkdir()
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness),
+             "-Module", str(MODULES / "05-ngrok.ps1")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=180, env=env,
+        )
+        return proc.stdout + proc.stderr
+
+    def test_step_body_is_executed_from_the_module(self):
+        out = self._run()
+        self.assertIn("BODY=OK", out, "тело шага 05 не найдено в модуле: " + out)
+        self.assertIn("DONE=1", out, "стенд не доработал до конца: " + out)
+
+    def test_rollback_removes_the_unpacked_binary_after_a_failed_copy(self):
+        out = self._run()
+        self.assertIn("A_FAILED=True", out, "отказ после копирования не воспроизведён: " + out)
+        self.assertIn("не совпал с манифестом", out,
+                      "исключение пришло не от сверки с манифестом: " + out)
+        self.assertIn("A_EXE=False", out,
+                      "распакованный ngrok.exe остался после отката: " + out)
+        self.assertIn("A_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_failed_copy_leaves_no_download_or_unpack_behind(self):
+        out = self._run()
+        for mark in ("A_TEMP=0", "B_TEMP=0", "C_TEMP=0"):
+            self.assertIn(mark, out, "временный архив или каталог распаковки остался: " + out)
+
+    def test_rollback_restores_the_previous_binary_after_a_failed_replacement(self):
+        out = self._run()
+        self.assertIn("B_FAILED=True", out, "отказ при замене не воспроизведён: " + out)
+        self.assertIn("B_EXE=True", out, "прежний бинарник не вернулся на место: " + out)
+        self.assertIn("B_CONTENT=OLD", out,
+                      "на месте остался несовпавший файл вместо прежнего: " + out)
+        self.assertIn("B_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_download_failure_before_the_copy_leaves_nothing_behind(self):
+        out = self._run()
+        self.assertIn("C_FAILED=True", out, "отказ загрузки не воспроизведён: " + out)
+        self.assertIn("C_EXE=False", out, "после отказа загрузки появился бинарник: " + out)
+        self.assertIn("C_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_failed_copy_after_unpack_leaves_no_download_or_unpack_behind(self):
+        out = self._run()
+        self.assertIn("E_FAILED=True", out, "отказ на копировании не воспроизведён: " + out)
+        self.assertIn("E_EXE=False", out, "бинарник появился при отказе копирования: " + out)
+        self.assertIn("E_TEMP=0", out,
+                      "после отказа на копировании остались архив или каталог распаковки: " + out)
+        self.assertIn("E_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_failed_replacement_after_unpack_restores_and_cleans_up(self):
+        out = self._run()
+        self.assertIn("F_FAILED=True", out, "отказ при замене не воспроизведён: " + out)
+        self.assertIn("F_CONTENT=OLD", out, "прежний бинарник не вернулся после отказа: " + out)
+        self.assertIn("F_TEMP=0", out,
+                      "после отказа замены остались архив или каталог распаковки: " + out)
+        self.assertIn("F_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_matching_archive_installs_and_cleans_temp_files(self):
+        import hashlib
+
+        out = self._run()
+        self.assertIn("D_FAILED=False", out, "исправный путь шага завершился отказом: " + out)
+        self.assertIn("D_EXE=True", out, "бинарник не установлен: " + out)
+        self.assertIn("D_HASH=" + hashlib.sha256(self.GOOD).hexdigest().upper(), out,
+                      "установленный бинарник не совпал с архивом: " + out)
+        self.assertIn("D_TEMP=0", out, "после успеха остались временные файлы: " + out)
+
+
 class TestNodeRollbackLive(unittest.TestCase):
     """Живой прогон откатной части модуля 03: текст берётся из самого модуля.
 
