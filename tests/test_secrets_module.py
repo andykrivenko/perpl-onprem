@@ -1131,3 +1131,107 @@ def test_both_secret_services_get_logs_the_step_can_read():
     assert "read-back AppStdout for " in src, "настройка журнала не сверена обратным чтением"
 
 
+
+def test_every_secret_of_the_step_is_masked_in_the_refusal():
+    # Служба Opaque получает материал ключа, и её журнал идёт в тот же отказ:
+    # значение материала не входило в список маскировки, поэтому отказ мог унести
+    # его открытым текстом (блокер аудитора, D79). Проверяется настоящая сборка
+    # списка из шага, а не подставной перечень.
+    secret_key = "plain-secret-key-five"
+    encryption = "plain-encryption-six"
+    token = "plain-token-seven"
+    db_password = "plain-db-eight"
+    material = "plainmat-one:plainmat-two:plainmat-three"
+    block = _block(SECRETS_FILE, "$logSecrets = @(",
+                   "foreach ($part in @(([string]$materialValue).Split")
+    script = ("$secretKeyValue = " + _ps_string(secret_key) + "\n"
+              "$encryptionKeyValue = " + _ps_string(encryption) + "\n"
+              "$opaqueSidecarToken = " + _ps_string(token) + "\n"
+              "$dbPassword = " + _ps_string(db_password) + "\n"
+              "$materialValue = " + _ps_string(material) + "\n"
+              + block + "\n"
+              + _func_block("Hide-PerplSecretValues") + "\n"
+              + "$lines = @(\n"
+              + "  ('SECRET_KEY=' + " + _ps_string(secret_key) + "),\n"
+              + "  ('ENCRYPTION_KEY=' + " + _ps_string(encryption) + "),\n"
+              + "  ('OPAQUE_SIDECAR_TOKEN=' + " + _ps_string(token) + "),\n"
+              + "  ('password=' + " + _ps_string(db_password) + "),\n"
+              + "  ('material ' + " + _ps_string(material) + "),\n"
+              + "  ('field plainmat-two alone'),\n"
+              + "  ('last line kept for the operator')\n"
+              + ")\n"
+              + "$masked = Hide-PerplSecretValues -Text ($lines -join \"`n\") -Values $logSecrets\n"
+              + "'COUNT=' + $logSecrets.Count\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for value in (secret_key, encryption, token, db_password, material,
+                  "plainmat-two", "plainmat-three"):
+        assert value not in text, "значение секрета в отказе: " + text
+    assert text.count("<masked>") >= 5, "маскировка не отмечена в хвосте: " + text
+    assert "last line kept for the operator" in text, "последняя строка журнала потеряна: " + text
+
+
+def test_the_fallback_shapes_mask_values_the_step_does_not_hold():
+    # Хвост журнала — чужая запись: в нём бывают значения, которых шаг не держит,
+    # поэтому запасные шаблоны обязаны узнавать имя с приставкой, кавычку между
+    # именем и двоеточием, имена на _KEY и _MATERIAL и схему Basic (D79).
+    shapes = [
+        ("POSTGRES_PASSWORD=ushape-one-password", "ushape-one-password"),
+        ("OPAQUE_SIDECAR_TOKEN=ushape-two-token", "ushape-two-token"),
+        ("ENCRYPTION_KEY=ushape-three-key", "ushape-three-key"),
+        ("OPAQUE_SERVER_KEY_MATERIAL=ushape-four-material", "ushape-four-material"),
+        ('{"password": "ushape-five-json"}', "ushape-five-json"),
+        ("{'PASSWORD': 'ushape-six-single'}", "ushape-six-single"),
+        ("Authorization: Basic dXNoYXBlLXNldmVuLXRva2Vu", "dXNoYXBlLXNldmVuLXRva2Vu"),
+    ]
+    script = (_func_block("Hide-PerplSecretValues") + "\n"
+              + "$text = @'\n" + "\n".join(s for s, _ in shapes) + "\n'@\n"
+              + "$masked = Hide-PerplSecretValues -Text $text\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for shape, value in shapes:
+        assert value not in text, "запасной шаблон пропустил " + shape + ": " + text
+    assert text.count("<masked>") == len(shapes), \
+        "замаскировано не всё: " + text
+
+
+def test_the_log_directory_rights_are_granted_to_the_service_account():
+    # Журнал заводит служба под своей учёткой, а не установщик: право на папку
+    # журналов выдаётся явно и снимается откатом, а не остаётся на наследовании
+    # (находка аудитора, D79). Отказ icacls обязан останавливать шаг.
+    block = _block(SECRETS_FILE, "$logAccounts = @([string]$svc['AgentSecretsApi'].account",
+                   "Register-PerplRollback -Undo { param($sid, $p) $null = Remove-PerplAclSid") + "\n}\n}\n"
+    for code, expect_throw in ((0, False), (5, True)):
+        script = ("$root = " + _ps_string("/tmp/perpl-logdir") + "\n"
+                  "$logDir = $root + '/logs'\n"
+                  "$env:SystemRoot = '/tmp'\n"
+                  "$svc = @{ 'AgentSecretsApi' = @{ account = 'pplx_test_svc' }; 'AgentSecretsOpaque' = @{ account = 'pplx_test_svc' } }\n"
+                  "$global:Grants = @(); $global:Undos = @()\n"
+                  "$LASTEXITCODE = " + str(code) + "\n"
+                  "function icacls { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) $global:Grants += ($Rest -join ' ') }\n"
+                  "function Get-LocalUser { param([string]$Name, $ErrorAction) return [pscustomobject]@{ SID = [pscustomobject]@{ Value = 'S-1-5-21-9-9-9-1001' } } }\n"
+                  "function Register-PerplRollback { param($Undo, $UndoArgs) $global:Undos += ($UndoArgs -join '|') }\n"
+                  "try {\n" + block + "\n'OK=done'\n} catch { 'THROW=' + $_.Exception.Message }\n"
+                  "'GRANTS=' + ($global:Grants -join ';')\n"
+                  "'UNDOS=' + ($global:Undos -join ';')\n")
+        out = _run_ps(script)
+        if expect_throw:
+            throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+            assert len(throws) == 1 and "icacls of the log directory" in throws[0], out[-600:]
+            continue
+        assert "OK=done" in out, "выдача права уронила шаг: " + out[-600:]
+        grants = [ln[len("GRANTS="):] for ln in out.splitlines() if ln.startswith("GRANTS=")]
+        assert len(grants) == 1, out[-600:]
+        assert grants[0].count(":(OI)(CI)M") == 1, \
+            "право на журналы выдано не один раз или не той форме: " + grants[0]
+        assert "pplx_test_svc:(OI)(CI)M" in grants[0] and "/logs" in grants[0], \
+            "право на папку журналов не выдано учётке службы: " + grants[0]
+        undos = [ln[len("UNDOS="):] for ln in out.splitlines() if ln.startswith("UNDOS=")]
+        assert len(undos) == 1 and "S-1-5-21-9-9-9-1001" in undos[0] and "/logs" in undos[0], \
+            "снятие права на папку журналов не зарегистрировано откатом: " + (undos or ["<нет>"])[0]

@@ -281,6 +281,10 @@ function Hide-PerplSecretValues {
     # Secret values never reach a message, not even inside a log tail: the values
     # this step holds are replaced, and so are the shapes a log writes when it
     # echoes a header, a password inside a connection string or a key assignment.
+    # A store name carries a prefix (POSTGRES_PASSWORD, OPAQUE_SERVER_KEY_MATERIAL),
+    # a json dump puts a quote between the name and the colon, and a header may be
+    # basic instead of bearer: a pattern that only knows the bare word lets all of
+    # them through (auditor finding, D79).
     param(
         [string]$Text,
         [string[]]$Values = @()
@@ -294,9 +298,9 @@ function Hide-PerplSecretValues {
         if ($value.Length -lt 4) { continue }
         $result = $result.Replace([string]$value, '<masked>')
     }
-    $result = [regex]::Replace($result, '(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+', '${1}<masked>')
+    $result = [regex]::Replace($result, '(?i)((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+', '${1}<masked>')
     $result = [regex]::Replace($result, '(?i)(://[^:/@\s]+:)[^@\s]+(@)', '${1}<masked>${2}')
-    $result = [regex]::Replace($result, "(?i)(?<![A-Za-z_])((?:password|passwd|secret|token|api[_-]?key)[A-Za-z_]*\s*[:=]\s*)(""[^""]*""|'[^']*'|[^\s,;]+)", '${1}<masked>')
+    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*[""']?\s*[:=]\s*)(""[^""]*""|'[^']*'|[^\s,;]+)", '${1}<masked>')
     return $result
 }
 
@@ -1088,6 +1092,26 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     #     the run that failed.
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    # The two services write these files under their own account, so the right on
+    # the log directory is granted explicitly instead of resting on inheritance: a
+    # directory the installer has just created hands write access to nobody by
+    # itself (the live shape of the accounts module, traverse on the parents and
+    # modify on the target). Each grant is checked by the exit code of icacls, so a
+    # silent refusal cannot pass for success, and the granted entry is registered
+    # for removal by SID. The log directory is not removed by the rollback: the
+    # refusal that matters is read after it, and a full uninstall without
+    # -KeepState takes logs with the rest of the tree (window rule, auditor
+    # finding D79).
+    $logAccounts = @([string]$svc['AgentSecretsApi'].account, [string]$svc['AgentSecretsOpaque'].account) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    foreach ($logAccount in @($logAccounts)) {
+        & icacls $logDir /grant ($logAccount + ':(OI)(CI)M') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls of the log directory for $logAccount returned $LASTEXITCODE" }
+        $logUser = Get-LocalUser -Name $logAccount -ErrorAction SilentlyContinue
+        if ($logUser -and $logUser.SID) {
+            Register-PerplRollback -Undo { param($sid, $p) $null = Remove-PerplAclSid -Path $p -Sid $sid } -UndoArgs @([string]$logUser.SID.Value, $logDir)
+        }
+    }
     $logFiles = @{
         'AgentSecretsApi' = @{ stdout = 'nssm-secrets-api.out.log'; stderr = 'nssm-secrets-api.err.log' }
         'AgentSecretsOpaque' = @{ stdout = 'nssm-secrets-opaque.out.log'; stderr = 'nssm-secrets-opaque.err.log' }
@@ -1207,7 +1231,12 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     # then refuses. That order is part of the contract, not an accident.
     # Every refusal below carries the tail of the service log with secrets masked:
     # the values this step holds never reach the message, not even inside a tail.
-    $logSecrets = @([string]$secretKeyValue, [string]$encryptionKeyValue, [string]$opaqueSidecarToken, [string]$dbPassword)
+    # The Opaque service holds the key material as well and its log goes into the
+    # same refusals, so the value is masked by the step like the other four; each
+    # of its three colon-separated fields is masked on its own, because a log that
+    # prints one field leaks a third of the key (auditor finding, D79).
+    $logSecrets = @([string]$secretKeyValue, [string]$encryptionKeyValue, [string]$opaqueSidecarToken, [string]$dbPassword, [string]$materialValue)
+    foreach ($part in @(([string]$materialValue).Split(':') | Where-Object { $_ })) { $logSecrets += [string]$part }
     foreach ($n in @('AgentSecretsOpaque', 'AgentSecretsApi')) {
         $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
         $argsText = [string]$svc[$n].arguments
