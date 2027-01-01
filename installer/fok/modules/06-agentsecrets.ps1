@@ -237,6 +237,36 @@ function Assert-PerplPostgresRuntime {
         "then rerun module 06-agentsecrets.")
 }
 
+function Get-PerplPostgresVersion {
+    # First call to a vendor binary of the archive, and the place where a missing
+    # Visual C++ runtime must become a named cause instead of a bare exit code
+    # (FOK window, 01.01.2027). The precondition names the missing library; the
+    # second arm covers a runtime that is present but incomplete, where the
+    # loader fails anyway and pg_ctl exits 0xC0000135 (STATUS_DLL_NOT_FOUND)
+    # before printing anything.
+    param(
+        [Parameter(Mandatory=$true)][string]$PgCtl,
+        [Parameter(Mandatory=$true)][string]$PgBin
+    )
+    Assert-PerplPostgresRuntime -PgBin $PgBin
+    try {
+        return (Invoke-PerplProcess -FilePath $PgCtl -Arguments '--version' -WorkingDirectory $PgBin -TimeoutSec 60).stdout.Trim()
+    } catch {
+        # 0xC0000135 as a signed exit code: the loader could not resolve a
+        # runtime DLL. The core pair is in place (checked above), so a companion
+        # library of the same set is missing; the cause is still the runtime,
+        # not the vendor archive.
+        if ([string]$_.Exception.Message -match '-1073741515') {
+            throw ("pg_ctl.exe exited 0xC0000135 (STATUS_DLL_NOT_FOUND): the Visual C++ x64 runtime is " +
+                "incomplete, vcruntime140.dll and msvcp140.dll are present but the build needs another library " +
+                "of the same set. Fix: install Microsoft Visual C++ Redistributable x64 (vc_redist.x64.exe) as " +
+                "a whole instead of copying single DLLs, then rerun module 06-agentsecrets. Original failure: " +
+                $_.Exception.Message)
+        }
+        throw
+    }
+}
+
 function Register-PerplPostgresService {
     # Native vendor registration of AgentSecretsPostgres: parity with laptop_2
     # and the documented exception to the NSSM rule. The resulting image path is
@@ -311,25 +341,7 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
     } else {
         $result.pgsql = 'present'
     }
-    # Precondition before the first vendor call: a missing Visual C++ runtime is
-    # a named cause, not a bare exit code inside pg_ctl (FOK window, 01.01.2027).
-    Assert-PerplPostgresRuntime -PgBin $pgBin
-    try {
-        $pgVersion = (Invoke-PerplProcess -FilePath $pgCtl -Arguments '--version' -WorkingDirectory $pgBin -TimeoutSec 60).stdout.Trim()
-    } catch {
-        # 0xC0000135 as a signed exit code: the loader could not resolve a
-        # runtime DLL. The core pair is in place (checked above), so a companion
-        # library of the same set is missing; the cause is still the runtime,
-        # not the vendor archive.
-        if ([string]$_.Exception.Message -match '-1073741515') {
-            throw ("pg_ctl.exe exited 0xC0000135 (STATUS_DLL_NOT_FOUND): the Visual C++ x64 runtime is " +
-                "incomplete, vcruntime140.dll and msvcp140.dll are present but the build needs another library " +
-                "of the same set. Fix: install Microsoft Visual C++ Redistributable x64 (vc_redist.x64.exe) as " +
-                "a whole instead of copying single DLLs, then rerun module 06-agentsecrets. Original failure: " +
-                $_.Exception.Message)
-        }
-        throw
-    }
+    $pgVersion = Get-PerplPostgresVersion -PgCtl $pgCtl -PgBin $pgBin
     if ($pgVersion -notmatch [regex]::Escape([string]$pgEntry.version)) {
         throw "pgsql version mismatch: pg_ctl reports '$pgVersion', manifest pins $($pgEntry.version)"
     }

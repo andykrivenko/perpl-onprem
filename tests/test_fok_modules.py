@@ -4297,6 +4297,129 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
                       "случай остатка не записан отдельной строкой с причиной: " + out)
 
 
+class TestPostgresRuntimePreconditionLive(unittest.TestCase):
+    """pg_ctl падал кодом 0xC0000135 без причины: на FOK нет среды Visual C++ x64.
+
+    Окно FOK, 01.01.2027: шаг agentsecrets краснел на pg_ctl.exe из архива
+    PostgreSQL 17.2 с кодом 0xC0000135 (STATUS_DLL_NOT_FOUND). Проверка должна
+    называть причину и путь решения, а не отдавать голый код возврата. Функции
+    берутся из модуля как есть; подменяется только вызов процесса, чтобы
+    проверить второй рубеж — отказ загрузчика при наличной среде.
+    """
+
+    HARNESS = """param([string]$Module, [string]$Root)
+$ErrorActionPreference = 'Stop'
+function Invoke-PerplStep { param($Name, $Body) }
+. $Module
+$pgBin = Join-Path $Root 'bin'
+$sysroot = Join-Path $Root 'sysroot'
+$null = New-Item -ItemType Directory -Path $pgBin -Force
+$null = New-Item -ItemType Directory -Path (Join-Path $sysroot 'System32') -Force
+$env:SystemRoot = $sysroot
+function Probe([string]$label, [scriptblock]$body) {
+    try { $null = & $body; Write-Host ($label + '=OK') }
+    catch { Write-Host ($label + '=FAIL|' + $_.Exception.Message) }
+}
+Probe 'NONE' { Assert-PerplPostgresRuntime -PgBin $pgBin }
+$null = New-Item -ItemType File -Path (Join-Path $sysroot 'System32/vcruntime140.dll') -Force
+$null = New-Item -ItemType File -Path (Join-Path $sysroot 'System32/msvcp140.dll') -Force
+Probe 'SYSTEM' { Assert-PerplPostgresRuntime -PgBin $pgBin }
+Remove-Item -LiteralPath (Join-Path $sysroot 'System32/vcruntime140.dll') -Force
+Remove-Item -LiteralPath (Join-Path $sysroot 'System32/msvcp140.dll') -Force
+$null = New-Item -ItemType File -Path (Join-Path $pgBin 'vcruntime140.dll') -Force
+$null = New-Item -ItemType File -Path (Join-Path $pgBin 'msvcp140.dll') -Force
+Probe 'LOCAL' { Assert-PerplPostgresRuntime -PgBin $pgBin }
+Remove-Item -LiteralPath (Join-Path $pgBin 'msvcp140.dll') -Force
+Probe 'PARTIAL' { Assert-PerplPostgresRuntime -PgBin $pgBin }
+$null = New-Item -ItemType File -Path (Join-Path $pgBin 'msvcp140.dll') -Force
+function Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    return @{ exit = 0; stdout = "pg_ctl (PostgreSQL) 17.2`n"; stderr = '' } }
+try { $v = Get-PerplPostgresVersion -PgCtl (Join-Path $pgBin 'pg_ctl.exe') -PgBin $pgBin
+    Write-Host ('VERSION=OK|' + $v) }
+catch { Write-Host ('VERSION=FAIL|' + $_.Exception.Message) }
+function Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    throw ($FilePath + ' returned -1073741515, expected 0. stderr: . stdout: ') }
+Probe 'LOADER' { Get-PerplPostgresVersion -PgCtl (Join-Path $pgBin 'pg_ctl.exe') -PgBin $pgBin }
+Remove-Item -LiteralPath (Join-Path $pgBin 'vcruntime140.dll') -Force
+Remove-Item -LiteralPath (Join-Path $pgBin 'msvcp140.dll') -Force
+Probe 'CALLSITE' { Get-PerplPostgresVersion -PgCtl (Join-Path $pgBin 'pg_ctl.exe') -PgBin $pgBin }
+"""
+
+    def _run(self) -> str:
+        import subprocess
+        import shutil
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка предусловия среды не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-pg-runtime-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        harness = tmp / "pg-runtime.ps1"
+        harness.write_text(self.HARNESS, encoding="utf-8")
+        root = tmp / "work"
+        root.mkdir()
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness),
+             "-Module", str(MODULES / "06-agentsecrets.ps1"), "-Root", str(root)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        return proc.stdout + proc.stderr
+
+    def test_missing_runtime_is_a_named_cause_with_the_way_out(self):
+        out = self._run()
+        self.assertIn("NONE=FAIL|", out, "отсутствие среды не краснит шаг: " + out)
+        cause = [line for line in out.splitlines() if line.startswith("NONE=FAIL|")][0]
+        self.assertIn("Visual C++ x64 runtime is missing: vcruntime140.dll, msvcp140.dll", cause,
+                      "причина не называет недостающие библиотеки: " + cause)
+        self.assertIn("0xC0000135 (STATUS_DLL_NOT_FOUND)", cause,
+                      "причина не называет код отказа pg_ctl: " + cause)
+        self.assertIn("vc_redist.x64.exe", cause, "причина не называет путь решения: " + cause)
+        self.assertIn("then rerun module 06-agentsecrets", cause,
+                      "причина не говорит, что делать после правки: " + cause)
+        self.assertIn("bin", cause, "причина не называет каталог бинарника: " + cause)
+        self.assertIn("System32", cause, "причина не называет системный каталог: " + cause)
+
+    def test_runtime_is_looked_for_both_next_to_the_binary_and_in_the_system(self):
+        out = self._run()
+        self.assertIn("SYSTEM=OK", out, "среда в System32 не зачтена: " + out)
+        self.assertIn("LOCAL=OK", out, "среда рядом с бинарником не зачтена: " + out)
+
+    def test_only_the_missing_library_is_named(self):
+        out = self._run()
+        self.assertIn("PARTIAL=FAIL|", out, "нехватка одной библиотеки не краснит шаг: " + out)
+        cause = [line for line in out.splitlines() if line.startswith("PARTIAL=FAIL|")][0]
+        self.assertIn("msvcp140.dll not found", cause, "недостающая библиотека не названа: " + cause)
+        self.assertNotIn("vcruntime140.dll not found", cause,
+                         "в причину попала библиотека, которая на месте: " + cause)
+
+    def test_vendor_call_passes_the_live_version_through(self):
+        out = self._run()
+        self.assertIn("VERSION=OK|pg_ctl (PostgreSQL) 17.2", out,
+                      "живой ответ pg_ctl не дошёл до шага: " + out)
+
+    def test_the_version_call_itself_runs_the_precondition(self):
+        out = self._run()
+        self.assertIn("CALLSITE=FAIL|", out,
+                      "вызов версии не проверяет среду: шаг дошёл до бинарника без среды: " + out)
+        cause = [line for line in out.splitlines() if line.startswith("CALLSITE=FAIL|")][0]
+        self.assertIn("Visual C++ x64 runtime is missing: vcruntime140.dll, msvcp140.dll", cause,
+                      "вызов версии не назвал причину: " + cause)
+        self.assertNotIn("Original failure", cause,
+                         "дошло до вызова процесса, хотя среды нет: " + cause)
+
+    def test_loader_refusal_with_the_runtime_present_names_the_runtime(self):
+        out = self._run()
+        self.assertIn("LOADER=FAIL|", out, "отказ загрузчика 0xC0000135 не переведён в причину: " + out)
+        cause = [line for line in out.splitlines() if line.startswith("LOADER=FAIL|")][0]
+        self.assertIn("0xC0000135 (STATUS_DLL_NOT_FOUND)", cause, "код отказа не назван: " + cause)
+        self.assertIn("incomplete", cause, "причина не говорит о неполной среде: " + cause)
+        self.assertIn("as a whole instead of copying single DLLs", cause,
+                      "причина не говорит ставить пакет целиком: " + cause)
+        self.assertIn("Original failure", cause, "исходный отказ не сохранён в причине: " + cause)
+        self.assertIn("-1073741515", cause, "в причине нет исходного кода возврата: " + cause)
+
+
 class TestAntivirusRemovalDuringHashLive(unittest.TestCase):
     """Класс отказа «файл исчез или заблокирован антивирусом» (живой случай на FOK).
 
