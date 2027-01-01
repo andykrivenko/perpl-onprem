@@ -45,6 +45,9 @@ $accountsRemoved = @()
 $accountsIntentional = @()
 $tasksRemoved = @()
 $policyLeft = @()
+# SID учёток, снятых откатом: проверка чистоты ищет профиль по SID, а после
+# Remove-LocalUser имя уже не разрешается и SID иначе не восстановить.
+$svcSidByName = @{}
 
 # Предусловия: администратор, журнал установки, nssm.
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -239,9 +242,10 @@ function Remove-PerplUserProfile {
     }
 }
 # Право «Вход в качестве элемента пакетного задания» (SeBatchLogonRight) снимается с
-# политики узла вместе с учёткой perpl_svc: установщик выдаёт его для разового
-# задания пробы ключа в приёмке 8.2, и без снятия политика оставила бы висячий SID
-# удалённой учётки. Способ тот же, что в установщике: выгрузка secedit, правка
+# политики узла вместе с каждой удаляемой учёткой: установщик выдаёт его учётке
+# perpl_svc шагом accounts для разового задания пробы ключа в приёмке 8.2 и учётке
+# pplx_svc шагом AgentSecrets для разовой задачи initdb, и без снятия политика
+# оставила бы висячий SID удалённой учётки. Способ тот же, что в установщике: выгрузка secedit, правка
 # строки права, configure, контрольная выгрузка. Код возврата secedit
 # доказательством не служит — он бывает 1 и при успехе, поэтому решение принимает
 # только контрольная выгрузка. Терпимо к отсутствию: SID в строке нет — пропуск,
@@ -320,7 +324,6 @@ if (-not $KeepAccounts) {
         Write-Warning 'шаг accounts в журнале не зелёный — учётки установщиком не создавались, не удаляю'
     } else {
         foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
-            $profile = Join-Path 'C:\Users' $n
             if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) {
                 # Решение архитектора 30.12.2026: без -ForceAccounts учётка pplx_svc
                 # и её профиль с хранилищем остаются намеренно. Это не остаток и не
@@ -332,15 +335,18 @@ if (-not $KeepAccounts) {
             $svcSid = ''
             if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
                 $svcSid = [string](Get-LocalUser -Name $n).SID.Value
-                if ($n -eq 'perpl_svc') {
-                    # Право выдаёт установщик шагом accounts; снимается вместе с
-                    # учёткой, иначе политика узла оставит висячий SID удалённой учётки.
-                    try {
-                        $null = Remove-PerplBatchLogonRight -Sid $svcSid
-                    } catch {
-                        Write-Warning ('право SeBatchLogonRight: ' + $_.Exception.Message)
-                        $policyLeft += $n
-                    }
+                $svcSidByName[$n] = $svcSid
+                # Право SeBatchLogonRight снимаем по SID у каждой удаляемой учётки, как и
+                # право входа в качестве службы ниже. Привязка к имени учётки оставляла
+                # право pplx_svc на узле при -ForceAccounts: установщик выдаёт его там
+                # шагом AgentSecrets для разовой задачи initdb, а политика держала
+                # висячий SID удалённой учётки (дефект из замечаний 8r4). Права нет —
+                # функция ответит absent и политику не тронет.
+                try {
+                    $null = Remove-PerplBatchLogonRight -Sid $svcSid
+                } catch {
+                    Write-Warning ('право SeBatchLogonRight: ' + $_.Exception.Message)
+                    $policyLeft += $n
                 }
                 # Право «Вход в качестве службы» выдаёт nssm при set ObjectName (наша
                 # копия — Set-PerplServiceLogonRight до создания службы), а снятие его не
@@ -431,8 +437,23 @@ foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
     # Намеренный остаток pplx_svc без -ForceAccounts остатком не считается: иначе код 0
     # недостижим на любой машине с живым профилем хранилища. Прочие профили — остаток.
     if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) { continue }
-    $prof = Join-Path 'C:\Users' $n
-    if (Test-Path $prof) { $profilesLeft += $n }
+    # Профиль ищется по SID в ProfileList, а не по папке C:\Users\<имя>: повторная
+    # установка даёт суффиксную папку (pplx_svc.FOK-AI по прецеденту
+    # perpl_probe.FOK-AI), и проверка по имени отвечала «чисто» при живом профиле.
+    # Запись ProfileList без каталога — тоже остаток: вход учётки получил бы профиль
+    # прошлой установки. SID известен из снятия, пока учётка была; живая учётка даёт
+    # его сама. Неизвестный SID — предупреждение, а не молчаливая зелень.
+    $checkSid = [string]$svcSidByName[$n]
+    if (-not $checkSid) {
+        $liveUser = Get-LocalUser -Name $n -ErrorAction SilentlyContinue
+        if ($liveUser) { $checkSid = [string]$liveUser.SID.Value }
+    }
+    if (-not $checkSid) {
+        Write-Warning "профиль ${n}: SID неизвестен, запись ProfileList не проверена — профиль по имени папки не ищу"
+        continue
+    }
+    $profPath = Get-PerplProfilePath -Sid $checkSid
+    if (-not [string]::IsNullOrWhiteSpace($profPath)) { $profilesLeft += $n }
 }
 if ($profilesLeft.Count -gt 0) { $problems += ('профили остались: ' + ($profilesLeft -join ', ')) }
 foreach ($msg in $problems) { Write-Warning $msg }

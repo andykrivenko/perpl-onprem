@@ -120,7 +120,7 @@ def test_profile_check_skips_pplx_svc_without_force_accounts():
     block = t[t.index("$profilesLeft = @()"):t.index("if ($profilesLeft.Count -gt 0)")]
     assert "foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {" in block
     assert "if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) { continue }" in block
-    assert "if (Test-Path $prof) { $profilesLeft += $n }" in block
+    assert "if (-not [string]::IsNullOrWhiteSpace($profPath)) { $profilesLeft += $n }" in block
 
 
 def test_ngrok_authtoken_machine_variable_survives_removal():
@@ -220,3 +220,55 @@ def test_unsuccessful_right_removal_is_reported_as_a_remainder():
     t = text()
     assert "$policyLeft += $n" in t
     assert "право SeBatchLogonRight не снято: " in t
+
+
+def test_batch_logon_right_is_removed_for_every_removed_account():
+    """Право SeBatchLogonRight снимается у каждой удаляемой учётки, не только perpl_svc.
+
+    Установщик выдаёт право двум учёткам: perpl_svc шагом accounts для разового
+    задания пробы ключа и pplx_svc шагом AgentSecrets для разовой задачи initdb.
+    Привязка снятия к имени perpl_svc оставляла право pplx_svc на узле при
+    -ForceAccounts, а политика держала висячий SID удалённой учётки.
+    """
+    t = text()
+    block = t[t.index("foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {"):t.index("Remove-LocalUser -Name $n")]
+    assert "$null = Remove-PerplBatchLogonRight -Sid $svcSid" in block
+    assert "if ($n -eq 'perpl_svc') {" not in block, (
+        "снятие batch-права снова привязано к имени учётки: право pplx_svc останется"
+    )
+
+
+def test_profile_leftover_is_resolved_by_sid_not_by_a_folder_name():
+    """Проверка чистоты ищет профиль по SID в ProfileList, а не по C:\\Users\\<имя>.
+
+    Повторная установка даёт суффиксную папку профиля (pplx_svc.FOK-AI по
+    прецеденту perpl_probe.FOK-AI), поэтому проверка по имени отвечала «чисто»
+    при живом профиле, то есть давала ложную зелень.
+    """
+    t = text()
+    block = t[t.index("$profilesLeft = @()"):t.index("if ($profilesLeft.Count -gt 0)")]
+    assert "$checkSid = [string]$svcSidByName[$n]" in block
+    assert "$profPath = Get-PerplProfilePath -Sid $checkSid" in block
+    assert "Join-Path 'C:\\Users'" not in block, "проверка чистоты снова собирает путь из имени"
+
+
+def test_sid_of_a_removed_account_survives_until_the_cleanliness_check():
+    """SID снятой учётки запоминается до Remove-LocalUser: после него имени нет."""
+    t = text()
+    assert "$svcSidByName = @{}" in t
+    assert "$svcSidByName[$n] = $svcSid" in t
+    assert t.index("$svcSidByName[$n] = $svcSid") < t.index("Remove-LocalUser -Name $n")
+
+
+def test_profile_list_record_without_a_folder_is_a_remainder():
+    """Запись ProfileList без каталога — остаток: вход учётки получил бы старый профиль."""
+    t = text()
+    block = t[t.index("$profilesLeft = @()"):t.index("if ($profilesLeft.Count -gt 0)")]
+    assert "if (-not [string]::IsNullOrWhiteSpace($profPath)) { $profilesLeft += $n }" in block
+    assert "Test-Path $prof" not in block, "проверка снова смотрит только на каталог, а не на запись"
+
+
+def test_unknown_sid_is_a_warning_not_a_silent_green():
+    """Неизвестный SID не даёт молчаливой зелени: проверка ProfileList названа несделанной."""
+    t = text()
+    assert "SID неизвестен, запись ProfileList не проверена" in t
