@@ -117,15 +117,15 @@
       "pypi_wheel_sha256": "C262001230A21A19879BAB3E89B7AFDF087B355C3D822A93E6F5D2FB723F7F68"
     },
     "ngrok": {
-      "version": "3.39.11-msix-stable",
+      "version": "3.39.11",
       "version_status": "locked",
-      "note": "пара size_bytes + sha256 снята одним живым замером 29.12.2026 (Get-Item Length и certutil по C:\\Perpl_onprem\\releases\\ngrok\\ngrok.exe на laptop_2). Прежнее значение 32714056 — инвентарь 26.12.2026, с живым замером расходится: либо бинарник обновился после 26.12, либо инвентарь мерил другой файл; причина не установлена, зафиксирована в changelog. На FOK модуль сверяет размер и sha256 с этой парой, при совпадении НЕ переустанавливает",
+      "note": "Пара size_bytes + sha256 снята с бинарника внутри официального версионированного архива вендора 01.01.2027: архив скачан со страницы архивов ngrok (запись Version 3.39.11, Windows .zip 64-bit), его размер и sha256 совпали с опубликованными на той же странице. Внутри архива ngrok.exe 33274696 байт, ProductVersion 3.39.11, подпись с издателем ngrok, Inc. (сертификат DigiCert). Прежние значения 33266688/6CCA51C9 — живой замер с laptop_2 29.12.2026, другая сборка той же версии, в манифест не идут. Прежний архив по адресу stable убран: адрес плавающий и на 01.01.2027 отдавал 3.39.17 (32714056/4B1A4BDC), сверка по нему не проходила, и на чистом узле установка не состоялась бы.",
       "source_url": null,
-      "size_bytes": 33266688,
-      "sha256": "6CCA51C969E13AD038A608B015000815135A3148CE4BB6A6F63C8AA536198E16",
-      "archive_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
-      "archive_size_bytes": 12326476,
-      "archive_sha256": "B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7"
+      "size_bytes": 33274696,
+      "sha256": "D339BCBD0713233337E860163F5249EEA679CF26750A5700510DBC241D201748",
+      "archive_url": "https://bin.equinox.io/a/P2eJimSQ97/ngrok-v3-3.39.11-windows-amd64.zip",
+      "archive_size_bytes": 12257844,
+      "archive_sha256": "699BBF1932EC43A573B764BD03E6568EFA2C4E45955EB3CC2089C19BB4BE4464"
     },
     "pgsql": {
       "version": "17.2",
