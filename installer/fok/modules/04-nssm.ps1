@@ -11,15 +11,10 @@ Invoke-PerplStep -Name 'nssm' -Body {
             $actual = (Get-FileHash -LiteralPath $nssmPath -Algorithm SHA256).Hash
             if ($actual -ne $e.sha256) { throw "nssm.exe sha256 mismatch: expected $($e.sha256), got $actual" }
         }
-        # NSSM 2.24 не знает подкоманды version: печатает баннер помощи в stderr и
-        # выходит с кодом 1, баннер несёт строку «Version 2.24 64-bit», stdout пуст.
-        # Живое наблюдение laptop_2: интерактивный nssm version ждёт нажатия клавиши,
-        # а под Invoke-PerplProcess с закрытым stdin возвращает 1 — поэтому форма с
-        # явным ожидаемым кодом и сверкой версии по stderr устойчива в обоих мирах.
-        # Баннер приходит в UTF-16LE (красный №7 этапа 4, попытка №6 на П50): без
-        # явной кодировки .NET читает поток однобайтовой, нули рвут сверку, поэтому
-        # оба зонда просят Unicode — значение из белого списка Invoke-PerplProcess.
-        $r0 = Invoke-PerplProcess -FilePath $nssmPath -Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30 -ExpectedExitCode 1 -OutputEncoding 'Unicode'
+        # Зонд версии — общий помощник пакета Get-PerplNssmVersionBanner: NSSM 2.24
+        # отвечает кодом 1 и пишет баннер в stderr в UTF-16LE, подробности — в его
+        # объявлении (common.psm1).
+        $r0 = Get-PerplNssmVersionBanner -NssmPath $nssmPath -WorkingDirectory $nssmDir
         if ($r0.stderr -match ('Version ' + [regex]::Escape($e.version))) {
             return @{ skipped = $true; version = $e.version }
         }
@@ -29,8 +24,8 @@ Invoke-PerplStep -Name 'nssm' -Body {
     Register-PerplRollback -Undo { param($d) if (Test-Path $d) { Remove-Item $d -Recurse -Force } } -UndoArgs @($nssmDir)
 
     if (-not (Test-Path $nssmPath)) { throw "nssm.exe не появился: $nssmPath" }
-    # Та же форма, что и на пути уже стоящего nssm: ожидаемый код 1, версия — по stderr-баннеру.
-    $r = Invoke-PerplProcess -FilePath $nssmPath -Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30 -ExpectedExitCode 1 -OutputEncoding 'Unicode'
+    # Тот же зонд, что и на пути уже стоящего nssm: код 1, версия — по stderr-баннеру.
+    $r = Get-PerplNssmVersionBanner -NssmPath $nssmPath -WorkingDirectory $nssmDir
     if ($r.stderr -notmatch ('Version ' + [regex]::Escape($e.version))) { throw "версия nssm не совпала: манифест $($e.version), живой ответ $($r.stderr.Trim())" }
     return @{ version = $e.version; path = $nssmPath }
 }

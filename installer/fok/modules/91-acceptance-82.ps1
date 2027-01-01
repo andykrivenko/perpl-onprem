@@ -773,7 +773,7 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         $bind12 = [string]$prefect12.bind
         if ([string]::IsNullOrWhiteSpace($bind12)) { $bind12 = '127.0.0.1' }
         $api12 = 'http://' + $bind12 + ':' + [int]$prefect12.port + '/api'
-        $client12 = Get-PerplPrefectClientEnv -ApiUrl $api12 -Home (Join-Path $script:Root 'state\prefect-home')
+        $client12 = Get-PerplPrefectClientEnv -ApiUrl $api12 -PrefectHome (Join-Path $script:Root 'state\prefect-home')
         $argSnap = '"' + $tool12 + '" snapshot "' + $manifest12 + '"'
         $argLive = '"' + $tool12 + '" registered'
         $argPool = '"' + $tool12 + '" pool ' + $pool12

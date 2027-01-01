@@ -261,6 +261,7 @@
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-secedit-sverka-vygruzki.md` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
+| `installer/fok/modules/02-python.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
@@ -312,6 +313,7 @@
 | `installer/fok/modules/09-limit.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | явная запись |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
+| `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
@@ -320,19 +322,23 @@
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/12-catalog.ps1` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | уникальное имя файла |
+| `installer/fok/modules/12-catalog.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-etap8-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/13-profile.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-paket-revyu-shag23.md` | полный путь |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-razbor-shag18-verifier-inspect.md` | полный путь |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
@@ -604,7 +610,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 32 |
+| `docs/perpl-karta-rabot.md` | 38 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |

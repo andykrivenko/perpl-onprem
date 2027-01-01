@@ -438,6 +438,26 @@ function Get-PerplNssm {
     return $NssmPath
 }
 
+function Get-PerplNssmVersionBanner {
+    # Живой ответ `nssm.exe version` — один рецепт на весь пакет: им пользуются
+    # шаг 04 и приёмка 90. NSSM 2.24 не знает подкоманды version: печатает
+    # баннер помощи в stderr и выходит с кодом 1, баннер несёт строку
+    # «Version 2.24 64-bit», stdout пуст. Живое наблюдение laptop_2:
+    # интерактивный nssm version ждёт нажатия клавиши, а под Invoke-PerplProcess
+    # с закрытым stdin возвращает 1 — поэтому форма с явным ожидаемым кодом и
+    # сверкой версии по stderr устойчива в обоих мирах. Баннер приходит в
+    # UTF-16LE (красный №7 этапа 4, попытка №6 на П50): без явной кодировки
+    # .NET читает поток однобайтовой, нули рвут сверку, поэтому просим Unicode —
+    # значение из белого списка Invoke-PerplProcess. Копий рецепта быть не
+    # должно: приёмка 90 сверяла версию общим циклом (ожидание кода 0 и чтение
+    # stdout) и всегда краснела на nssm (блокер аудита P4E 01.01.2027).
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory
+    )
+    return Invoke-PerplProcess -FilePath $NssmPath -Arguments 'version' -WorkingDirectory $WorkingDirectory -TimeoutSec 30 -ExpectedExitCode 1 -OutputEncoding 'Unicode'
+}
+
 function Get-PerplNssmValue {
     # Единственное чтение nssm get на весь установщик. nssm отвечает в UTF-16LE, и без
     # Unicode-кодировки консоли строка приходит с нулевыми байтами: -ne и -contains нули
@@ -1663,6 +1683,12 @@ function Select-PerplTunnelAddress {
     return $null
 }
 
+# Экспорт — это и есть доступность: модуль подключают install-fok.ps1,
+# uninstall-fok.ps1 и приёмка, и вызов неэкспортированной функции падает с
+# «термин не распознан», то есть красным шагом. Wait-PerplHttpAnswer и
+# Grant-PerplServiceControl были объявлены, но не экспортированы (блокер
+# аудита P4E 01.01.2027); полноту экспорта стережёт машинный тест
+# tests/test_common_exports.py — он разбирает вызовы, а не список имён.
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
@@ -1670,4 +1696,5 @@ Export-ModuleMember -Function `
     Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
-    Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress
+    Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
+    Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner

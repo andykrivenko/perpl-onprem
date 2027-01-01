@@ -976,7 +976,9 @@ class TestConfigTreeReachesTheInstallRoot(unittest.TestCase):
         self.assertIn("Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config')", t)
         # копия идёт тем же механизмом, что и деревья: файлы попадают в списки
         # копии и каталогов, по которым шаг регистрирует откат
-        line = "Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)"
+        # Конфликты config идут своим списком: по общему их не отличить от
+        # конфликтов деревьев, а причина у них другая (Б8 аудита 01.01.2027).
+        line = "Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$cfgConflicts) -DirsList ([ref]$madeDirs)"
         self.assertIn(line, t)
 
     def test_missing_config_in_package_stops_the_step(self):
@@ -1020,6 +1022,139 @@ class TestConfigOwnershipConflictDoesNotStopTheStep(unittest.TestCase):
         self.assertIn("if ((Test-Path -LiteralPath $cfgOwnSrc) -and ((Get-PerplFileHash -Path $cfgOwnSrc) -eq (Get-PerplFileHash -Path $cfgOwnDst)))", t)
 
 
+class TestConfigCatalogOnReinstall(unittest.TestCase):
+    """Б8 аудита P4E 01.01.2027: снятие установки намеренно оставляет каталог config
+    (config\\ngrok-policy.yml хранит значение токена моста), а 12-catalog при
+    повторной установке видит отличающийся файл и валит шаг общим конфликтом
+    каталога. Для окна с одним пакетом это не стреляет, но пакет с изменённым
+    config после снятия не ставится, и причина отказа не названа.
+
+    Решение: конфликты config собираются отдельным списком и отказ по ним
+    называет файлы, причину (каталог переживает снятие намеренно) и что делать.
+    Молчаливой замены нет: значение токена на узле не затирается.
+    """
+
+    def catalog(self) -> str:
+        return (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+
+    def test_config_conflicts_are_collected_separately(self):
+        t = self.catalog()
+        self.assertIn("$cfgConflicts = @()", t)
+        line = "Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$cfgConflicts) -DirsList ([ref]$madeDirs)"
+        self.assertIn(line, t, "конфликты config обязаны идти своим списком, иначе их не отличить от конфликтов деревьев")
+
+    def test_the_refusal_names_the_config_leftover_and_its_reason(self):
+        t = self.catalog()
+        self.assertIn("if ($cfgConflicts.Count -gt 0) {", t, "нет отдельного отказа по каталогу config")
+        self.assertIn("каталог config на узле отличается от пакета", t)
+        self.assertIn("переживает снятие установки намеренно", t)
+        # Отказ обязан стоять после регистрации откатa скопированного: иначе шаг
+        # оставит смешанное состояние (часть файлов скопирована, откат не записан).
+        self.assertLess(
+            t.index("Register-PerplRollback -Undo {"),
+            t.index("if ($cfgConflicts.Count -gt 0) {"),
+            "отказ по config стоит раньше регистрации откатa скопированного",
+        )
+
+    def test_other_trees_still_stop_the_step_with_the_generic_conflict(self):
+        t = self.catalog()
+        self.assertIn('throw "конфликт каталога: отличаются', t)
+
+
+    def test_live_step_names_the_config_leftover_and_keeps_it(self):
+        # Живая проба на подставном пакете и подставном корне: отличающийся
+        # config\ngrok-policy.yml остаётся нетронутым, отказ называет файл и
+        # причину, откат скопированного зарегистрирован до отказа.
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if not pwsh:
+            self.skipTest("pwsh не найден")
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "pkg"
+            root = Path(td) / "root"
+            (pkg / "catalog").mkdir(parents=True)
+            (pkg / "config").mkdir()
+            (pkg / "config" / "ngrok-policy.yml").write_text("new-policy\n", encoding="utf-8")
+            (pkg / "config" / "limit-params.example.json").write_text("{}\n", encoding="utf-8")
+            (pkg / "catalog" / "task.ps1").write_text("task\n", encoding="utf-8")
+            (pkg / "prefect.yaml").write_text("[]\n", encoding="utf-8")
+            (root / "config").mkdir(parents=True)
+            (root / "config" / "ngrok-policy.yml").write_text("old-policy\n", encoding="utf-8")
+            source = (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+            slice_ = source[source.index("function Copy-PerplTree {"):]
+            script = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "function global:Get-PerplFileHash { param($Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }\n"
+                "function global:Register-PerplRollback { param($Undo, $UndoArgs) 'ROLLBACK=registered' | Write-Output }\n"
+                "function global:Invoke-PerplStep { param($Name, $Body) & $Body }\n"
+                "$script:Root = " + _ps_literal(str(root)) + "\n"
+                "$env:PERPL_INSTALLER_DIR = " + _ps_literal(str(pkg)) + "\n"
+                "try {\n" + slice_ + "\n} catch { 'THROW=' + $_.Exception.Message }\n"
+                "'POLICY=' + (Get-Content -LiteralPath " + _ps_literal(str(root / "config" / "ngrok-policy.yml")) + " -Raw).Trim()\n"
+            )
+            path = Path(td) / "run.ps1"
+            path.write_text(script, encoding="utf-8")
+            out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                                 capture_output=True, text=True, timeout=180)
+        text = out.stdout or ""
+        self.assertIn("ROLLBACK=registered", text, "откат скопированного не зарегистрирован: " + text[-600:])
+        self.assertIn("POLICY=old-policy", text, "существующий config\\ngrok-policy.yml затёрт: " + text[-600:])
+        throw = [l for l in text.splitlines() if l.startswith("THROW=")]
+        self.assertEqual(len(throw), 1, "шаг не отказал на отличающемся config: " + text[-600:])
+        self.assertIn("config\\ngrok-policy.yml", throw[0], "отказ не называет отличающийся файл: " + throw[0])
+        self.assertIn("переживает снятие установки намеренно", throw[0])
+
+
+
+class TestCopyPerplTreeCopiesEveryFile(unittest.TestCase):
+    """Находка при живой пробе Б8: Copy-PerplTree объявляет параметр $Dst, а внутри
+    пишет $dst — в PowerShell это ОДНА переменная (имена регистронезависимы), и
+    после первого файла «корень назначения» становится путём этого файла. Второй
+    файл дерева копируется в «файл/имя» и падает с «Could not find a part of the
+    path», то есть шаг 12 не переносит ни один каталог с двумя и более файлами.
+    """
+
+    def test_live_tree_with_several_files_is_copied_whole(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if not pwsh:
+            self.skipTest("pwsh не найден")
+        source = (ROOT / "installer" / "fok" / "modules" / "12-catalog.ps1").read_text(encoding="utf-8-sig")
+        slice_ = source[source.index("function Copy-PerplTree {"):source.index("Invoke-PerplStep -Name 'catalog'")]
+        self.assertIn("function Copy-PerplTree {", slice_)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            dst = Path(td) / "dst"
+            (src / "nested").mkdir(parents=True)
+            (src / "a.txt").write_text("a\n", encoding="utf-8")
+            (src / "b.txt").write_text("b\n", encoding="utf-8")
+            (src / "nested" / "c.txt").write_text("c\n", encoding="utf-8")
+            script = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "function global:Get-PerplFileHash { param($Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }\n"
+                + slice_ +
+                "\n$copied = @(); $conflicts = @(); $dirs = @()\n"
+                "Copy-PerplTree -Src " + _ps_literal(str(src)) + " -Dst " + _ps_literal(str(dst)) +
+                " -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$dirs)\n"
+                "'COPIED=' + @($copied).Count\n"
+                "'CONFLICTS=' + @($conflicts).Count\n"
+                "'TREE=' + ((Get-ChildItem -LiteralPath " + _ps_literal(str(dst)) + " -Recurse -File | ForEach-Object { $_.FullName.Substring(" + str(len(str(dst))) + " + 1) } | Sort-Object) -join ',')\n"
+            )
+            path = Path(td) / "run.ps1"
+            path.write_text(script, encoding="utf-8")
+            out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                                 capture_output=True, text=True, timeout=180)
+        text = (out.stdout or "") + (out.stderr or "")
+        self.assertIn("COPIED=3", text, "дерево скопировано не целиком: " + text[-500:])
+        self.assertIn("CONFLICTS=0", text, "появились ложные конфликты: " + text[-500:])
+        self.assertIn("TREE=a.txt,b.txt,nested/c.txt", text, "состав дерева на узле не тот: " + text[-500:])
+
+
+
 class TestWatchdogRestartRights(unittest.TestCase):
     """Находка аудита 30.12.2026, пункт А: сторож перезапускает службы от perpl_svc,
     а прав на управление службой у этой учётки не было — Restart-Service вернул бы
@@ -1042,8 +1177,10 @@ class TestWatchdogRestartRights(unittest.TestCase):
 
     def test_every_watched_service_gets_the_right(self):
         # Restart-Service -Force останавливает и зависимые службы: perpl-engine
-        # держит perpl-bridge, через него perpl-prefect, perpl-worker,
-        # ngrok-bridge и perpl-limit. Права нужны каждой (блокер 3, 30.12.2026).
+        # держит perpl-bridge, через него perpl-prefect, perpl-worker и
+        # perpl-limit. Права нужны каждой (блокер 3, 30.12.2026). Службы моста
+        # здесь нет: её настоящее имя perpl-ngrok-bridge, создаётся она в модуле
+        # 11, и право ей выдаётся там же (блокер аудита 01.01.2027).
         t = self.read("installer/fok/modules/10-watchdogs.ps1")
         head = "foreach ($wdSvc in @("
         self.assertIn(head, t)
@@ -1051,17 +1188,46 @@ class TestWatchdogRestartRights(unittest.TestCase):
         names = [s.strip().strip("'") for s in body.split(",")]
         self.assertEqual(
             names,
-            ["perpl-engine", "perpl-bridge", "perpl-prefect", "perpl-worker", "ngrok-bridge", "perpl-limit"],
+            ["perpl-engine", "perpl-bridge", "perpl-prefect", "perpl-worker", "perpl-limit"],
         )
         for name in names:
             self.assertIn("'" + name + "'", body)
         self.assertIn("Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'", t)
         self.assertIn("restart_rights = ($wdGranted -join ',')", t)
 
+    def test_every_watched_name_is_a_service_name_of_the_stack(self):
+        # Имя в списке прав — имя службы стека, а у всех служб стека префикс
+        # perpl-. 'ngrok-bridge' было меткой профиля (13-profile.ps1), а не
+        # службой: sc sdshow на такое имя отвечает 1060 «служба не установлена»,
+        # то есть право не выдавалось никому, а шаг падал (блокер аудита
+        # 01.01.2027). Проверка машинная: список читается из модуля.
+        t = self.read("installer/fok/modules/10-watchdogs.ps1")
+        body = t.split("foreach ($wdSvc in @(", 1)[1].split(")) {", 1)[0]
+        names = [s.strip().strip("'") for s in body.split(",")]
+        self.assertTrue(names, "список служб сторожа пуст")
+        bad = [n for n in names if not n.startswith("perpl-")]
+        self.assertEqual(bad, [], "в списке прав не имена служб стека: " + ", ".join(bad))
+
     def test_tunnel_service_gets_the_right_where_it_is_created(self):
         t = self.read("installer/fok/modules/11-tunnel.ps1")
         self.assertIn("$tunnelCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-fok' -Account 'perpl_svc'", t)
         self.assertIn("watchdog_restart_right = $tunnelCtrl", t)
+
+    def test_bridge_service_gets_the_right_where_it_is_created(self):
+        # Службу моста создаёт модуль 11 и только он: значит и право сторожу на
+        # её перезапуск выдаётся там же, после создания и запуска — ровно как у
+        # туннеля perpl-ngrok-fok (блокер аудита 01.01.2027).
+        t = self.read("installer/fok/modules/11-tunnel.ps1")
+        create = t.index("-ServiceName 'perpl-ngrok-bridge'")
+        start = t.index("Start-PerplService -Name 'perpl-ngrok-bridge'")
+        grant = t.index("Grant-PerplServiceControl -ServiceName 'perpl-ngrok-bridge'")
+        self.assertLess(create, grant, "право мосту выдаётся раньше создания службы")
+        self.assertLess(start, grant, "право мосту выдаётся раньше запуска службы")
+        self.assertIn(
+            "$bridgeCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-bridge' -Account 'perpl_svc'",
+            t,
+        )
+        self.assertIn("bridge_watchdog_restart_right = $bridgeCtrl", t)
 
     def test_watchdog_checks_the_bridge_on_its_own_port(self):
         # Мост держит 8100, 8099 занят ограничителем: проба моста на 8099 мерила
@@ -3918,17 +4084,41 @@ class TestNssmVersionProbe(unittest.TestCase):
     """
 
     NSSM = MODULES / "04-nssm.ps1"
-    PROBE = "-Arguments 'version' -WorkingDirectory $nssmDir -TimeoutSec 30 -ExpectedExitCode 1"
+    ACCEPT = MODULES / "90-acceptance.ps1"
 
-    def test_both_version_probes_expect_exit_code_one(self):
+    def banner_body(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        start = t.index("function Get-PerplNssmVersionBanner {")
+        return t[start:t.index("\n}\n", start) + 3]
+
+    def test_the_version_probe_lives_in_one_place(self):
+        # Блокер аудита P4E 01.01.2027: приёмка 90 сверяла версию nssm общим
+        # циклом — ожиданием кода 0 и чтением stdout, — поэтому «Приёмка 90
+        # всегда красная на nssm». Рецепт зонда один на весь пакет.
+        body = self.banner_body()
+        self.assertIn("[Parameter(Mandatory=$true)][string]$NssmPath", body)
+        self.assertIn("-Arguments 'version'", body)
+        self.assertIn("-ExpectedExitCode 1", body, "зонд version без явного кода 1: NSSM 2.24 отвечает 1")
+        self.assertIn("-OutputEncoding 'Unicode'", body, "баннер NSSM 2.24 приходит в UTF-16LE")
+        # Ищем именно nssm-рецепт: у ngrok своя подкоманда version с кодом 0 и
+        # stdout, её трогать нечего.
+        owners = []
+        for p in sorted((ROOT / "installer" / "fok").rglob("*.ps*")):
+            txt = p.read_text(encoding="utf-8-sig")
+            for line in txt.splitlines():
+                if "-Arguments 'version'" in line and "-ExpectedExitCode 1" in line:
+                    owners.append(p.name)
+                    break
+        self.assertEqual(owners, ["common.psm1"], "рецепт `nssm version` размножен по файлам: " + ", ".join(owners))
+
+    def test_installer_step_calls_the_shared_probe_twice(self):
         t = self.NSSM.read_text(encoding="utf-8-sig")
-        self.assertEqual(t.count("-Arguments 'version'"), 2, "вызовов version должно быть ровно два: skip-путь и свежая установка")
-        self.assertEqual(t.count(self.PROBE), 2,
-                         "вызов version без явного ожидаемого кода 1: NSSM 2.24 отвечает 1")
+        self.assertEqual(t.count("Get-PerplNssmVersionBanner -NssmPath"), 2,
+                         "зондов version должно быть ровно два: skip-путь и свежая установка")
+        self.assertNotIn("-Arguments 'version'", t, "у модуля 04 своя копия рецепта зонда")
         for line in t.splitlines():
-            if "-Arguments 'version'" in line:
-                self.assertIn("-ExpectedExitCode 1", line,
-                              "ожидание кода 0 на version снова валит установку: " + line.strip())
+            if "Get-PerplNssmVersionBanner" in line and not line.strip().startswith("#"):
+                self.assertIn("-NssmPath", line, "зонд зовётся без пути nssm: " + line.strip())
 
     def test_version_is_read_from_the_stderr_banner(self):
         t = self.NSSM.read_text(encoding="utf-8-sig")
@@ -3941,14 +4131,15 @@ class TestNssmVersionProbe(unittest.TestCase):
         self.assertIn("живой ответ $($r.stderr.Trim())", t,
                       "сообщение отказа обязано нести живой stderr")
 
-    def test_both_version_probes_ask_for_unicode_output(self):
-        t = self.NSSM.read_text(encoding="utf-8-sig")
-        self.assertEqual(t.count("-OutputEncoding 'Unicode'"), 2,
-                         "оба зонда version обязаны просить Unicode: NSSM 2.24 пишет баннер в UTF-16LE")
-        for line in t.splitlines():
-            if "-Arguments 'version'" in line:
-                self.assertIn("-OutputEncoding 'Unicode'", line,
-                              "зонд version читает stderr без явной кодировки: " + line.strip())
+    def test_acceptance_reads_the_nssm_version_by_the_same_probe(self):
+        t = self.ACCEPT.read_text(encoding="utf-8-sig")
+        # Строка nssm в перечне проверок помечена баннерной: общий путь цикла
+        # ждёт код 0 и читает stdout, а NSSM 2.24 отвечает 1 и пишет в stderr.
+        self.assertIn("entries.nssm.version; banner = $true }", t,
+                      "проверка nssm в приёмке не помечена баннерной")
+        self.assertIn("if ($c.banner) {", t)
+        self.assertIn("Get-PerplNssmVersionBanner -NssmPath $c.exe", t)
+        self.assertIn("$live = $r.stderr.Trim()", t, "баннер читается не из stderr")
 
 
 class TestProcessOutputEncoding(unittest.TestCase):

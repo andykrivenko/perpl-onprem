@@ -231,19 +231,32 @@ function Invoke-PerplPythonRegistryRemoval {
     if ($null -ne $Registrations) { $entries = @($Registrations) } else { $entries = @(Get-PerplPythonRegistrations -PyDir $PyDir) }
     if ($entries.Count -eq 0) { return @() }
     $pyExe = Join-Path $PyDir 'python.exe'
+    # Рабочий каталог вызова msiexec. Каталог releases\python мог быть снят
+    # вместе с установкой, а запуск процесса с несуществующим рабочим каталогом
+    # падает на «недопустимое имя каталога» ещё до msiexec: ремонт /fa, который
+    # вернул бы файлы на прежнее место, так и не начинался, и переустановка на
+    # узле после снятия краснела (блокер аудита P4E 01.01.2027, Б7). Поэтому
+    # каталог вызова всегда существующий: сам каталог python, если он есть,
+    # иначе корень системы, временный каталог или текущий.
+    $workDir = $PyDir
+    if (-not (Test-Path -LiteralPath $workDir)) {
+        foreach ($fallback in @($env:SystemRoot, $env:TEMP, (Get-Location).Path)) {
+            if ($fallback -and (Test-Path -LiteralPath $fallback)) { $workDir = $fallback; break }
+        }
+    }
     $steps = @()
     if (-not (Test-Path -LiteralPath $pyExe)) {
         $codes = @(Get-PerplPythonRepairOrder -Entries $entries)
         if ($codes.Count -eq 0) {
             throw 'регистрация Python есть, файлов нет и кодов продуктов для ремонта нет: снятие невозможно'
         }
-        $steps += @(Invoke-PerplPythonRepair -Codes $codes -WorkingDirectory $PyDir -Runner $Runner -TimeoutSec $TimeoutSec)
+        $steps += @(Invoke-PerplPythonRepair -Codes $codes -WorkingDirectory $workDir -Runner $Runner -TimeoutSec $TimeoutSec)
         if (-not (Test-Path -LiteralPath $pyExe)) {
             throw ('после ремонта msiexec /fa python.exe не появился: ' + $pyExe)
         }
     }
     $plan = Get-PerplPythonUninstallPlan -Entries $entries -Version $Version -PackageCache $PackageCache
-    $steps += @(Invoke-PerplPythonUninstall -Plan $plan -WorkingDirectory $PyDir -Runner $Runner -TimeoutSec $TimeoutSec)
+    $steps += @(Invoke-PerplPythonUninstall -Plan $plan -WorkingDirectory $workDir -Runner $Runner -TimeoutSec $TimeoutSec)
     return @($steps)
 }
 

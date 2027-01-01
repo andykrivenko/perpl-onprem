@@ -132,7 +132,12 @@ function Get-PerplPrefectClientEnv {
     # never printed, and -Secret masks it in any failure text.
     param(
         [Parameter(Mandatory=$true)][string]$ApiUrl,
-        [Parameter(Mandatory=$true)][string]$Home
+        # Parameter name is not $Home: $HOME is a protected automatic
+        # PowerShell variable, and param($Home) is rejected with "Cannot
+        # overwrite variable Home because it is read-only or constant". Step 08
+        # failed on exactly that during a clean install (P4E audit blocker,
+        # 01.01.2027). This module stays pure ASCII by test.
+        [Parameter(Mandatory=$true)][string]$PrefectHome
     )
     $auth = Read-PerplSecretValue -Name 'PREFECT_API_AUTH_STRING'
     if ([string]::IsNullOrWhiteSpace($auth)) {
@@ -141,7 +146,7 @@ function Get-PerplPrefectClientEnv {
     return @{
         variables = @{
             'PREFECT_API_URL' = $ApiUrl
-            'PREFECT_HOME' = $Home
+            'PREFECT_HOME' = $PrefectHome
             'PREFECT_API_AUTH_STRING' = $auth
             'PYTHONUTF8' = '1'
             'PYTHONIOENCODING' = 'utf-8'
@@ -429,7 +434,7 @@ Invoke-PerplStep -Name 'prefect' -Body {
     #    here, before the worker, and proven by a read-back list.
     $apiUrl = 'http://' + $bind + ':' + $port + '/api'
     $prefectHome = Join-Path $root 'state\prefect-home'
-    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -Home $prefectHome
+    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -PrefectHome $prefectHome
     $pool = Ensure-PerplWorkPool -PrefectExe $prefectExe -PoolName 'perpl-process' -WorkingDirectory $root -Client $client
     $result.work_pool = $pool.name
     $result.work_pool_created = $pool.created
@@ -483,7 +488,7 @@ Invoke-PerplStep -Name 'deployments' -Body {
     }
     $apiUrl = 'http://' + $bind + ':' + $port + '/api'
     $prefectHome = Join-Path $root 'state\prefect-home'
-    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -Home $prefectHome
+    $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -PrefectHome $prefectHome
 
     # 1) Expected set from the manifest, read by the same tool the acceptance
     #    uses, so both sides of the comparison come from one reader.
@@ -500,7 +505,7 @@ Invoke-PerplStep -Name 'deployments' -Body {
     $result.registered_before = $before.Count
     Register-PerplRollback -Undo {
         param($p)
-        $env = Get-PerplPrefectClientEnv -ApiUrl $p.apiUrl -Home $p.home
+        $env = Get-PerplPrefectClientEnv -ApiUrl $p.apiUrl -PrefectHome $p.home
         $arg = '"' + $p.tool + '" delete --names ' + ($p.names -join ',')
         if (@($p.before).Count -gt 0) { $arg += ' --except ' + (@($p.before) -join ',') }
         $null = Invoke-PerplProcess -FilePath $p.python -Arguments $arg -WorkingDirectory $p.root -TimeoutSec 900 -Environment $env.variables -Secret $env.secret
