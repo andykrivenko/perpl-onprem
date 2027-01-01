@@ -536,6 +536,33 @@ function Get-PerplAccountSid {
     try { return [string]([System.Security.Principal.NTAccount]::new($Account).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return '' }
 }
 
+function Get-PerplProfilePath {
+    # Путь профиля учётной записи по её SID из ProfileList, а не по имени папки.
+    # Живой факт чистки после 8r5: фактический каталог профиля Windows держит в
+    # HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\<SID> как
+    # ProfileImagePath, а повторная установка с новым SID получает суффиксное имя
+    # (pplx_svc.FOK-AI по прецеденту perpl_probe.FOK-AI на этом узле). Значит
+    # C:\Users\<имя> — догадка, и код, который её зашивает, после переустановки
+    # работает со старым профилем. Профиль ищется по SID: ключ задаёт вызывающий —
+    # по имени учётки, когда она есть, или готовым SID, когда имя уже не
+    # разрешается (снятие установки знает SID до Remove-LocalUser).
+    # Пустая строка — записи нет или в ней нет пути; решает вызывающий. Молчаливого
+    # перехода на C:\Users\<имя> здесь нет намеренно: это и был дефект D9.
+    # ProfileImagePath бывает REG_EXPAND_SZ (%SystemDrive%\Users\...), поэтому
+    # значение разворачивается переменными среды.
+    param(
+        [string]$Account,
+        [string]$Sid
+    )
+    if (-not $Sid -and $Account) { $Sid = Get-PerplAccountSid -Account $Account }
+    if (-not $Sid) { return '' }
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $Sid
+    $raw = ''
+    try { $raw = [string](Get-ItemProperty -LiteralPath $key -Name 'ProfileImagePath' -ErrorAction Stop).ProfileImagePath } catch { return '' }
+    if (-not $raw) { return '' }
+    return [Environment]::ExpandEnvironmentVariables($raw)
+}
+
 function ConvertTo-PerplRightEntrySid {
     # Запись права из выгрузки secedit переводится в SID: SID со звёздочкой (*S-1-5-18)
     # отдаётся без звёздочки, имя разрешается локальной SAM, затем переводом NTAccount.
@@ -1503,7 +1530,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Remove-PerplAclSid, Remove-PerplInstalledAccount, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress

@@ -493,6 +493,30 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
                 $literal[$p.Name] = $value
             }
         }
+        if ($n -eq 'AgentSecretsKeychain') {
+            # The profile variables are not configuration values (defect D9 of the
+            # 8r5 cleanup): Windows keeps the real profile folder in ProfileList by
+            # SID, and a reinstall gives the account a new SID and a suffixed folder
+            # (pplx_svc.FOK-AI by the perpl_probe.FOK-AI precedent of this node), so
+            # a path from the configuration would point at the profile of the
+            # previous run. The profile exists by now: the initdb job of step 4 runs
+            # as this account and creates it. An absent record stops the step - the
+            # vault resolves its store from this profile and refuses the service
+            # with SEC-403 without it - and the installer does not guess with
+            # C:\Users\<name>.
+            # The resolved path overwrites a value of the configuration on purpose:
+            # the fact of the node wins over a literal, and the configuration of
+            # the current format does not carry these names at all.
+            $prof = Get-PerplProfilePath -Account $acct
+            if ([string]::IsNullOrWhiteSpace($prof)) {
+                throw "profile of $acct is absent in ProfileList: AgentSecretsKeychain resolves its store from it and the initdb job of step 4 creates it. The installer does not guess with C:\Users\<name> (defect D9)"
+            }
+            $literal['USERPROFILE'] = $prof
+            $literal['HOME'] = $prof
+            $literal['APPDATA'] = ($prof + '\AppData\Roaming')
+            $literal['LOCALAPPDATA'] = ($prof + '\AppData\Local')
+            $result.profile = $prof
+        }
         if ($literal.Count -gt 0) {
             $set = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName $n -Variables $literal
             $envRecords[$n] = $set.total

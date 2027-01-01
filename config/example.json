@@ -41,12 +41,6 @@
       "name": "AgentSecretsKeychain",
       "account": "pplx_svc",
       "arguments": "start --socket \\\\.\\pipe\\keychain-auth",
-      "environment": {
-        "USERPROFILE": "C:\\Users\\pplx_svc",
-        "HOME": "C:\\Users\\pplx_svc",
-        "APPDATA": "C:\\Users\\pplx_svc\\AppData\\Roaming",
-        "LOCALAPPDATA": "C:\\Users\\pplx_svc\\AppData\\Local"
-      },
       "depend_on": [
         "AgentSecretsApi",
         "AgentSecretsOpaque"

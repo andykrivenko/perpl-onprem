@@ -202,9 +202,30 @@ if (-not $KeepState) {
 #    которой Windows выбирает суффиксное имя. Неудача не глушится — остаток
 #    попадёт в проверку чистоты ниже.
 function Remove-PerplUserProfile {
-    param([Parameter(Mandatory=$true)][string]$Name)
-    $prof = Join-Path 'C:\Users' $Name
-    if (-not (Test-Path $prof)) { return }
+    # Профиль ищется по SID из ProfileList (ProfileImagePath), а не по имени папки:
+    # живой факт чистки после 8r5 — Windows выбирает следующему циклу установки
+    # суффиксное имя каталога (pplx_svc.FOK-AI по прецеденту perpl_probe.FOK-AI), и
+    # поиск по C:\Users\<имя> такого профиля не находит, оставляя и каталог, и
+    # запись в реестре, из-за которой суффикс и появляется. SID передаёт вызывающий:
+    # он известен до Remove-LocalUser, а после него имя уже не разрешается, и запись
+    # ProfileList остаётся единственным следом профиля.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [AllowEmptyString()][string]$Sid
+    )
+    if ([string]::IsNullOrWhiteSpace($Sid)) {
+        Write-Warning "профиль ${Name}: SID неизвестен (учётки нет), по имени папки не ищу — профиль не снят"
+        return
+    }
+    $prof = Get-PerplProfilePath -Sid $Sid
+    if ([string]::IsNullOrWhiteSpace($prof)) {
+        Write-Warning "профиль ${Name}: записи ProfileList для SID $Sid нет"
+        return
+    }
+    if (-not (Test-Path -LiteralPath $prof)) {
+        Write-Warning "профиль ${Name}: каталога $prof из ProfileList нет"
+        return
+    }
     $item = Get-CimInstance -ClassName Win32_UserProfile -ErrorAction SilentlyContinue |
         Where-Object { $_.LocalPath -eq $prof }
     if (-not $item) {
@@ -308,6 +329,7 @@ if (-not $KeepAccounts) {
                 $accountsIntentional += $n
                 continue
             }
+            $svcSid = ''
             if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
                 $svcSid = [string](Get-LocalUser -Name $n).SID.Value
                 if ($n -eq 'perpl_svc') {
@@ -339,7 +361,9 @@ if (-not $KeepAccounts) {
                     $exitCode = 2
                 }
             }
-            Remove-PerplUserProfile -Name $n
+            # SID снятой учётки передаётся в снятие профиля: после Remove-LocalUser имя
+            # не разрешается, а запись ProfileList по SID ещё есть.
+            Remove-PerplUserProfile -Name $n -Sid $svcSid
         }
     }
 }
