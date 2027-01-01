@@ -317,7 +317,7 @@ function Register-PerplPostgresService {
         # The value therefore stays on the command line, and -Secret is what
         # keeps it out of the installer journal on a timeout or a refusal.
         Invoke-PerplProcess -FilePath $pgCtl -Arguments $regArgs -WorkingDirectory $pgBin -TimeoutSec 180 -Secret @($Password) | Out-Null
-        Register-PerplRollback -Undo { param($h, $n) & (Join-Path (Join-Path $h 'bin') 'pg_ctl.exe') unregister -N $n | Out-Null } -UndoArgs @($PgHome, $svcName)
+        Register-PerplRollback -Undo { param($h, $n) Stop-PerplServiceForRemoval -Name $n | Out-Null; & (Join-Path (Join-Path $h 'bin') 'pg_ctl.exe') unregister -N $n | Out-Null; if ($LASTEXITCODE -ne 0) { throw "pg_ctl unregister -N $n returned exit code $LASTEXITCODE" } } -UndoArgs @($PgHome, $svcName)
     }
     $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "service $svcName is absent after pg_ctl register" }

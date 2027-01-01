@@ -427,7 +427,18 @@ Invoke-PerplStep -Name 'secrets' -Body {
     #    The lock is checked before pip runs, the same way module 08 checks the
     #    prefect tree: a pin line without a hash continuation, or a file without
     #    any hash at all, is a file that lost its hashes, not a tree to install.
-    $lock = Join-Path $root 'requirements\agentsecrets.txt'
+    #    The lock is read from the package directory, not from the install root
+    #    (D42, FOK window 8r6): 12-catalog copies requirements into the root, and
+    #    it runs AFTER 07 in the install order, so on a clean node the root path
+    #    was always absent and this step failed with "hashed requirements lock is
+    #    absent". The module order stays as it is: the package is a legitimate
+    #    source, the lock checks (pin lines and --hash=sha256 lines) stay in
+    #    place, the vendor requirements.txt fingerprint check is untouched, and
+    #    pip receives the same file.
+    if (-not $env:PERPL_INSTALLER_DIR) {
+        throw "PERPL_INSTALLER_DIR is not set: the requirements lock is read from the package, and without the package directory this step cannot check it."
+    }
+    $lock = Join-Path $env:PERPL_INSTALLER_DIR 'requirements\agentsecrets.txt'
     if (-not (Test-Path -LiteralPath $lock)) {
         throw "hashed requirements lock is absent: $lock. The package carries requirements from the repository; a package without it is a build fault, and the vendor requirements.txt cannot replace it because it has no hashes."
     }

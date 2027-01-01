@@ -18,6 +18,7 @@ $script:Root = 'C:\Perpl_onprem'
 $script:JournalDir = $null
 $script:JournalPath = $null
 $script:RollbackStack = @()
+$script:RollbackFailures = 0
 $script:FailFast = $true
 $script:StackKeptOnFail = $false
 $script:PerplAccounts = @{}
@@ -108,6 +109,7 @@ function Get-PerplPendingRollbackCount {
 }
 
 function Invoke-PerplRollbackAll {
+    $failed = 0
     for ($i = $script:RollbackStack.Count - 1; $i -ge 0; $i--) {
         $step = "rollback#$i"
         try {
@@ -117,14 +119,35 @@ function Invoke-PerplRollbackAll {
             # этапа 4: rollback#3 получил Object[] вместо строки-SID, rollback#6 — массив
             # с null вместо пути, оба отката упали. Проверено живым прогоном в pwsh.
             $undoArgs = [object[]]$entry.args
-            & $entry.block @undoArgs
+            # Вывод блока отката гасится: иначе он смешивается с итогом отката
+            # (числом упавших шагов), и вызывающий получает мусор вместо счёта.
+            $null = & $entry.block @undoArgs
             Write-PerplJournal -Event rollback -Step $step -Data @{ result = 'ok' }
         } catch {
-            # Ошибка отката не отменяет остальные откаты, но фиксируется.
-            Write-PerplJournal -Event rollback -Step $step -Data @{ result = 'fail'; error = $_.Exception.Message }
+            # Ошибка отката не отменяет остальные откаты, но фиксируется как
+            # error и считается (D43). Раньше здесь стоял result='fail', а
+            # ненулевой код возврата nssm/pg_ctl исключения не даёт вовсе, поэтому
+            # журнал писал result=ok по всем шагам при фактических ошибках (живое
+            # следствие на FOK: .err 12314 байт, служба осталась работать). Итог
+            # отката — число упавших шагов в возврате и в журнале; ноль означает
+            # чистый откат.
+            $failed++
+            Write-PerplJournal -Event rollback -Step $step -Data @{ result = 'error'; error = $_.Exception.Message }
         }
     }
     $script:RollbackStack = @()
+    $script:RollbackFailures = $failed
+    if ($failed -gt 0) {
+        Write-PerplJournal -Event rollback -Step 'summary' -Data @{ result = 'error'; failed_steps = $failed }
+    }
+    return $failed
+}
+
+function Get-PerplRollbackFailureCount {
+    # Итог последнего отката: сколько откатов завершились ошибкой (D43).
+    # Ноль — откат чистый; ненулевое значение оркестратор обязан довести до
+    # сведения оператора, иначе красный откат выглядит как успешный.
+    return [int]$script:RollbackFailures
 }
 
 function Invoke-PerplStep {
@@ -510,7 +533,7 @@ function Install-PerplNssmService {
         & $NssmPath set $ServiceName @($s) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "nssm set $($s[0]) для $ServiceName вернул $LASTEXITCODE" }
     }
-    Register-PerplRollback -Undo { param($np, $sn) & $np remove $sn confirm | Out-Null } -UndoArgs @($NssmPath, $ServiceName)
+    Register-PerplRollback -Undo { param($np, $sn) Stop-PerplServiceForRemoval -Name $sn | Out-Null; & $np remove $sn confirm | Out-Null; if ($LASTEXITCODE -ne 0) { throw "nssm remove $sn confirm вернул код $LASTEXITCODE" } } -UndoArgs @($NssmPath, $ServiceName)
     # Read-back: служба существует, каталог и учётка легли, автозапуск стоит.
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "служба $ServiceName не создана (read-back пуст)" }
@@ -949,6 +972,40 @@ function Stop-PerplService {
         Start-Sleep -Milliseconds 500
     }
     throw "служба $Name не остановилась за $TimeoutSec c (статус: $($svc.Status))"
+}
+
+function Stop-PerplServiceForRemoval {
+    # Остановка службы ПЕРЕД снятием её регистрации (D43). nssm remove и
+    # pg_ctl unregister снимают регистрацию, не останавливая процесс: на FOK
+    # после «успешного» отката AgentSecretsKeychain осталась работать (nssm 2180,
+    # keychain-auth 9324), файлы были заняты и не удалились, Postgres дважды
+    # аварийно завершился во время отката. Останавливаем с ожиданием Stopped; по
+    # таймауту снимаем процесс принудительно и пишем след в журнал, чтобы откат
+    # не висел, а принудительное снятие не прошло молча.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [int]$TimeoutSec = 60
+    )
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($null -eq $svc) { return @{ stopped = $false; reason = 'not-exists' } }
+    if ($svc.Status -eq 'Stopped') { return @{ stopped = $false; reason = 'already-stopped' } }
+    Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+        if ($null -eq $svc -or $svc.Status -eq 'Stopped') { return @{ stopped = $true } }
+        Start-Sleep -Milliseconds 500
+    }
+    $procId = 0
+    $cim = Get-CimInstance Win32_Service -Filter "Name='$Name'" -ErrorAction SilentlyContinue
+    if ($cim) { $procId = [int]$cim.ProcessId }
+    if ($procId -gt 0) { & taskkill.exe /PID $procId /T /F 2>$null | Out-Null }
+    Write-PerplJournal -Event rollback -Step ('stop-before-remove:' + $Name) -Data @{ result = 'forced-stop'; pid = $procId; timeout_sec = $TimeoutSec }
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($null -ne $svc -and $svc.Status -ne 'Stopped') {
+        throw "служба $Name не остановилась за $TimeoutSec c и не снялась принудительно (статус: $($svc.Status))"
+    }
+    return @{ stopped = $true; forced = $true }
 }
 
 function Wait-PerplHttpAnswer {
@@ -1608,9 +1665,9 @@ function Select-PerplTunnelAddress {
 
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
-    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
+    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress
