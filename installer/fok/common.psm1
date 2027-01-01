@@ -554,7 +554,15 @@ function Invoke-PerplProcess {
         # секрет поневоле идёт аргументом и другого пути нет (pg_ctl register
         # -P): перед выдачей сообщения значение заменяется на *** и в
         # аргументах, и в stderr, чтобы журнал установки его не получил.
-        [string[]]$Secret
+        [string[]]$Secret,
+        # Кодировка вывода дочернего процесса, строкой из белого списка. Нужна
+        # там, где инструмент пишет в UTF-16LE: NSSM 2.24 печатает так баннер
+        # помощи, а .NET без явной кодировки читает поток однобайтовой, между
+        # символами появляются нули и сверка версии по stderr не проходит
+        # (красный №7 этапа 4, попытка №6 на П50). Смена [Console]::OutputEncoding
+        # на этот путь не действует: System.Diagnostics.Process читает своим
+        # декодером, поэтому кодировка задаётся на ProcessStartInfo.
+        [string]$OutputEncoding
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -564,6 +572,17 @@ function Invoke-PerplProcess {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $true
+    if ($PSBoundParameters.ContainsKey('OutputEncoding')) {
+        # Белый список: кодировка берётся строкой, произвольное значение не
+        # принимается. Одна кодировка на оба потока: разбирать stdout и stderr
+        # по-разному пока не требуется ни одному потребителю.
+        $outputTextEncoding = switch ($OutputEncoding) {
+            'Unicode' { [System.Text.Encoding]::Unicode }
+            default { throw "кодировка вывода не из белого списка: $OutputEncoding; допустимо: Unicode" }
+        }
+        $psi.StandardOutputEncoding = $outputTextEncoding
+        $psi.StandardErrorEncoding = $outputTextEncoding
+    }
     if ($Environment) {
         foreach ($key in $Environment.Keys) {
             $psi.EnvironmentVariables[[string]$key] = [string]$Environment[$key]

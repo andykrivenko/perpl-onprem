@@ -3426,6 +3426,131 @@ class TestNssmVersionProbe(unittest.TestCase):
         self.assertIn("живой ответ $($r.stderr.Trim())", t,
                       "сообщение отказа обязано нести живой stderr")
 
+    def test_both_version_probes_ask_for_unicode_output(self):
+        t = self.NSSM.read_text(encoding="utf-8-sig")
+        self.assertEqual(t.count("-OutputEncoding 'Unicode'"), 2,
+                         "оба зонда version обязаны просить Unicode: NSSM 2.24 пишет баннер в UTF-16LE")
+        for line in t.splitlines():
+            if "-Arguments 'version'" in line:
+                self.assertIn("-OutputEncoding 'Unicode'", line,
+                              "зонд version читает stderr без явной кодировки: " + line.strip())
+
+
+class TestProcessOutputEncoding(unittest.TestCase):
+    """Кодировка вывода дочернего процесса берётся строкой из белого списка.
+
+    Красный №7 этапа 4, попытка №6 на П50: NSSM 2.24 печатает баннер помощи в
+    stderr в UTF-16LE, .NET без явной кодировки декодирует поток однобайтовой,
+    между символами идут нули и сверка «Version 2.24» по stderr не проходит.
+    Set-PerplNssmEnvironment менял [Console]::OutputEncoding, но на
+    System.Diagnostics.Process это не действует: кодировка задаётся на
+    ProcessStartInfo. Параметр один на оба потока, другого потребителя нет,
+    поэтому белый список — только Unicode.
+    """
+
+    def body(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        start = t.index("function Invoke-PerplProcess {")
+        return t[start:t.index("function Read-PerplManifest {")]
+
+    def test_the_parameter_is_a_string(self):
+        self.assertIn("[string]$OutputEncoding", self.body(),
+                      "параметр кодировки не объявлен строкой: значение белого списка приходит строкой")
+
+    def test_both_streams_get_the_encoding(self):
+        body = self.body()
+        self.assertIn("$psi.StandardOutputEncoding = $outputTextEncoding", body,
+                      "кодировка не ставится на stdout дочернего процесса")
+        self.assertIn("$psi.StandardErrorEncoding = $outputTextEncoding", body,
+                      "кодировка не ставится на stderr дочернего процесса: баннер NSSM живёт там")
+
+    def test_only_unicode_is_accepted(self):
+        body = self.body()
+        self.assertIn("'Unicode' { [System.Text.Encoding]::Unicode }", body,
+                      "Unicode не разрешён белым списком или разрешён не тем объектом кодировки")
+        self.assertIn(
+            'default { throw "кодировка вывода не из белого списка: $OutputEncoding; допустимо: Unicode" }',
+            body,
+            "значение вне белого списка не отказывает: произвольная кодировка молча принята",
+        )
+
+    def test_the_encoding_is_set_only_when_asked(self):
+        body = self.body()
+        guard = "$PSBoundParameters.ContainsKey('OutputEncoding')"
+        self.assertIn(guard, body, "кодировка ставится без проверки, что её вообще передали")
+        self.assertLess(body.index(guard), body.index("$psi.StandardOutputEncoding"),
+                        "кодировка ставится раньше проверки параметра")
+
+
+class TestProcessOutputEncodingLive(unittest.TestCase):
+    """Живой прогон чтения вывода дочернего процесса в UTF-16LE.
+
+    Настоящий дочерний процесс пишет баннер в stderr в UTF-16LE — так делает
+    NSSM 2.24. Через Invoke-PerplProcess с кодировкой из белого списка строка
+    читается чисто и сравнение проходит, нулей в тексте нет; значение вне
+    белого списка отказывает. Функция берётся из common.psm1 как есть.
+    """
+
+    HARNESS = r"""param([string]$Module, [string]$Py, [string]$Child)
+$text = [IO.File]::ReadAllText($Module)
+$start = $text.IndexOf('function Invoke-PerplProcess {')
+$end = $text.IndexOf("`nfunction ", $start + 10)
+if ($start -lt 0 -or $end -le $start) { Write-Host 'SEGMENT=MISSING'; exit 2 }
+. ([scriptblock]::Create($text.Substring($start, $end - $start)))
+Write-Host 'SEGMENT=OK'
+$dir = Split-Path $Py
+$r = Invoke-PerplProcess -FilePath $Py -Arguments ('"' + $Child + '"') -WorkingDirectory $dir -TimeoutSec 120 -OutputEncoding 'Unicode'
+Write-Host ('EXIT=' + $r.exit)
+Write-Host ('MATCH=' + [bool]($r.stderr -match 'Version 2\.24'))
+Write-Host ('NULS=' + ([regex]::Matches($r.stderr, "`0").Count))
+Write-Host ('TEXT=' + $r.stderr.Trim())
+try {
+    $null = Invoke-PerplProcess -FilePath $Py -Arguments ('"' + $Child + '"') -WorkingDirectory $dir -TimeoutSec 120 -OutputEncoding 'Ascii'
+    Write-Host 'BAD=accepted'
+} catch {
+    Write-Host ('BAD=refused ' + $_.Exception.Message)
+}
+"""
+
+    CHILD = (
+        "import sys\n"
+        "sys.stderr.buffer.write('Version 2.24 64-bit\\n'.encode('utf-16-le'))\n"
+        "sys.stderr.buffer.flush()\n"
+    )
+
+    def test_utf16_stderr_is_read_cleanly_with_the_listed_encoding(self):
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка кодировки вывода не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-output-encoding-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        child = tmp / "child.py"
+        child.write_text(self.CHILD, encoding="ascii")
+        harness = tmp / "output-encoding.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness),
+             "-Module", str(COMMON), "-Py", sys.executable, "-Child", str(child)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("SEGMENT=OK", out, out)
+        self.assertIn("EXIT=0", out, out)
+        self.assertIn("MATCH=True", out,
+                      "баннер в UTF-16LE не сматчился при кодировке из белого списка: " + out)
+        self.assertIn("NULS=0", out,
+                      "в прочитанном тексте остались нули: поток декодирован не той кодировкой: " + out)
+        self.assertIn("TEXT=Version 2.24 64-bit", out,
+                      "текст баннера прочитан не чисто: " + out)
+        self.assertIn("BAD=refused", out,
+                      "кодировка вне белого списка не отказала: " + out)
+        self.assertIn("допустимо: Unicode", out, out)
+
 
 class TestRollbackArgumentsAreSplattedThroughVariable(unittest.TestCase):
     """Откат получал весь массив ОДНИМ аргументом (общий корень обоих сбоев отката).
