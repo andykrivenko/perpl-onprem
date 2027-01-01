@@ -330,6 +330,6 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -ne 0) { throw "прогон тестов завершился с кодом $code" }
-          if ($out -notmatch '23 passed') { throw "ожидалось ровно 23 passed, вывод: $out" }
+          if ($out -notmatch '24 passed') { throw "ожидалось ровно 24 passed, вывод: $out" }
           if ($out -match 'skipped') { throw "в прогоне есть пропуски, вывод: $out" }
-          Write-Host 'двадцать три PowerShell-теста прошли на Windows, пропусков нет'
+          Write-Host 'двадцать четыре PowerShell-теста прошли на Windows, пропусков нет'
