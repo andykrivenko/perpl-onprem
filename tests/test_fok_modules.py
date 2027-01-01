@@ -180,12 +180,13 @@ class TestConfigServiceArgumentsAndEnvironment(unittest.TestCase):
         self.assertEqual(props["arguments"]["type"], "string")
         self.assertEqual(props["environment"]["type"], "object")
 
-    def test_example_keychain_carries_profile_paths(self):
+    def test_example_keychain_carries_no_profile_paths(self):
+        # Дефект D9: путь профиля служебной учётки — факт узла (ProfileList по SID), а
+        # не значение конфигурации, и валидатор такие имена у Keychain запрещает.
         svc = {s["name"]: s for s in self.example()["services"]}
-        env = svc["AgentSecretsKeychain"]["environment"]
+        env = svc["AgentSecretsKeychain"].get("environment") or {}
         for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"):
-            self.assertIn(name, env)
-            self.assertTrue(env[name].startswith("C:\\Users\\"), name)
+            self.assertNotIn(name, env, "пример конфигурации несёт " + name + ", который валидатор запрещает")
 
     def test_example_secret_environment_is_marker_only(self):
         svc = {s["name"]: s for s in self.example()["services"]}
@@ -627,7 +628,10 @@ class TestEngineModule(unittest.TestCase):
         t = module_text("09-engine.ps1")
         for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
             self.assertIn(name + " = ", t)
-        self.assertIn("$profile = 'C:\\Users\\pplx_svc'", t)
+        # Путь профиля при этом разрешается по SID из ProfileList (дефект D9), а не
+        # зашивается: переустановка даёт учётке новый SID и суффиксный каталог.
+        self.assertIn("$profile = Get-PerplProfilePath -Account $vaultAccount", t)
+        self.assertNotIn("$profile = 'C:\\Users\\pplx_svc'", t)
         self.assertIn("'\\.config'", t)
 
     def test_engine_wrapper_stamps_every_log_line(self):
@@ -2636,10 +2640,12 @@ class TestUninstallProfileHonesty(unittest.TestCase):
         self.assertIn("Win32_UserProfile", t)
         self.assertIn("Remove-CimInstance -InputObject $item -ErrorAction Stop", t)
         self.assertNotIn("if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }", t)
-        self.assertIn("\n            Remove-PerplUserProfile -Name $n\n", t)
+        # Дефект D9: профиль ищется по SID из ProfileList, и SID передаётся до удаления
+        # учётки — после Remove-LocalUser имя не разрешается.
+        self.assertIn("\n            Remove-PerplUserProfile -Name $n -Sid $svcSid\n", t)
         self.assertLess(
             t.index("function Remove-PerplUserProfile"),
-            t.index("\n            Remove-PerplUserProfile -Name $n\n"),
+            t.index("\n            Remove-PerplUserProfile -Name $n -Sid $svcSid\n"),
             "функция снятия профиля объявлена после её вызова",
         )
 
@@ -5542,3 +5548,143 @@ class TestAccountRollbackProfileLive(unittest.TestCase):
         calls = out.split("|CALLS=")[1]
         self.assertNotIn("reg unload", calls, "трогались кусты профиля, стоявшего до установки: " + out)
         self.assertIn("account " + self.NAME, calls, "учётка не снята: " + out)
+
+
+class TestProfilePathBySid(unittest.TestCase):
+    """Путь профиля служебной учётки — факт узла, а не значение конфигурации (дефект D9).
+
+    Живые факты чистки после 8r5: профиль pplx_svc, созданный заданием initdb, Windows не
+    выгружает и не даёт удалить без перезагрузки, а повторная установка с новым SID
+    получает суффиксное имя каталога (pplx_svc.FOK-AI по прецеденту perpl_probe.FOK-AI на
+    этом узле). Фактический каталог лежит в ProfileList по SID как ProfileImagePath,
+    поэтому код обязан спрашивать реестр, а не собирать C:\\Users\\<имя>.
+    """
+
+    def helper_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Get-PerplProfilePath {", t, "нет функции разрешения профиля по SID")
+        return t.split("function Get-PerplProfilePath {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_helper_reads_profile_list_by_sid(self):
+        block = self.helper_block()
+        self.assertIn(
+            "'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\' + $Sid",
+            block,
+            "путь профиля не берётся из ProfileList по SID",
+        )
+        self.assertIn("-Name 'ProfileImagePath'", block, "ProfileImagePath не читается")
+        self.assertIn(
+            "[Environment]::ExpandEnvironmentVariables($raw)",
+            block,
+            "значение REG_EXPAND_SZ не разворачивается переменными среды",
+        )
+
+    def test_helper_does_not_build_the_path_from_the_account_name(self):
+        block = self.helper_block()
+        self.assertNotIn("'C:\\Users'", block, "путь профиля собирается из имени учётки: это и есть дефект D9")
+        self.assertNotIn("Join-Path", block, "путь профиля собирается из имени учётки: это и есть дефект D9")
+
+    def test_helper_is_exported(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("Get-PerplProfilePath", t.split("Export-ModuleMember -Function")[1],
+                      "функция разрешения профиля не экспортирована: снятие установки её не увидит")
+
+    def test_engine_and_bridge_resolve_the_vault_profile(self):
+        for name in ("09-engine.ps1", "09-bridge.ps1"):
+            t = module_text(name)
+            self.assertIn("Get-PerplProfilePath -Account $vaultAccount", t,
+                          "профиль не разрешается по SID в " + name)
+            self.assertIn("$vaultAccount = [string]$vaultSvc.account", t,
+                          "учётка хранилища не берётся из конфигурации в " + name)
+
+    def test_engine_and_bridge_have_no_hardcoded_profile_path(self):
+        for name in ("09-engine.ps1", "09-bridge.ps1"):
+            t = module_text(name)
+            code = "\n".join(line for line in t.splitlines() if not line.strip().startswith("#"))
+            self.assertNotIn("C:\\Users\\pplx_svc", code, "зашитый путь профиля в коде " + name)
+
+    def test_missing_profile_record_stops_the_three_consumers(self):
+        for name in ("09-engine.ps1", "09-bridge.ps1", "06-agentsecrets.ps1"):
+            t = module_text(name)
+            self.assertIn("is absent in ProfileList", t,
+                          "нет явного отказа при отсутствии записи профиля в " + name)
+            self.assertIn("does not guess with C:\\Users\\<name>", t,
+                          "нет отказа от догадки по имени учётки в " + name)
+
+    def test_keychain_environment_is_taken_from_profile_list(self):
+        t = module_text("06-agentsecrets.ps1")
+        self.assertIn("Get-PerplProfilePath -Account $acct", t,
+                      "окружение Keychain не берёт профиль по SID")
+        for line in (
+            "$literal['USERPROFILE'] = $prof",
+            "$literal['HOME'] = $prof",
+            "$literal['APPDATA'] = ($prof + '\\AppData\\Roaming')",
+            "$literal['LOCALAPPDATA'] = ($prof + '\\AppData\\Local')",
+        ):
+            self.assertIn(line, t, "окружение Keychain не выставляет " + line)
+
+    def test_uninstall_finds_the_profile_by_sid(self):
+        t = (ROOT / "installer" / "fok" / "uninstall-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("Get-PerplProfilePath -Sid $Sid", t, "снятие профиля не ищет его по SID")
+        self.assertIn("Remove-PerplUserProfile -Name $n -Sid $svcSid", t,
+                      "SID снятой учётки не передаётся в снятие профиля")
+        body = t.split("function Remove-PerplUserProfile {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("Join-Path 'C:\\Users' $Name", body,
+                         "снятие профиля ищет каталог по имени папки")
+
+    def test_no_installer_code_carries_the_vault_profile_path(self):
+        paths = sorted(list(MODULES.glob("*.ps1")) + [COMMON, ROOT / "installer" / "fok" / "uninstall-fok.ps1"])
+        for path in paths:
+            text = path.read_text(encoding="utf-8-sig")
+            for line in text.splitlines():
+                if line.strip().startswith("#"):
+                    continue
+                self.assertNotIn("C:\\Users\\pplx_svc", line,
+                                 "зашитый путь профиля в " + path.name + ": " + line.strip())
+
+
+class TestProfilePathLive(unittest.TestCase):
+    """Живой прогон разрешения профиля: записи нет — пустая строка, а не догадка.
+
+    Настоящий ProfileList на стенде недоступен, поэтому проверяется то, что видно живьём:
+    при отсутствии записи функция отдаёт пустую строку и не подставляет C:\\Users\\<имя>.
+    Отказ потребителей на пустом значении доказан статически выше: без него установка
+    продолжилась бы с путём от прошлого прогона.
+    """
+
+    def _run(self, call: str) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: разрешение профиля не проверяется живьём")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "profile.ps1"
+            script.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                f"Import-Module '{COMMON}' -Force\n"
+                "try {\n"
+                f"  $v = {call}\n"
+                "  Write-Output ('RESULT=[' + $v + ']')\n"
+                "} catch { Write-Output ('THROW=' + $_.Exception.Message) }\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        return proc.stdout + proc.stderr
+
+    def test_absent_account_resolves_to_empty_without_a_guess(self):
+        out = self._run("Get-PerplProfilePath -Account 'perpl_no_such_account_d9'")
+        self.assertIn("RESULT=[]", out, "записи профиля нет, а функция вернула путь: " + out)
+
+    def test_explicit_sid_without_a_record_resolves_to_empty(self):
+        out = self._run("Get-PerplProfilePath -Sid 'S-1-5-21-1111111111-2222222222-3333333333-4444'")
+        self.assertIn("RESULT=[]", out, "записи для SID нет, а функция вернула путь: " + out)

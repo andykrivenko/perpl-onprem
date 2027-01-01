@@ -236,22 +236,27 @@ function Get-PerplConfigCrossIssues {
                 [void]$Errors.Add('services[' + $i + '].account (' + $aname + ' is not in accounts)')
             }
         }
-        # The vault lesson of 29.12.2026: Keychain resolves its store from the
-        # profile of its service account, and without HOME, APPDATA and
-        # LOCALAPPDATA it refuses with SEC-403. The schema cannot say it,
-        # because the draft-07 subset has no per-service-name condition, so the
-        # requirement lives here, in the same place as the other cross-field
-        # checks: a configuration without these three is red before the first
-        # step, not half way through the install.
+        # The vault lesson of 29.12.2026 and defect D9 of the 8r5 cleanup:
+        # Keychain resolves its store from the profile of its service account and
+        # refuses with SEC-403 without it, but that profile is a fact of the node,
+        # not a configuration value. Windows keeps the real folder in ProfileList
+        # by SID, a reinstall gives the account a new SID and a suffixed folder
+        # (pplx_svc.FOK-AI by the perpl_probe.FOK-AI precedent of the node), and a
+        # path written here would point at the profile of the previous run. The
+        # installer resolves the profile at the step that needs it, so these names
+        # are red in a configuration: the migration is to remove them, and the
+        # schema does not offer them any more. The check stays here, in the same
+        # place as the other cross-field checks, because the draft-07 subset of
+        # the schema cannot express a condition by service name.
         if ($nm.has -and ([string]$nm.value -eq 'AgentSecretsKeychain')) {
             $envProp = Get-PerplJsonProp -Obj $s -Name 'environment'
             $envNames = @()
             if ($envProp.has -and $null -ne $envProp.value) {
                 $envNames = @(Get-PerplKeyNames -Obj $envProp.value)
             }
-            foreach ($need in @('HOME', 'APPDATA', 'LOCALAPPDATA')) {
-                if ($envNames -notcontains $need) {
-                    [void]$Errors.Add('services[' + $i + '].environment (' + $need + ' is required for AgentSecretsKeychain: the vault daemon resolves its store from the profile of the service account and refuses without it)')
+            foreach ($derived in @('USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA')) {
+                if ($envNames -contains $derived) {
+                    [void]$Errors.Add('services[' + $i + '].environment (' + $derived + ' must be removed for AgentSecretsKeychain: the installer resolves the profile of the service account from ProfileList by SID, and a path written here would point at the profile of a previous run)')
                 }
             }
         }

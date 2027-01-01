@@ -101,10 +101,12 @@ def test_profiles_of_service_accounts_are_removed_without_force_accounts():
     До правки Remove-PerplUserProfile вызывался только под -ForceAccounts:
     учётки удалялись, профили оставались за удалённым SID и попадали в
     проверку чистоты, то есть код 2 был гарантирован на любой машине.
+    Дефект D9: профиль ищется по SID из ProfileList, поэтому вызов передаёт
+    SID службы, а не собирает путь из имени учётки.
     """
     t = text()
     assert "if ($ForceAccounts) { Remove-PerplUserProfile -Name $n }" not in t
-    assert "\n            Remove-PerplUserProfile -Name $n\n" in t
+    assert "\n            Remove-PerplUserProfile -Name $n -Sid $svcSid\n" in t
 
 
 def test_profile_check_skips_pplx_svc_without_force_accounts():

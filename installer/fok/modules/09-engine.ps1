@@ -238,13 +238,32 @@ Invoke-PerplStep -Name 'engine' -Body {
     $result.depend_on_state = [string]$dep.state
 
     # 6) Environment in the live shape: the five profile variables point at the
-    #    pplx_svc profile (design section 4 item 10, read back from laptop_2 on
+    #    vault profile (design section 4 item 10, read back from laptop_2 on
     #    29.12.2026). They are not decoration: the engine cache lives in that
-    #    profile, and on 26.12.2026 the engine did not start until rights on
-    #    C:\Users\pplx_svc\.cache were granted. The model key is an optional
-    #    vault marker: a value in the store is set here, an absent value does not
-    #    stop the step, it is named in the journal and in the final message.
-    $profile = 'C:\Users\pplx_svc'
+    #    profile, and on 26.12.2026 the engine did not start until rights on the
+    #    .cache of the profile were granted. The path is not written here: defect
+    #    D9 of the 8r5 cleanup showed that a reinstall gives the vault account a
+    #    new SID and a suffixed folder (pplx_svc.FOK-AI by the perpl_probe.FOK-AI
+    #    precedent of this node), so a hardcoded path would feed the engine the
+    #    cache of the previous run. The profile is resolved from ProfileList by
+    #    the SID of the vault account, the account AgentSecretsKeychain runs as:
+    #    its store and this cache live in one profile.
+    #    An absent record stops the step instead of falling back to
+    #    C:\Users\<name>: a service started without its profile fails on the
+    #    first model call, far from the reason, and the guess is exactly the
+    #    defect. The model key is an optional vault marker: a value in the store
+    #    is set here, an absent value does not stop the step, it is named in the
+    #    journal and in the final message.
+    $vaultSvc = $null
+    foreach ($s in @($cfg.services)) { if ([string]$s.name -eq 'AgentSecretsKeychain') { $vaultSvc = $s } }
+    if (-not $vaultSvc) { throw 'installer config has no service AgentSecretsKeychain: the profile variables of perpl-engine point at the profile of its account (design section 4 item 10)' }
+    $vaultAccount = [string]$vaultSvc.account
+    if ([string]::IsNullOrWhiteSpace($vaultAccount)) { throw 'installer config has no account for AgentSecretsKeychain: the profile variables of perpl-engine cannot be resolved without it' }
+    $profile = Get-PerplProfilePath -Account $vaultAccount
+    if ([string]::IsNullOrWhiteSpace($profile)) {
+        throw "profile of $vaultAccount is absent in ProfileList: the profile variables of perpl-engine point at it and the engine cache lives there (design section 4 item 10). The vault step creates that profile before this step; a missing record means it did not, and the installer does not guess with C:\Users\<name> (defect D9)"
+    }
+    $result.profile = $profile
     $vars = @{
         USERPROFILE = $profile
         HOME = $profile
