@@ -706,19 +706,24 @@ def test_readiness_gate_wants_health_and_the_login_module():
     # /health само по себе не доказательство: связь Api с модулем входа
     # проверяется живым обращением к возможностям входа.
     gate = _block(SECRETS_FILE, "            if ($probe.health -ne 200) {",
-                  "            $ready[$n] = ('schema '")
+                  "            $ready[$n] = ('schema ")
+    assert "Test-PerplOpaqueToken" in gate and "Test-PerplServiceOwnsPort" in gate
     cases = (
         ("@{ health = 500; opaque = $false; health_url = 'u1'; capabilities_url = 'u2' }", "instead of 200"),
         ("@{ health = 200; opaque = $false; health_url = 'u1'; capabilities_url = 'u2' }", "does not report opaque true"),
         ("@{ health = 200; opaque = $true; health_url = 'u1'; capabilities_url = 'u2' }", None),
     )
     for probe, expected in cases:
-        script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}\n$probe = " + probe +
+        script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}; $port = 8000\n"
+                  "$opaqueSidecarUrl = 'http://127.0.0.1:8790'; $opaqueSidecarToken = 'tok'\n"
+                  "function Test-PerplServiceOwnsPort { param([string]$ServiceName, [int]$Port) return $true }\n"
+                  "function Test-PerplOpaqueToken { param([string]$BaseUrl, [string]$Token) return @{ status = 400; url = 'u' } }\n"
+                  "$probe = " + probe +
                   "\ntry {\n" + gate + "\n'OK=' + $ready[$n]\n} catch { 'THROW=' + $_.Exception.Message }\n")
         out = _run_ps(script)
         if expected is None:
             assert "THROW=" not in out, out[-600:]
-            assert "OK=schema 1 tables, health 200, opaque ready" in out, out[-600:]
+            assert "OK=schema 1 tables, health 200, opaque ready, token proven" in out, out[-600:]
         else:
             throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
             assert len(throws) == 1, f"ворота приняли {probe}: " + out[-600:]
@@ -777,3 +782,184 @@ def test_readiness_wait_times_out_instead_of_hanging():
     out = _run_ps(probe + "\n" + wait + f"\n$r = Wait-PerplApiReady -Port {port} -TimeoutSec 1\n"
                                   "'HEALTH=' + $r.health + ' OPAQUE=' + $r.opaque\n")
     assert "HEALTH=0 OPAQUE=False" in out, out[-600:]
+
+
+# D75. Прогон аудитора на c4b6db3: установка доходит до ворот и падает с
+# «does not report opaque true within 120 seconds». Причина не в воротах, а в
+# порядке: Api стартовал первым и ждал модуль входа, который стартовал следующим
+# витком. Второе: capabilities берёт opaque из /healthz модуля, а /healthz токен
+# не проверяет, поэтому зелёные ворота не доказывали токен. Третье: у
+# существующего .env проверялось только наличие имён, а не совпадение значений с
+# хранилищем. Четвёртое: чужой процесс на порту Api засчитывался как наш.
+
+
+def test_services_start_with_the_login_module_first():
+    # Порядок запуска проверяется живым прогоном раздела: подставлены только
+    # запуск служб, опрос базы, ожидание Api и владелец порта, а служба Opaque
+    # отвечает настоящим TCP. Виток обязан начинаться с AgentSecretsOpaque.
+    import socket
+    import subprocess
+
+    block = _block(SECRETS_FILE, "    $started = @{}", "    $result.readiness = $ready")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    opaque_port = sock.getsockname()[1]
+    sock.close()
+
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", opaque_port))
+    listener.listen(5)
+    try:
+        prelude = (
+            "$script:order = @()\n$result = @{}\n"
+            "$svc = @{ 'AgentSecretsApi' = [pscustomobject]@{ arguments = 'core.asgi:application --host 127.0.0.1 --port 8000' }; "
+            "'AgentSecretsOpaque' = [pscustomobject]@{ arguments = '-addr 127.0.0.1:" + str(opaque_port) + "' } }\n"
+            "$requiredTables = @('t1', 't2')\n$tableSql = 'sql'\n$psql = 'psql'\n$roleArgs = 'args'\n"
+            "$dbPassword = 'pw'\n$root = '/tmp'\n$dbName = 'agentsecrets'\n"
+            "function Start-PerplService { param([string]$Name, [int]$TimeoutSec) $script:order += $Name; return @{ started = 'running' } }\n"
+            "function Invoke-PerplPsqlScript { param([string]$Psql, [string]$Arguments, [string]$Root, [int]$TimeoutSec, [hashtable]$Environment, [string]$Secret, [string]$Script) return @{ stdout = \"t1`nt2\" } }\n"
+            "function Wait-PerplApiReady { param([int]$Port, [int]$TimeoutSec) return @{ health = 200; opaque = $true; health_url = 'h'; capabilities_url = 'c' } }\n"
+            "function Test-PerplServiceOwnsPort { param([string]$ServiceName, [int]$Port) return $true }\n"
+            "function Test-PerplOpaqueToken { param([string]$BaseUrl, [string]$Token) return @{ status = 400; url = 'u' } }\n"
+            "$opaqueSidecarUrl = 'http://127.0.0.1:8790'; $opaqueSidecarToken = 'tok'\n")
+        out = _run_ps(prelude + block + "\n'ORDER=' + ($script:order -join ',')\n")
+    finally:
+        listener.close()
+    orders = [ln for ln in out.splitlines() if ln.startswith("ORDER=")]
+    assert orders and orders[0] == "ORDER=AgentSecretsOpaque,AgentSecretsApi", out[-800:]
+
+
+def test_token_gate_refuses_a_token_the_login_module_rejects():
+    # 401 значит токен не принят, 400 значит принят, а тело отвергнуто. Ворота
+    # обязаны отказывать на 401 и на любом другом коде, кроме 400.
+    gate = _block(SECRETS_FILE, "            if ($tokenProbe.status -eq 401) {",
+                  "            $ready[$n] = ('schema '")
+    cases = (
+        ("@{ status = 401; url = 'u' }", "rejected the bearer token"),
+        ("@{ status = 200; url = 'u' }", "instead of 400"),
+        ("@{ status = 400; url = 'u' }", None),
+    )
+    for probe, expected in cases:
+        script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}\n"
+                  "$opaqueSidecarUrl = 'http://127.0.0.1:8790'; $opaqueSidecarToken = 'tok'\n"
+                  "$probe = @{ health = 200; opaque = $true; health_url = 'h'; capabilities_url = 'c' }\n"
+                  "$tokenProbe = " + probe + "\ntry {\n" + gate + "\n'OK=' + $ready[$n]\n"
+                  "} catch { 'THROW=' + $_.Exception.Message }\n")
+        out = _run_ps(script)
+        if expected is None:
+            assert "THROW=" not in out, out[-600:]
+        else:
+            throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+            assert len(throws) == 1, f"ворота приняли {probe}: " + out[-600:]
+            assert expected in throws[0], throws[0]
+
+
+def test_opaque_token_probe_sends_the_bearer_token():
+    # Проба токена проверена живым сервисом: с верным токеном 400, с чужим 401.
+    probe = _func_block("Invoke-PerplHttpProbe")
+    token_fn = _func_block("Test-PerplOpaqueToken")
+    import http.server
+    import threading
+
+    state = {"expected": "Bearer good-token"}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - имя задано базовым классом
+            code = 400 if self.headers.get("Authorization") == state["expected"] else 401
+            body = b"bad request" if code == 400 else b"unauthorized"
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        out = _run_ps(probe + "\n" + token_fn +
+                      f"\n'GOOD=' + (Test-PerplOpaqueToken -BaseUrl 'http://127.0.0.1:{port}' -Token 'good-token').status\n"
+                      f"'BAD=' + (Test-PerplOpaqueToken -BaseUrl 'http://127.0.0.1:{port}' -Token 'other-token').status\n")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "GOOD=400" in out, out[-600:]
+    assert "BAD=401" in out, out[-600:]
+
+
+def test_existing_env_with_divergent_secret_is_refused_by_fingerprint():
+    # Значения .env и хранилища расходятся — отказ по имени с отпечатками, без
+    # печати самих значений: иначе миграции и служба пойдут с разными наборами.
+    import tempfile
+
+    block = _block(SECRETS_FILE, "        foreach ($k in @('SECRET_KEY', 'ENCRYPTION_KEY', 'OPAQUE_SIDECAR_TOKEN')) {",
+                   "A file that agrees with the store passes this point unchanged")
+    assert "Get-PerplValueFingerprint" in block
+    helper = ("function Get-PerplApiDatabaseSetting { param([string]$Path, [string]$Key)\n"
+              "  foreach ($line in (Get-Content -LiteralPath $Path)) {\n"
+              "    if ($line -match ('^\\s*' + [regex]::Escape($Key) + '\\s*=\\s*(.*)$')) { $v = $Matches[1].Trim(); if ($v.Length -eq 0) { return $null }; return $v }\n"
+              "  }\n  return $null }\n" + _func_block("Get-PerplValueFingerprint") + "\n")
+    with tempfile.TemporaryDirectory() as td:
+        env = Path(td) / ".env"
+        env.write_text("SECRET_KEY=file-secret\nENCRYPTION_KEY=ek-one\nOPAQUE_SIDECAR_TOKEN=tok-one\n", encoding="ascii")
+        base = (helper + "$envFile = " + _ps_string(str(env)) + "\n"
+                "$secretKeyValue = 'store-secret'\n$encryptionKeyValue = 'ek-one'\n$opaqueSidecarToken = 'tok-one'\n")
+        out = _run_ps(base + "try {\n" + block + "\n'OK=no-throw'\n} catch { 'THROW=' + $_.Exception.Message }\n")
+        throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+        assert len(throws) == 1, "расхождение SECRET_KEY принято молча: " + out[-800:]
+        assert "SECRET_KEY" in throws[0], throws[0]
+        assert "file-secret" not in throws[0] and "store-secret" not in throws[0], throws[0]
+        same = base.replace("$secretKeyValue = 'store-secret'", "$secretKeyValue = 'file-secret'")
+        out2 = _run_ps(same + "try {\n" + block + "\n'OK=no-throw'\n} catch { 'THROW=' + $_.Exception.Message }\n")
+        assert "OK=no-throw" in out2, out2[-600:]
+
+
+def test_fingerprint_names_a_value_without_printing_it():
+    fn = _func_block("Get-PerplValueFingerprint")
+    out = _run_ps(fn + "\n$r = Get-PerplValueFingerprint -Value 'secret-value-1'\n$r\n"
+                       "'SAME=' + [bool]((Get-PerplValueFingerprint -Value 'secret-value-1') -ceq $r)\n"
+                       "'DIFF=' + [bool]((Get-PerplValueFingerprint -Value 'secret-value-2') -cne $r)\n")
+    assert "secret-value-1" not in out, out
+    assert "SAME=True" in out and "DIFF=True" in out, out
+
+
+def test_port_owned_by_a_foreign_process_is_not_our_service():
+    # Чужой процесс на порту отвечает за нас: его ответ не доказательство.
+    fn = _func_block("Test-PerplServiceOwnsPort")
+    prelude = (
+        "function Get-CimInstance { param([string]$ClassName, [string]$Filter)\n"
+        "  if ($ClassName -eq 'Win32_Service') { return [pscustomobject]@{ ProcessId = $script:svcPid } }\n"
+        "  foreach ($p in @($script:procs)) { if ($Filter -eq ('ProcessId=' + $p.ProcessId)) { return $p } }\n"
+        "  return $null }\n"
+        "function Get-NetTCPConnection { param([string]$State, [int]$LocalPort) return @($script:listeners) }\n")
+    cases = (
+        ("$script:svcPid = 100; $script:listeners = @([pscustomobject]@{ OwningProcess = 100 }); $script:procs = @()", "True"),
+        ("$script:svcPid = 100; $script:listeners = @([pscustomobject]@{ OwningProcess = 250 }); $script:procs = @([pscustomobject]@{ ProcessId = 250; ParentProcessId = 100 })", "True"),
+        ("$script:svcPid = 100; $script:listeners = @([pscustomobject]@{ OwningProcess = 250 }); $script:procs = @([pscustomobject]@{ ProcessId = 250; ParentProcessId = 9 })", "False"),
+        ("$script:svcPid = 100; $script:listeners = @(); $script:procs = @()", "False"),
+        ("$script:svcPid = 0; $script:listeners = @([pscustomobject]@{ OwningProcess = 0 }); $script:procs = @()", "False"),
+    )
+    for setup, expected in cases:
+        out = _run_ps(prelude + fn + "\n" + setup + "\n'RES=' + (Test-PerplServiceOwnsPort -ServiceName 'AgentSecretsApi' -Port 8000)\n")
+        assert "RES=" + expected in out, f"{setup}: " + out[-500:]
+
+
+def test_api_gate_refuses_a_port_held_by_someone_else():
+    gate = _block(SECRETS_FILE, "            # A foreign process on the Api port answers health for itself, so its",
+                  "            $ready[$n] = ('schema '")
+    for owns, expected in ((("$true"), None), (("$false"), "is not held by service")):
+        script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}; $port = 8000\n"
+                  "function Test-PerplServiceOwnsPort { param([string]$ServiceName, [int]$Port) return " + owns + " }\n"
+                  "function Test-PerplOpaqueToken { param([string]$BaseUrl, [string]$Token) return @{ status = 400; url = 'u' } }\n"
+                  "$probe = @{ health = 200; opaque = $true; health_url = 'h'; capabilities_url = 'c' }\n"
+                  "$tokenProbe = @{ status = 400; url = 'u' }\n"
+                  "try {\n" + gate + "\n'OK=' + $ready[$n]\n} catch { 'THROW=' + $_.Exception.Message }\n")
+        out = _run_ps(script)
+        if expected is None:
+            assert "THROW=" not in out, out[-600:]
+        else:
+            throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+            assert len(throws) == 1 and expected in throws[0], out[-600:]
