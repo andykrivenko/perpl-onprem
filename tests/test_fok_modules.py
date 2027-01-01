@@ -4328,7 +4328,7 @@ class TestUserRightPolicyCycleLive(unittest.TestCase):
     START = "function ConvertTo-PerplRightSid {"
     END = "\nfunction Set-PerplServiceLogonRight {"
 
-    HARNESS = """param([string]$Script, [string]$Right, [string]$Sid, [string]$Mode, [string]$Batch, [string]$Service, [string]$Account, [switch]$FailExport)
+    HARNESS = """param([string]$Script, [string]$Right, [string]$Sid, [string]$Mode, [string]$Batch, [string]$Service, [string]$Account, [switch]$FailExport, [switch]$FailConfigure, [switch]$FailControl)
 $global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-cycle-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path (Join-Path $global:Root 'System32') -Force
 $env:SystemRoot = $global:Root
@@ -4352,10 +4352,12 @@ function global:Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirec
     if ([string]$Arguments -like '*/export*') {
         $global:Exports++
         if ($FailExport) { return }
+        if ($FailControl -and $global:Exports -eq 2) { throw 'control export failed: timeout' }
         [IO.File]::WriteAllText($path, $global:Policy, [Text.Encoding]::Unicode)
         return }
     if ([string]$Arguments -like '*/configure*') {
         $global:Configures++
+        if ($FailConfigure) { throw 'configure failed: access denied' }
         $global:Policy = [IO.File]::ReadAllText($path, [Text.Encoding]::Unicode) } }
 . $Script
 try {
@@ -4375,7 +4377,8 @@ try {
         return text[text.index(self.START):text.index(self.END)]
 
     def run_cycle(self, right: str, mode: str, batch: str, service: str,
-                  fail_export: bool = False) -> str:
+                  fail_export: bool = False, fail_configure: bool = False,
+                  fail_control: bool = False) -> str:
         import shutil
         import subprocess
         import tempfile
@@ -4394,6 +4397,10 @@ try {
                 "-Batch", batch, "-Service", service, "-Account", self.NAME]
         if fail_export:
             argv.append("-FailExport")
+        if fail_configure:
+            argv.append("-FailConfigure")
+        if fail_control:
+            argv.append("-FailControl")
         proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=120, check=False)
         return proc.stdout + proc.stderr
@@ -4457,6 +4464,43 @@ try {
         self.assertIn("RESULT=absent", out, out)
         self.assertNotIn("THROW=", out, "неудачная выгрузка в режиме чтения уронила проверку: " + out)
         self.assertIn("CONFIGURES=0", out, out)
+
+    def test_the_reason_of_one_phase_does_not_leak_into_the_next(self):
+        # Находка аудитора: причина отказа держалась одной переменной на все три
+        # фазы secedit, и ошибка применения выдавала себя за причину контрольной
+        # выгрузки. Отказ контрольной выгрузки обязан нести только свою причину.
+        out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME,
+                             fail_configure=True)
+        throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+        self.assertEqual(len(throws), 1, "право выдано при отказе применения: " + out[-600:])
+        self.assertIn("контрольная выгрузка его не содержит", throws[0],
+                      "смена поведения: контрольная выгрузка больше не решает: " + throws[0])
+        self.assertNotIn("configure failed",
+                         throws[0].split("контрольная выгрузка его не содержит", 1)[1],
+                         "ошибка применения выдана за причину контрольной выгрузки: "
+                         + throws[0])
+
+    def test_an_empty_reason_leaves_no_tail_in_the_refusal(self):
+        # Пустая причина давала в отказе хвост из точки и пробела без причины.
+        out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME,
+                             fail_export=True)
+        throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+        self.assertEqual(len(throws), 1, "невыгруженная политика прошла в правку: " + out[-600:])
+        message = throws[0][len("THROW="):]
+        self.assertTrue(message.endswith("политика не выгружена."),
+                        "отказ без причины кончается не точкой: " + repr(message[-60:]))
+
+    def test_a_failure_of_the_control_export_still_names_its_own_reason(self):
+        # Обратная сторона: когда причина есть, она дописывается к отказу.
+        out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME,
+                             fail_configure=True, fail_control=True)
+        throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+        self.assertEqual(len(throws), 1, "отказ контрольной выгрузки не сработал: " + out[-600:])
+        self.assertIn("control export failed: timeout", throws[0],
+                      "причина контрольной выгрузки потеряна: " + throws[0])
+        self.assertNotIn("configure failed", throws[0],
+                         "ошибка применения выдана за причину контрольной выгрузки: "
+                         + throws[0])
 
     def test_an_unreadable_policy_stops_the_write_modes(self):
         out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME,
