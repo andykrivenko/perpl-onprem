@@ -136,6 +136,66 @@ function Get-PerplApiDatabaseSetting {
     return $null
 }
 
+function Invoke-PerplHttpProbe {
+    # GET of a loopback URL returning the status and the body. A non-200 answer is
+    # data, not an exception: readiness is read from what a service answers, and
+    # an error page has to be reportable. A transport failure returns status 0.
+    param(
+        [Parameter(Mandatory=$true)][string]$Uri,
+        [int]$TimeoutSec = 10
+    )
+    $status = 0
+    $body = ''
+    try {
+        $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
+        $status = [int]$response.StatusCode
+        $body = [string]$response.Content
+    } catch {
+        $webResponse = $null
+        if ($_.Exception.PSObject.Properties['Response']) { $webResponse = $_.Exception.Response }
+        if ($webResponse) {
+            try { $status = [int]$webResponse.StatusCode } catch { $status = 0 }
+            try {
+                $reader = New-Object System.IO.StreamReader($webResponse.GetResponseStream())
+                $body = $reader.ReadToEnd()
+                $reader.Close()
+            } catch { $body = '' }
+        }
+    }
+    return @{ status = $status; body = $body; uri = $Uri }
+}
+
+function Wait-PerplApiReady {
+    # Readiness of the Api by what it answers, not by what listens. The vendor
+    # publishes GET health in core\urls.py of the shipped tree, and the login
+    # module reports its reach to the OPAQUE sidecar on GET
+    # /api/auth/capabilities/ (apps\accounts\views.py returns opaque from
+    # OpaqueService.healthy, apps\accounts\opaque_services.py answers false when
+    # the sidecar is not configured or unreachable). A 200 alone therefore proves
+    # only that the process serves; the capabilities answer is what proves that
+    # enrollment can work. The caller passes the deadline so a test can wait for
+    # a second instead of the production two minutes.
+    param(
+        [Parameter(Mandatory=$true)][int]$Port,
+        [int]$TimeoutSec = 120
+    )
+    $healthUrl = 'http://127.0.0.1:' + $Port + '/health'
+    $capabilitiesUrl = 'http://127.0.0.1:' + $Port + '/api/auth/capabilities/'
+    $healthCode = 0
+    $opaqueReady = $false
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $healthProbe = Invoke-PerplHttpProbe -Uri $healthUrl -TimeoutSec 10
+        $healthCode = $healthProbe.status
+        if ($healthCode -eq 200) {
+            $capabilitiesProbe = Invoke-PerplHttpProbe -Uri $capabilitiesUrl -TimeoutSec 10
+            if ($capabilitiesProbe.status -eq 200 -and $capabilitiesProbe.body -match '"opaque"\s*:\s*true') { $opaqueReady = $true; break }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    return @{ health = $healthCode; opaque = $opaqueReady; health_url = $healthUrl; capabilities_url = $capabilitiesUrl }
+}
+
 function Assert-PerplPostgresName {
     # Role and database names are substituted into SQL, so only safe names
     # pass: a letter or underscore first, then letters, digits and underscores.
@@ -577,6 +637,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     $probe = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 120 -Script 'SELECT current_user;'
     $superUser = $probe.stdout.Trim()
     if ($superUser -cne $pgAccount) { throw "psql connected as '$superUser', expected '$pgAccount'. Check pg_hba.conf and the service account of AgentSecretsPostgres." }
+    # Whether the database exists before this run decides what may happen to a
+    # missing ENCRYPTION_KEY in 5a: a new database can take a new key, an existing
+    # one keeps its own key or refuses by name.
+    $dbProbe = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 120 -Secret $dbPassword -Script ("SELECT 'exists=' || count(*) FROM pg_database WHERE datname = '" + $dbName + "';")
+    $dbPreexisting = ($dbProbe.stdout -match 'exists=1') -as [bool]
     $null = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 300 -Script $applySql -Secret $dbPassword
     $readBack = Invoke-PerplPsqlScript -Psql $psql -Arguments $psqlArgs -Root $root -TimeoutSec 120 -Secret $dbPassword -Script ("SELECT 'role=' || count(*) FROM pg_roles WHERE rolname = '" + $dbRole + "';" + "`n" + "SELECT 'db=' || count(*) FROM pg_database WHERE datname = '" + $dbName + "';" + "`n")
     $roleSeen = ($readBack.stdout -match 'role=1') -as [bool]
@@ -629,13 +694,86 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     # because the values stay untouched and only the access list grows.
     $workerAccount = [string]$svc['perpl-worker'].account
     if ([string]::IsNullOrWhiteSpace($workerAccount)) { throw 'installer config has no account for perpl-worker' }
+    # 5a1) Values the Api reads without a default. The shipped
+    #      core\settings\base.py takes SECRET_KEY, ALLOWED_HOSTS and
+    #      ENCRYPTION_KEY with no fallback (lines 25-26 and 203), and SETTINGS
+    #      selects the settings module of the vendor (dev when unset, manage.py
+    #      and core\asgi.py). The live run of 01.01.2027 on the auditor stand
+    #      proved the cost of a missing one: manage.py migrate stopped with
+    #      decouple.UndefinedValueError before touching the database. The shape
+    #      of the values is the one that stand accepted: SECRET_KEY is base64 of
+    #      48 random bytes, ENCRYPTION_KEY is a Fernet key, base64url of 32 random
+    #      bytes with its padding sign. Both are generated once and kept in the
+    #      node store, so a repeat install keeps the values it started with.
+    #      ENCRYPTION_KEY decrypts the secret rows of the database: a new key over
+    #      a live database would leave every stored secret unreadable, so an
+    #      absent or malformed key there is a refusal by name, never a new value.
+    #      ALLOWED_HOSTS is the loopback pair the service listens on and stays a
+    #      literal. The OPAQUE address follows the arguments of the sidecar
+    #      service in the installer config, never a hardcoded port, and the Api
+    #      receives the same token the sidecar service gets: without both the
+    #      vendor raises OPAQUE sidecar is not configured on every enrollment
+    #      (apps\accounts\opaque.py lines 36-39). Values are never printed.
+    $apiEnvRequired = @('SETTINGS', 'ALLOWED_HOSTS', 'SECRET_KEY', 'ENCRYPTION_KEY', 'OPAQUE_SIDECAR_URL', 'OPAQUE_SIDECAR_TOKEN')
+    $apiSettings = 'prod'
+    $allowedHosts = '127.0.0.1 localhost'
+    $appSecrets = @{}
+    $envExists = [bool](Test-Path -LiteralPath $envFile)
+    $secretKeyValue = Read-PerplSecretValue -Name 'SECRET_KEY'
+    if ($secretKeyValue) {
+        $appSecrets['SECRET_KEY'] = @{ action = 'reused'; length = $secretKeyValue.Length }
+    } else {
+        $secretKeyBytes = New-Object byte[] 48
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($secretKeyBytes)
+        $secretKeyValue = [Convert]::ToBase64String($secretKeyBytes)
+        Write-PerplSecretValue -Name 'SECRET_KEY' -Value $secretKeyValue | Out-Null
+        $appSecrets['SECRET_KEY'] = @{ action = 'generated'; length = $secretKeyValue.Length }
+    }
+    $encryptionKeyValue = Read-PerplSecretValue -Name 'ENCRYPTION_KEY'
+    if ($encryptionKeyValue) {
+        if ($encryptionKeyValue -cnotmatch '^[A-Za-z0-9_-]{43}=$') {
+            throw ('ENCRYPTION_KEY in the store is not a Fernet key: 43 url-safe base64 characters and one padding sign were expected, the stored value has ' + $encryptionKeyValue.Length + ' characters. The key decrypts the secret rows of the database, so it is neither replaced nor guessed; restore it from the node backup.')
+        }
+        $appSecrets['ENCRYPTION_KEY'] = @{ action = 'reused'; length = $encryptionKeyValue.Length }
+    } elseif ($dbPreexisting -or $envExists) {
+        throw ('ENCRYPTION_KEY is absent from the store while the Api database ' + $dbName + ' or its .env already exists: the secret rows are encrypted with that key, so a new one would make them unreadable. Restore the key into the store (the node backup keeps it next to the dump) or remove the database and let this step create everything again.')
+    } else {
+        $encryptionKeyBytes = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($encryptionKeyBytes)
+        $encryptionKeyValue = [Convert]::ToBase64String($encryptionKeyBytes).Replace('+', '-').Replace('/', '_')
+        Write-PerplSecretValue -Name 'ENCRYPTION_KEY' -Value $encryptionKeyValue | Out-Null
+        $appSecrets['ENCRYPTION_KEY'] = @{ action = 'generated'; length = $encryptionKeyValue.Length }
+    }
+    $opaqueSidecarUrl = $null
+    foreach ($s in @($cfg.services)) {
+        if ([string]$s.name -ne 'AgentSecretsOpaque') { continue }
+        if ([string]$s.arguments -match '-addr\s+(\S+)') { $opaqueSidecarUrl = 'http://' + $Matches[1] }
+    }
+    if (-not $opaqueSidecarUrl) {
+        throw 'installer config carries no -addr for AgentSecretsOpaque: the Api cannot be pointed at the OPAQUE sidecar, and a guessed address would fail only at the first login.'
+    }
+    $opaqueSidecarToken = Read-PerplSecretValue -Name 'OPAQUE_SIDECAR_TOKEN'
+    if (-not $opaqueSidecarToken) {
+        throw 'OPAQUE_SIDECAR_TOKEN is absent from the store although 3c creates it: the Api would answer OPAQUE sidecar is not configured on every enrollment, so the step stops instead of starting a half-working vault.'
+    }
+    $appSecrets['SETTINGS'] = @{ action = 'literal'; value = $apiSettings }
+    $appSecrets['ALLOWED_HOSTS'] = @{ action = 'literal'; value = $allowedHosts }
+    $appSecrets['OPAQUE_SIDECAR_URL'] = @{ action = 'service-arguments'; value = $opaqueSidecarUrl }
+    $appSecrets['OPAQUE_SIDECAR_TOKEN'] = @{ action = 'reused'; length = $opaqueSidecarToken.Length }
+    $result.api_app_secrets = $appSecrets
     $envState = 'existing'
     if (-not (Test-Path -LiteralPath $envFile)) {
         $envText = 'POSTGRES_HOST=127.0.0.1' + "`r`n" +
             'POSTGRES_PORT=5432' + "`r`n" +
             'POSTGRES_DB=' + $dbName + "`r`n" +
             'POSTGRES_USER=' + $dbRole + "`r`n" +
-            'POSTGRES_PASSWORD=' + $dbPassword + "`r`n"
+            'POSTGRES_PASSWORD=' + $dbPassword + "`r`n" +
+            'SETTINGS=' + $apiSettings + "`r`n" +
+            'ALLOWED_HOSTS=' + $allowedHosts + "`r`n" +
+            'SECRET_KEY=' + $secretKeyValue + "`r`n" +
+            'ENCRYPTION_KEY=' + $encryptionKeyValue + "`r`n" +
+            'OPAQUE_SIDECAR_URL=' + $opaqueSidecarUrl + "`r`n" +
+            'OPAQUE_SIDECAR_TOKEN=' + $opaqueSidecarToken + "`r`n"
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force } } -UndoArgs @($envFile)
         [System.IO.File]::WriteAllText($envFile, $envText, (New-Object System.Text.ASCIIEncoding))
         & icacls $envFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ($apiAccount + ':(R)') ($workerAccount + ':(R)') | Out-Null
@@ -647,6 +785,13 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     # existing entry is replaced, so a working Api does not lose access. icacls
     # with /grant adds or updates the entries of the named accounts only.
     if ($envState -eq 'existing') {
+        # A file that worked before this task may predate the values the vendor
+        # requires without a default. Rewriting it silently would rotate settings
+        # under a working Api, and starting the Api on a file without SECRET_KEY
+        # stops at import, so the absent names are listed and the file is left as
+        # it is.
+        $envMissing = @($apiEnvRequired | Where-Object { -not (Get-PerplApiDatabaseSetting -Path $envFile -Key $_) })
+        if ($envMissing.Count -gt 0) { throw ('application .env ' + $envFile + ' lacks values the vendor requires without a default: ' + ($envMissing -join ', ') + '. The file was left untouched: rewriting it would rotate settings under a working Api. Put the missing values in place (the store keeps SECRET_KEY, ENCRYPTION_KEY and OPAQUE_SIDECAR_TOKEN) or remove the file and let this step write all of it again.') }
         & icacls $envFile /grant ($apiAccount + ':(R)') ($workerAccount + ':(R)') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls of the existing application .env returned $LASTEXITCODE" }
     }
@@ -662,6 +807,16 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         $envPw = Get-PerplApiDatabaseSetting -Path $envFile -Key 'POSTGRES_PASSWORD'
         if (($envUser -cne $dbRole) -or ($envDb -cne $dbName) -or ($envPw -cne $dbPassword)) {
             throw 'read-back of the application .env written by this step does not match the role of this step'
+        }
+        # The values without a default are read back too: a file missing one of
+        # them stops the Api at startup, and this step never hands over such a
+        # file as ready.
+        $envMissingApp = @()
+        foreach ($k in $apiEnvRequired) {
+            if (-not (Get-PerplApiDatabaseSetting -Path $envFile -Key $k)) { $envMissingApp += $k }
+        }
+        if ($envMissingApp.Count -gt 0) {
+            throw ('read-back of the application .env written by this step: values are absent ' + ($envMissingApp -join ', ') + '. The Api reads them without a default.')
         }
     }
     $result.api_env = @{
@@ -694,6 +849,12 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         'POSTGRES_DB' = $dbName
         'POSTGRES_USER' = $dbRole
         'POSTGRES_PASSWORD' = $dbPassword
+        'SETTINGS' = $apiSettings
+        'ALLOWED_HOSTS' = $allowedHosts
+        'SECRET_KEY' = $secretKeyValue
+        'ENCRYPTION_KEY' = $encryptionKeyValue
+        'OPAQUE_SIDECAR_URL' = $opaqueSidecarUrl
+        'OPAQUE_SIDECAR_TOKEN' = $opaqueSidecarToken
         'PYTHONUTF8' = '1'
         'PYTHONIOENCODING' = 'utf-8'
     }
@@ -865,7 +1026,23 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
             if ($tablesMissing.Count -gt 0) {
                 throw ('AgentSecretsApi is not ready: database ' + $dbName + ' has no tables ' + ($tablesMissing -join ', ') + ' within 120 seconds. A listening port is not a ready vault.')
             }
-            $ready[$n] = ('schema ' + $requiredTables.Count + ' tables')
+            # A schema with every key table still proves nothing about the
+            # service: the Api can hold the database and answer 500 on every
+            # request. The vendor publishes GET health and the platform probes the
+            # same path, so a 200 there is the live proof that the Api started
+            # with its settings, the three values without defaults included. The
+            # login module is proven on its own: GET /api/auth/capabilities/
+            # reports opaque true only when the Api reaches the OPAQUE sidecar
+            # with the address and the token this step wrote, and a vault whose
+            # enrollment path is dead is not a ready vault.
+            $probe = Wait-PerplApiReady -Port $port -TimeoutSec 120
+            if ($probe.health -ne 200) {
+                throw ('AgentSecretsApi is not ready: GET ' + $probe.health_url + ' answered ' + $probe.health + ' instead of 200 within 120 seconds. A schema and a listening port are not a working vault.')
+            }
+            if (-not $probe.opaque) {
+                throw ('AgentSecretsApi is not ready: GET ' + $probe.capabilities_url + ' does not report opaque true within 120 seconds. The Api answers but cannot reach the OPAQUE sidecar, so enrollment would fail on a vault that looks healthy; check OPAQUE_SIDECAR_URL and OPAQUE_SIDECAR_TOKEN of the application .env and the AgentSecretsOpaque service.')
+            }
+            $ready[$n] = ('schema ' + $requiredTables.Count + ' tables, health 200, opaque ready')
         } else {
             $answered = $false
             $deadline = (Get-Date).AddSeconds(120)

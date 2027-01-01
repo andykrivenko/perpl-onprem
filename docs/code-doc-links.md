@@ -371,6 +371,7 @@
 | `installer/secrets.py` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/secrets.py` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/steps.py` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | полный путь |
+| `tools/as_backup.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/as_backup.ps1` | `docs/perpl-laptop2-params-baseline.json` | полный путь |
 | `tools/as_backup.ps1` | `docs/perpl-parametry-inventarizaciya.md` | полный путь |
 | `tools/as_backup.ps1` | `docs/perpl-params-safe-edit.md` | полный путь |
@@ -614,7 +615,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 42 |
+| `docs/perpl-karta-rabot.md` | 43 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |
