@@ -18,19 +18,25 @@ function Copy-PerplTree {
     }
     foreach ($f in (Get-ChildItem $Src -Recurse -File)) {
         $rel = $f.FullName.Substring($Src.Length + 1)
-        $dst = Join-Path $Dst $rel
-        if (Test-Path $dst) {
-            if ((Get-PerplFileHash -Path $f.FullName) -eq (Get-PerplFileHash -Path $dst)) { continue }
+        # Имя назначения не $dst: в PowerShell $dst и параметр $Dst — ОДНА
+        # переменная (имена регистронезависимы), и после первого файла корень
+        # назначения подменялся путём этого файла. Второй файл дерева копировался
+        # в «файл\имя» и падал с «Could not find a part of the path», то есть
+        # шаг 12 не переносил ни один каталог с двумя и более файлами (находка
+        # живой пробы 01.01.2027 при проверке Б8 аудита P4E).
+        $dstFile = Join-Path $Dst $rel
+        if (Test-Path $dstFile) {
+            if ((Get-PerplFileHash -Path $f.FullName) -eq (Get-PerplFileHash -Path $dstFile)) { continue }
             $Conflicts.Value += $rel
             continue
         }
-        $dstDir = Split-Path $dst
+        $dstDir = Split-Path $dstFile
         if (-not (Test-Path $dstDir)) {
             New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
             $DirsList.Value += $dstDir
         }
-        Copy-Item $f.FullName $dst -Force
-        $CopiedList.Value += $dst
+        Copy-Item $f.FullName $dstFile -Force
+        $CopiedList.Value += $dstFile
     }
 }
 
@@ -39,7 +45,7 @@ Invoke-PerplStep -Name 'catalog' -Body {
     if (-not $pkgDir -or -not (Test-Path (Join-Path $pkgDir 'catalog'))) {
         throw "каталог в пакете не найден: PERPL_INSTALLER_DIR='$pkgDir'"
     }
-    $copied = @(); $conflicts = @(); $madeDirs = @()
+    $copied = @(); $conflicts = @(); $madeDirs = @(); $cfgConflicts = @()
     # catalog — обязательная часть пакета; bin, tools и requirements —
     # опциональные (пакет без них не роняет шаг, состав пакета управляется
     # сборкой). requirements обязана нести сборка: по ним модули 08 и 09
@@ -59,7 +65,7 @@ Invoke-PerplStep -Name 'catalog' -Body {
     # конфликт, отсутствие каталога в пакете — отказ шага, а не тихий пропуск.
     $cfgSrc = Join-Path $pkgDir 'config'
     if (-not (Test-Path $cfgSrc)) { throw "каталог config в пакете не найден: $cfgSrc" }
-    Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$conflicts) -DirsList ([ref]$madeDirs)
+    Copy-PerplTree -Src $cfgSrc -Dst (Join-Path $script:Root 'config') -CopiedList ([ref]$copied) -Conflicts ([ref]$cfgConflicts) -DirsList ([ref]$madeDirs)
     # config\opencode.jsonc в корне установки — не конфигурация движка: движок
     # читает C:\ProgramData\opencode\opencode.jsonc (модуль 09, живой перечень
     # источников 30.12.2026). Остаток прежней установки отличается от шаблона
@@ -112,6 +118,20 @@ Invoke-PerplStep -Name 'catalog' -Body {
             foreach ($f in $payload.files) { if (Test-Path $f) { Remove-Item $f -Force } }
             foreach ($d in $payload.dirs) { if ((Test-Path $d) -and -not (Get-ChildItem $d -Recurse -File)) { Remove-Item $d -Force } }
         } -UndoArgs @(@{ files = $copiedLocal; dirs = $dirsLocal })
+    }
+    # Отличающиеся файлы каталога config называются отдельно и своим отказом.
+    # Каталог config переживает снятие установки намеренно: config\ngrok-policy.yml
+    # хранит внутри значение токена моста, а ngrok\ngrok.exe нужен модулю 05 при
+    # повторной установке (uninstall-fok.ps1, шапка). Значит отличие здесь —
+    # состояние узла, а не сбой пакета, и общий «конфликт каталога» об этом молчит:
+    # по нему не видно ни файла, ни причины. Существующие файлы не тронуты, отказ
+    # называет их и объясняет, почему замена силой не годится (значение токена на
+    # узле потерялось бы). Автоприём «своего прошлого файла» требовал бы записи
+    # отпечатков установленных файлов на узле, которой нет: это отдельное решение,
+    # а не эта правка (блокер аудита P4E 01.01.2027, Б8).
+    if ($cfgConflicts.Count -gt 0) {
+        $cfgList = (@($cfgConflicts | ForEach-Object { 'config\' + $_ }) -join ', ')
+        throw ('каталог config на узле отличается от пакета: ' + $cfgList + '. Каталог config переживает снятие установки намеренно — config\ngrok-policy.yml хранит значение токена моста, — поэтому отличие это состояние узла, а не сбой пакета: существующие файлы не тронуты. Замена силой затёрла бы значение токена на узле, поэтому решение за оператором: сверить эти файлы с пакетом вручную')
     }
     if ($conflicts.Count -gt 0) {
         throw "конфликт каталога: отличаются $($conflicts.Count) файлов, например $($conflicts[0]); ручное решение, автообновления нет"

@@ -34,13 +34,22 @@ Invoke-PerplStep -Name 'acceptance' -NoRollback -Body {
     $checks = @(
         @{ name = 'python'; exe = Join-Path $script:Root 'releases\python\python.exe'; args = '-c "import sys; print(sys.version.split()[0])"'; expect = $m.manifest.entries.python.version },
         @{ name = 'node';   exe = Join-Path $script:Root ('releases\node\' + $m.manifest.entries.node.dist + '\node.exe'); args = '--version'; expect = ('v' + $m.manifest.entries.node.version) },
-        @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version'; expect = $m.manifest.entries.nssm.version },
+        @{ name = 'nssm';   exe = Join-Path $script:Root 'releases\nssm\nssm.exe'; args = 'version'; expect = $m.manifest.entries.nssm.version; banner = $true },
         @{ name = 'ngrok';  exe = Join-Path $script:Root 'ngrok\ngrok.exe'; args = 'version'; expect = $null; check_version = $false }
     )
     foreach ($c in $checks) {
         if (-not (Test-Path $c.exe)) { $fails += "component_absent:$($c.name)"; continue }
-        $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
-        $live = $r.stdout.Trim()
+        if ($c.banner) {
+            # nssm отвечает не как остальные: NSSM 2.24 не знает подкоманды
+            # version, выходит с кодом 1 и пишет баннер в stderr, stdout пуст.
+            # Общий путь цикла (код 0 и stdout) краснел на нём всегда — блокер
+            # аудита P4E 01.01.2027. Зонд берётся у общего помощника пакета.
+            $r = Get-PerplNssmVersionBanner -NssmPath $c.exe -WorkingDirectory (Split-Path $c.exe)
+            $live = $r.stderr.Trim()
+        } else {
+            $r = Invoke-PerplProcess -FilePath $c.exe -Arguments $c.args -WorkingDirectory (Split-Path $c.exe) -TimeoutSec 60
+            $live = $r.stdout.Trim()
+        }
         if ($live.Length -eq 0) { $fails += "component_no_answer:$($c.name)"; continue }
         if ($c.check_version -eq $false) { continue }
         if (-not $c.expect) { $notes += "component_version_unchecked:$($c.name) (версия в манифесте не заполнена)"; continue }

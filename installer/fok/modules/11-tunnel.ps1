@@ -163,6 +163,13 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         -ObjectPassword (Get-PerplAccountPassword -Name 'perpl_svc')
     $null = Set-PerplNssmEnvironment -NssmPath $nssm -ServiceName 'perpl-ngrok-bridge' -Variables @{ PERPL_MCP_PROXY_PORT = [string]$entryPort; NGROK_AUTHTOKEN = $ngrokToken }
     $null = Start-PerplService -Name 'perpl-ngrok-bridge' -TimeoutSec 60
+    # Право сторожу на перезапуск службы моста: создаётся она только здесь,
+    # поэтому и право выдаётся здесь, как у туннеля perpl-ngrok-fok выше. В
+    # модуле 10 стояло имя «ngrok-bridge» — метка профиля, а не служба: право не
+    # выдавалось, и sc sdshow отвечал 1060 (блокер аудита P4E 01.01.2027).
+    # Подтверждение — обратным чтением SDDL внутри помощника, откат —
+    # восстановлением прежнего SDDL.
+    $bridgeCtrl = Grant-PerplServiceControl -ServiceName 'perpl-ngrok-bridge' -Account 'perpl_svc'
 
     # 4) Адрес публичного входа. Основной путь — logfmt-лог самой службы: у
     #    каждого агента свой журнал, а строка 'started tunnel' несёт url=
@@ -247,6 +254,7 @@ Invoke-PerplStep -Name 'tunnel' -Body {
         dependencies = @{ applied = $depsApplied; count = @($depsApplied.Keys).Count }
         service_created = $created.created
         watchdog_restart_right = $tunnelCtrl
+        bridge_watchdog_restart_right = $bridgeCtrl
         endpoint = $endpoint
         bridge_service_created = $createdBridge.created
         bridge_policy = @{ path = $policyPath; sha256_16 = $policySha; token_name = $tokenName; token_length = $tokenValue.Length }

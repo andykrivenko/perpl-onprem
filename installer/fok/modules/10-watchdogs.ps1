@@ -25,12 +25,16 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
     # Находка аудита 30.12.2026 (пункт А): служба сторожа ставилась без этих прав.
     # Список служб — все, кого задевает перезапуск: Restart-Service -Force
     # останавливает и зависимые службы, а perpl-engine держит perpl-bridge, через
-    # него perpl-prefect, perpl-worker, ngrok-bridge и perpl-limit. Находка
-    # аудита 30.12.2026 (блокер 3): прав на perpl-worker, ngrok-bridge и
-    # perpl-limit не выдавалось, и перезапуск по кулдауну отказал бы. Туннель
-    # perpl-ngrok-fok получает права в модуле 11, где его служба создаётся.
+    # него perpl-prefect, perpl-worker и perpl-limit. Находка аудита 30.12.2026
+    # (блокер 3): прав на perpl-worker и perpl-limit не выдавалось, и перезапуск
+    # по кулдауну отказал бы. Обе службы туннеля здесь не перечислены намеренно:
+    # perpl-ngrok-fok и perpl-ngrok-bridge создаются в модуле 11, и права сторожу
+    # на них выдаются там же. Раньше в списке стояло «ngrok-bridge» — это метка
+    # профиля (13-profile.ps1), а не имя службы: sc sdshow на такое имя отвечает
+    # 1060 «служба не установлена», права не выдавалось никому, а шаг падал
+    # (блокер аудита P4E 01.01.2027).
     $wdGranted = @()
-    foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'ngrok-bridge', 'perpl-limit')) {
+    foreach ($wdSvc in @('perpl-engine', 'perpl-bridge', 'perpl-prefect', 'perpl-worker', 'perpl-limit')) {
         $wdGranted += ($wdSvc + ':' + (Grant-PerplServiceControl -ServiceName $wdSvc -Account 'perpl_svc'))
     }
 
