@@ -119,7 +119,8 @@ def test_profile_check_skips_pplx_svc_without_force_accounts():
     """
     t = text()
     block = t[t.index("$profilesLeft = @()"):t.index("if ($profilesLeft.Count -gt 0)")]
-    assert "foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {" in block
+    assert "foreach ($n in @((Get-PerplAccountSecretMap).Keys)) {" in block
+    assert "@('perpl_eng', 'perpl_svc', 'pplx_svc')" not in t, "своего списка учёток снятие не держит"
     assert "if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) { continue }" in block
     assert "if (-not [string]::IsNullOrWhiteSpace($profPath)) { $profilesLeft += $n }" in block
 
@@ -245,11 +246,32 @@ def test_batch_logon_right_is_removed_for_every_removed_account():
     -ForceAccounts, а политика держала висячий SID удалённой учётки.
     """
     t = text()
-    block = t[t.index("foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {"):t.index("Remove-LocalUser -Name $n")]
+    block = t[t.index("foreach ($n in @((Get-PerplAccountSecretMap).Keys)) {"):t.index("Remove-LocalUser -Name $n")]
     assert "$null = Remove-PerplBatchLogonRight -Sid $svcSid" in block
     assert "if ($n -eq 'perpl_svc') {" not in block, (
         "снятие batch-права снова привязано к имени учётки: право pplx_svc останется"
     )
+
+
+def test_account_list_comes_from_the_shared_map_and_is_complete_there():
+    """Перечень учёток один — в common.psm1; снятие своего списка не держит.
+
+    Свой список в снятии расходился с картой установщика: правка карты не доходила
+    до снятия, и учётка, добавленная в установку, оставалась на узле.
+    """
+    t = text()
+    assert "@('perpl_eng', 'perpl_svc', 'pplx_svc')" not in t, "в снятии снова свой список учёток"
+    assert "Get-PerplAccountSecretMap" in t, "снятие берёт перечень из общей карты"
+    common = COMMON.read_text(encoding="utf-8-sig")
+    start = common.index("function Get-PerplAccountSecretMap {")
+    block = common[start:common.index("\n}\n", start)]
+    for name, secret in (
+        ("perpl_eng", "PERPL_ENG_PASSWORD"),
+        ("perpl_svc", "PERPL_SVC_PASSWORD"),
+        ("pplx_svc", "PPLX_SVC_PASSWORD"),
+    ):
+        assert "'" + name + "'" in block, "карта не называет учётку " + name
+        assert "'" + secret + "'" in block, "карта не называет секрет учётки " + name
 
 
 def test_profile_leftover_is_resolved_by_sid_not_by_a_folder_name():

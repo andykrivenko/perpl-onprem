@@ -57,11 +57,10 @@ function Get-PerplSecretPath {
 
 function ConvertTo-PerplSecretBlob {
     # Plain text -> base64(DPAPI blob), same bytes as the python store writes.
+    # The DPAPI mechanics live once, in common.psm1: the account store of step 01
+    # writes the same bytes, so a second copy here could drift away from it.
     param([Parameter(Mandatory=$true)][string]$Value)
-    $plain = [System.Text.Encoding]::UTF8.GetBytes($Value)
-    $blob = [System.Security.Cryptography.ProtectedData]::Protect(
-        $plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
-    return [Convert]::ToBase64String($blob)
+    return ConvertTo-PerplAccountSecretBlob -Value $Value
 }
 
 function Read-PerplSecretValue {
@@ -71,10 +70,8 @@ function Read-PerplSecretValue {
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     $b64 = (Get-Content -LiteralPath $path -Raw).Trim()
     if ([string]::IsNullOrWhiteSpace($b64)) { return $null }
-    $blob = [Convert]::FromBase64String($b64)
     try {
-        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
-            $blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        return ConvertFrom-PerplAccountSecretBlob -Base64 $b64
     } catch {
         # The store is DPAPI current-user scope: a blob written by another node
         # account, or on another node, cannot be decrypted here. The platform
@@ -86,7 +83,6 @@ function Read-PerplSecretValue {
             'node. Run the installer under the account that created that file, or delete the file and ' +
             'let step 07 create a new value. Underlying error: ' + $inner.GetType().Name + ': ' + $inner.Message)
     }
-    return [System.Text.Encoding]::UTF8.GetString($plain)
 }
 
 function Write-PerplSecretValue {
