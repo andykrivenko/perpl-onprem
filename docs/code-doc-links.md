@@ -13,7 +13,7 @@
 
 Модулей в карте модулей: 204. Со связью: 152. Без связи, под исключением: 52.
 
-Документов в реестре: 78. Продуктовых: 49. Служебных: 29.
+Документов в реестре: 79. Продуктовых: 50. Служебных: 29.
 
 ## Правила связей
 
@@ -78,6 +78,7 @@
 | `catalog/cred-scan/README.md` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-karta-rabot.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
+| `catalog/cred-scan/README.md` | `docs/perpl-opis-10-propuschennyh-testov.json` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-paket-4200-auth-plan.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-parametry-inventarizaciya.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -91,6 +92,7 @@
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-karta-rabot.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
+| `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-opis-10-propuschennyh-testov.json` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-paket-4200-auth-plan.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-parametry-inventarizaciya.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -104,6 +106,7 @@
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-karta-rabot.md` | полный путь |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
+| `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-opis-10-propuschennyh-testov.json` | полный путь |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-paket-4200-auth-plan.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-parametry-inventarizaciya.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -117,6 +120,7 @@
 | `catalog/cred-scan/flow.py` | `docs/perpl-etap8-plan-dovodki-ustanovshchika.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-karta-rabot.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
+| `catalog/cred-scan/flow.py` | `docs/perpl-opis-10-propuschennyh-testov.json` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-paket-4200-auth-plan.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-parametry-inventarizaciya.md` | полный путь |
 | `catalog/cred-scan/flow.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -199,6 +203,7 @@
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-karta-rabot.md` | каталог задачи |
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-laptop2-params-baseline.json` | полный путь |
+| `catalog/perpl-public-probe/flow.py` | `docs/perpl-opis-10-propuschennyh-testov.json` | каталог задачи |
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-paket-4200-auth-plan.md` | каталог задачи |
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-parametry-inventarizaciya.md` | полный путь |
 | `catalog/perpl-public-probe/flow.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -624,6 +629,7 @@
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
 | `docs/perpl-okno-zhivogo-progona-fok.md` | 28 |
+| `docs/perpl-opis-10-propuschennyh-testov.json` | 5 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
