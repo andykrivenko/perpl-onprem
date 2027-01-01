@@ -6044,6 +6044,94 @@ class TestSecretsLockComesFromThePackage(unittest.TestCase):
                       "сообщение об отсутствии замка не говорит, что файл идёт из пакета")
 
 
+class TestForeignAccountBlobIsExplained(unittest.TestCase):
+    r"""Понятное сообщение, когда DPAPI-блоб защищён другой учётной записью.
+
+    Хранилище state\secrets пишется DPAPI в области текущего пользователя.
+    Файлы, оставшиеся от окна под другой учётной записью узла, читаются группой
+    Users, но расшифровать их может только та учётная запись, которая их
+    создала. Read-PerplSecretValue в этом случае отдавал наружу сырое исключение
+    платформы: оператор видел «Key not valid for use in specified state» или
+    «Operation is not supported on this platform» и не понимал ни причины, ни
+    того, что делать. Правка: отказ расшифровки называется своим сообщением,
+    в котором есть имя секрета, путь к файлу, причина и выход из положения.
+    """
+
+    def run_probe(self, body: str, root: str) -> str:
+        """Живой прогон: функции шага 07 берутся из файла и вызываются как есть."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живое сообщение о чужом блобе не проверяется")
+        module = MODULES / "07-secrets.ps1"
+        script = "$ErrorActionPreference = 'Stop'\n"
+        script += (
+            "$ast = [System.Management.Automation.Language.Parser]::ParseFile("
+            f"'{module}', [ref]$null, [ref]$null)\n"
+        )
+        script += (
+            "$fn = $ast.FindAll({ param($n) $n -is "
+            "[System.Management.Automation.Language.FunctionDefinitionAst] }, $false)\n"
+        )
+        script += "foreach ($f in $fn) { . ([scriptblock]::Create($f.Extent.Text)) }\n"
+        script += "$script:Root = '" + root.replace("'", "''") + "'\n"
+        script += body
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                check=False,
+            )
+        if proc.returncode != 0:
+            self.fail(f"pwsh вернул {proc.returncode}: {proc.stderr.strip()[:500]}")
+        return proc.stdout
+
+    def test_a_blob_from_another_account_is_named_and_explained(self):
+        import tempfile
+
+        body = (
+            "$name = 'POSTGRES_PASSWORD'\n"
+            "$path = Get-PerplSecretPath -Name $name\n"
+            "$blob = [Convert]::ToBase64String([byte[]](1,2,3,4,5,6,7,8,9,10))\n"
+            "Set-Content -LiteralPath $path -Value $blob -Encoding ascii -NoNewline\n"
+            "try {\n"
+            "    Read-PerplSecretValue -Name $name | Out-Null\n"
+            "    Write-Output 'REFUSED=none'\n"
+            "} catch {\n"
+            "    Write-Output ('REFUSED=' + $_.Exception.Message)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.run_probe(body, tmp)
+
+        self.assertIn("REFUSED=", out, "проба не дошла до чтения секрета")
+        line = [x for x in out.splitlines() if x.startswith("REFUSED=")][0]
+        message = line[len("REFUSED="):].strip()
+        self.assertNotEqual(message, "none", "чужой блоб прочитан молча: отказа нет")
+        self.assertTrue(
+            message.startswith("secret POSTGRES_PASSWORD"),
+            "сообщение об отказе расшифровки не начинается с имени секрета: " + message,
+        )
+        self.assertIn("cannot be decrypted", message,
+                      "сообщение не говорит, что значение не расшифровано: " + message)
+        self.assertIn("POSTGRES_PASSWORD.bin", message,
+                      "сообщение не называет файл хранилища: " + message)
+        self.assertIn("different Windows account", message,
+                      "сообщение не называет причину — другую учётную запись: " + message)
+        self.assertIn("delete", message,
+                      "сообщение не даёт выхода из положения: " + message)
+        self.assertNotIn("Operation is not supported on this platform", message.split("Underlying error:")[0],
+                         "вместо объяснения отдан текст платформенного отказа: " + message)
+
+
 class TestModuleReadOrder(unittest.TestCase):
     r"""Аудит порядка чтения (шаг 2 задания D42/D43): файл из корня установки
     либо создан предыдущим шагом, либо читается из пакета.

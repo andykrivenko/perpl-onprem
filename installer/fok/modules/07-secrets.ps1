@@ -72,8 +72,20 @@ function Read-PerplSecretValue {
     $b64 = (Get-Content -LiteralPath $path -Raw).Trim()
     if ([string]::IsNullOrWhiteSpace($b64)) { return $null }
     $blob = [Convert]::FromBase64String($b64)
-    $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
-        $blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try {
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    } catch {
+        # The store is DPAPI current-user scope: a blob written by another node
+        # account, or on another node, cannot be decrypted here. The platform
+        # error alone tells the operator nothing, so the refusal is named.
+        $inner = $_.Exception
+        while ($inner.InnerException) { $inner = $inner.InnerException }
+        throw ('secret ' + $Name + ' in ' + $path + ' cannot be decrypted: the stored blob is protected ' +
+            'with DPAPI current-user scope, so it belongs to a different Windows account or to another ' +
+            'node. Run the installer under the account that created that file, or delete the file and ' +
+            'let step 07 create a new value. Underlying error: ' + $inner.GetType().Name + ': ' + $inner.Message)
+    }
     return [System.Text.Encoding]::UTF8.GetString($plain)
 }
 
