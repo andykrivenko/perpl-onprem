@@ -161,7 +161,10 @@ if (-not $KeepState) {
         # первого (база хранилища, блобы DPAPI, профиль узла, собранные venv).
         'releases\as-server-src', 'releases\as-venv', 'releases\mcp-proxy-venv',
         'releases\opencode', 'releases\opencode-mcp', 'releases\pgsql',
+        # Каталог копий базы хранилища создаёт шаг 07 (D82): ключ шифрования
+        # лежит там же рядом с дампом, поэтому снятие убирает и его.
         'state\secrets', 'state\pgsql-data', 'state\perpl-profil-uzla.json',
+        'state\backups',
         # Манифест развёртываний лежит в корне установки: его кладёт шаг
         # каталога, поэтому снятие установки убирает и его. Слово архитектора
         # 30.12.2026: это артефакт установки, а не файл оператора.
