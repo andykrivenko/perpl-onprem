@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.193",
-  "generated": "2027-01-01T08:12:57Z",
+  "registry_version": "2.25.194",
+  "generated": "2027-01-01T08:44:12Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -1159,16 +1159,21 @@
       "id": "perpl-vorota-testov-kataloga",
       "file": "perpl-vorota-testov-kataloga.md",
       "title": "Десять тестов каталога вне метки unit: девять возвращены в ворота, один с обоснованием исключения",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "registered": "2027-01-01",
       "revised": "2027-01-01",
-      "size": 16695,
-      "sha256": "0658AE3D94581203457EE1AD0A164CD428C35F51FB36FF7A2452132DFA214BFC",
+      "size": 17250,
+      "sha256": "B1731F0AAD5B23AFBC823410551F2B3322667EC8C1D667B8EE560E48A7ECE377",
       "owner": "andykrivenko",
       "access": "all",
       "retention": null,
       "links": [],
-      "acceptance": null
+      "acceptance": {
+        "version": "1.1.0",
+        "date": "2027-01-01",
+        "accepted_by": "архитектор стека",
+        "evidence": "Исключение теста test_judge_accepts_true_report_and_rejects_false принято: применимость в воротах отсутствует, причина — внешний судья и ключ к нему, владелец — архитектор стека, срок пересмотра 2027-02-01."
+      }
     }
   ]
 }
