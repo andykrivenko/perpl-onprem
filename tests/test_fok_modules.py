@@ -3970,8 +3970,8 @@ class TestChildProcessesAreNonInteractive(unittest.TestCase):
 
     def test_watchdog_check_child_gets_non_interactive(self):
         for name in ("90-acceptance.ps1", "10-watchdogs.ps1"):
-            # Только разовые проверки -Check: вызов сторожа строкой службы NSSM
-            # (-IntervalSeconds 60) — отдельный кандидат, не этот PR.
+            # Только разовые проверки -Check: командная строка постоянной службы
+            # NSSM (-IntervalSeconds 60) пиннится соседним тестом ниже.
             calls = [
                 line for line in module_text(name).splitlines()
                 if "-Arguments ('-NoProfile" in line and "-Check'" in line
@@ -3981,6 +3981,20 @@ class TestChildProcessesAreNonInteractive(unittest.TestCase):
                 self.assertIn("-NoProfile -NonInteractive -ExecutionPolicy Bypass", line, (
                     "дочерний powershell без -NonInteractive может ждать ввода в " + name + ": " + line.strip()
                 ))
+
+    def test_watchdog_service_child_gets_non_interactive(self):
+        # Постоянная служба сторожа: NSSM поднимает powershell с тем же риском —
+        # stdin ему никто не подаёт. Отложенная находка архитектора из пакета
+        # неинтерактивности (PR #79, коммит dad638e): в строке службы стояло
+        # только -NoProfile, тогда как разовый проход -Check уже был с ключом.
+        calls = [
+            line for line in module_text("10-watchdogs.ps1").splitlines()
+            if "-Arguments ('-NoProfile" in line and "IntervalSeconds 60" in line
+        ]
+        self.assertEqual(len(calls), 1, "ожидалась одна командная строка постоянной службы сторожа")
+        self.assertIn("-NoProfile -NonInteractive -ExecutionPolicy Bypass", calls[0], (
+            "служба сторожа без -NonInteractive может ждать ввода: " + calls[0].strip()
+        ))
 
     def test_work_pool_create_carries_the_native_no_prompt_flag(self):
         # Штатный неинтерактивный ключ prefect: --prompt/--no-prompt в разделе

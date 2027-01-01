@@ -11,7 +11,7 @@ Invoke-PerplStep -Name 'watchdogs' -Body {
     $created = Install-PerplNssmService -NssmPath $nssm `
         -ServiceName 'perpl-watchdog-fok' `
         -Program "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-        -Arguments ('-NoProfile -ExecutionPolicy Bypass -File "' + $wd + '" -IntervalSeconds 60') `
+        -Arguments ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $wd + '" -IntervalSeconds 60') `
         -AppDirectory (Join-Path $script:Root 'tools') `
         -AppExit 'Restart' `
         -ObjectName '.\perpl_svc' `
