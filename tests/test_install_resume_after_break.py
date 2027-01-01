@@ -104,6 +104,116 @@ class InterruptedRunTests(unittest.TestCase):
         self.assertIn("s=\n", out + "\n")
 
 
+class UnfinishedRunTests(unittest.TestCase):
+    """Незаконченный прогон виден по отметкам начала и конца, а не по следам шагов.
+
+    Решение архитектора 01.01.2027: отказ на любом незаконченном прогоне. Откат
+    живёт в памяти процесса установки, поэтому после любого обрыва — между шагами
+    или внутри шага — откатить сделанное нечем.
+    """
+
+    def test_a_run_with_a_start_and_no_end_is_unfinished(self) -> None:
+        out = _run(
+            "$d = Join-Path ([System.IO.Path]::GetTempPath()) ('j-' + [guid]::NewGuid().ToString('N'))\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "Write-PerplJournal -Event run_start -Step 'install-fok'\n"
+            "Write-Output ('u=' + [string](Test-PerplUnfinishedRun))\n"
+            "Write-PerplJournal -Event run_end -Step 'install-fok'\n"
+            "Write-Output ('u2=' + [string](Test-PerplUnfinishedRun))\n"
+            "Remove-Item -Recurse -Force $d\n"
+        )
+        self.assertIn("u=True", out)
+        self.assertIn("u2=False", out)
+
+    def test_a_journal_without_markers_is_not_unfinished(self) -> None:
+        out = _run(
+            "$d = Join-Path ([System.IO.Path]::GetTempPath()) ('j-' + [guid]::NewGuid().ToString('N'))\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "Write-PerplJournal -Event start -Step 'prefect'\n"
+            "Write-PerplJournal -Event ok -Step 'prefect'\n"
+            "Write-Output ('u=' + [string](Test-PerplUnfinishedRun))\n"
+            "Remove-Item -Recurse -Force $d\n"
+        )
+        self.assertIn("u=False", out)
+
+    def test_the_last_run_decides_not_an_old_one(self) -> None:
+        out = _run(
+            "$d = Join-Path ([System.IO.Path]::GetTempPath()) ('j-' + [guid]::NewGuid().ToString('N'))\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "Write-PerplJournal -Event run_start -Step 'install-fok'\n"
+            "Write-PerplJournal -Event run_end -Step 'install-fok'\n"
+            "Write-Output ('u=' + [string](Test-PerplUnfinishedRun))\n"
+            "Write-PerplJournal -Event run_start -Step 'install-fok'\n"
+            "Write-Output ('u2=' + [string](Test-PerplUnfinishedRun))\n"
+            "Remove-Item -Recurse -Force $d\n"
+        )
+        self.assertIn("u=False", out)
+        self.assertIn("u2=True", out)
+
+    def test_a_process_killed_between_steps_leaves_the_run_unfinished(self) -> None:
+        child_dir = Path(tempfile.mkdtemp(prefix="kill-"))
+        self.addCleanup(shutil.rmtree, child_dir, True)
+        child = child_dir / "child.ps1"
+        child.write_text(
+            "param([string]$d)\n"
+            "$ErrorActionPreference = 'Stop'\n"
+            f"Import-Module '{COMMON}' -Force\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "Write-PerplJournal -Event start -Step 'prefect'\n"
+            "Write-PerplJournal -Event ok -Step 'prefect'\n"
+            "Write-PerplJournal -Event run_start -Step 'install-fok'\n"
+            "[System.Diagnostics.Process]::GetCurrentProcess().Kill()\n",
+            encoding="utf-8",
+        )
+        out = _run(
+            f"$d = Join-Path ([System.IO.Path]::GetTempPath()) ('j-' + [guid]::NewGuid().ToString('N'))\n"
+            "New-Item -ItemType Directory -Path $d -Force | Out-Null\n"
+            "$pwshPath = (Get-Process -Id $PID).Path\n"
+            f"$null = & $pwshPath -NoProfile -File '{child}' $d\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "Write-Output ('i=' + [string](Get-PerplInterruptedStep))\n"
+            "Write-Output ('u=' + [string](Test-PerplUnfinishedRun))\n"
+            "Remove-Item -Recurse -Force $d\n"
+        )
+        # Шаг зелёный: следов оборванного шага нет, и прежняя проверка молчала.
+        self.assertIn("i=\n", out + "\n")
+        self.assertIn("u=True", out)
+
+
+class RunMarkerTests(unittest.TestCase):
+    """Оркестратор ставит отметки прогона и отказывает незаконченному прогону."""
+
+    def test_the_orchestrator_marks_the_run_start_and_end(self) -> None:
+        text = _orchestrator_text()
+        self.assertIn("Write-PerplJournal -Event run_start -Step 'install-fok'", text)
+        self.assertIn("Write-PerplJournal -Event run_end -Step 'install-fok'", text)
+        main_loop = text.index("foreach ($mod in $modules)", text.index("модули не найдены"))
+        self.assertLess(
+            text.index("Write-PerplJournal -Event run_start"),
+            main_loop,
+            "отметка начала обязана стоять до первого шага",
+        )
+
+    def test_the_end_marker_is_written_on_every_deliberate_exit(self) -> None:
+        text = _orchestrator_text()
+        block = text[text.index("Write-PerplJournal -Event run_start"):text.index("$absentMarkers =")]
+        self.assertIn("finally {", block, "конец прогона пишется и на отказе шага")
+        self.assertIn("Write-PerplJournal -Event run_end -Step 'install-fok'", block)
+
+    def test_the_run_refusal_names_recovery_without_keep_state(self) -> None:
+        text = _orchestrator_text()
+        self.assertIn("прогон установки не закончен", text)
+        self.assertIn("Восстановление: снять установку (uninstall-fok.ps1 без -KeepState) и поставить заново", text)
+
+    def test_the_run_refusal_precedes_the_port_check(self) -> None:
+        text = _orchestrator_text()
+        self.assertLess(
+            text.index("Test-PerplUnfinishedRun"),
+            text.index("Assert-PerplPortFree -Port ([int]$cp)"),
+            "отказ незаконченному прогону обязан стоять до проверки портов",
+        )
+
+
 class MissingValuesSurviveResumeTests(unittest.TestCase):
     """Списки отсутствующих значений и признак без ключа читаются из журнала."""
 
@@ -147,7 +257,7 @@ class OrchestratorRefusalTests(unittest.TestCase):
         text = _orchestrator_text()
         self.assertIn("$interruptedStep = Get-PerplInterruptedStep", text)
         self.assertIn("прогон установки оборван посреди шага", text)
-        self.assertIn("Восстановление: снять установку (uninstall-fok.ps1) и поставить заново", text)
+        self.assertIn("Восстановление: снять установку (uninstall-fok.ps1 без -KeepState) и поставить заново", text)
         self.assertIn("Fail-BeforeStart ('прогон установки оборван", text)
 
     def test_the_refusal_names_the_services_holding_the_ports(self) -> None:
@@ -165,7 +275,9 @@ class OrchestratorRefusalTests(unittest.TestCase):
 
     def test_the_semantics_are_documented_in_the_orchestrator_header(self) -> None:
         text = _orchestrator_text()
-        self.assertIn("Оборванный прогон (шаг с журнальным следом start без ok/fail) не возобновляется", text)
+        self.assertIn("незаконченный прогон", text)
+        self.assertIn("после любого обрыва", text)
+        self.assertIn("run_start", text)
 
     def test_the_final_report_reads_the_journal(self) -> None:
         text = _orchestrator_text()
@@ -193,6 +305,7 @@ class CommonExportsTests(unittest.TestCase):
         exported = text.split("Export-ModuleMember")[1]
         for name in (
             "Get-PerplInterruptedStep",
+            "Test-PerplUnfinishedRun",
             "Get-PerplStackPortHolders",
             "Get-PerplRecordedList",
             "Get-PerplRecordedEngineModelWithoutKey",

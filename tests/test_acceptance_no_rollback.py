@@ -27,9 +27,13 @@ def step_wrapper() -> str:
 
 def orchestration_catch() -> str:
     lines = text(ORCH).splitlines()
+    # Отступ не важен: цикл шагов оркестратора обёрнут в try/finally отметок прогона
+    # (D64), поэтому ловушка шага живёт глубже. Ищем по содержимому строки.
     start = next(i for i, ln in enumerate(lines)
-                 if ln == "    } catch {" and "Ошибка до/внутри Invoke-PerplStep" in lines[i + 1])
-    end = next(i for i, ln in enumerate(lines[start:], start) if ln == "    }")
+                 if ln.strip() == "} catch {" and "Ошибка до/внутри Invoke-PerplStep" in lines[i + 1])
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    close = " " * indent + "}"
+    end = next(i for i, ln in enumerate(lines[start:], start) if ln == close)
     return "\n".join(lines[start:end])
 
 
