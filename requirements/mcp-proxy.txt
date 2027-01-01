@@ -2,8 +2,9 @@
 # Do not edit by hand: rerun the generator and review the diff.
 # Top pin mcp-proxy==0.15.2; the whole tree is locked, every package
 # names the sha256 of each file pip may install on the Windows node or on
-# Linux CI. Trees for win_amd64 and manylinux2014_x86_64 were resolved
-# with --only-binary=:all: and matched, so no platform marker is present.
+# Linux CI. Trees for Windows and Linux were resolved with uv, which
+# evaluates the markers of the target platform: a package that only one
+# platform installs carries that platform's marker (pywin32 on win32).
 
 annotated-types==0.9.0 \
     --hash=sha256:11f17b0eb9a5cfd57c449c85cc6e642cd0f741ed77b0f9edd66b90d1b693aeb4 \
@@ -236,6 +237,14 @@ python-dotenv==1.2.5 \
 python-multipart==0.0.37 \
     --hash=sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd \
     --hash=sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808
+pywin32==312;sys_platform=="win32" \
+    --hash=sha256:5dbc35d2b5320dc07f25fa31269cfb767471002b17de5eb067d03da68c7cb2db \
+    --hash=sha256:a4dd3a848290ef724347b19f301045831d8e802fa4464f491b98b1e0a081432e \
+    --hash=sha256:b457f6d628a47e8a7346ce22acb7e1a46a4a78b52e1d17e1af56871bd19a93bc \
+    --hash=sha256:c2f03a0f73f804a13c2735b99392b0cd426bb4f2c4d0178e5ac966a0f21618d5 \
+    --hash=sha256:c53e878d15a1c44788082bfe712a905433473aa38f86375b7cf8b45e3acbaaf9 \
+    --hash=sha256:d11417d84412f859b722fad0841b3614459ed0047f7542d8362e77884f6b6e8a \
+    --hash=sha256:dc90147579a905b8635e1b0ec6514967dcb07e6e0d9c42f1477feef14cac23bb
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \
     --hash=sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8

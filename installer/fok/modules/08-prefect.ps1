@@ -111,7 +111,14 @@ function Install-PerplCmdService {
     }
     & $NssmPath set $ServiceName AppRotateFiles 1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "nssm set AppRotateFiles for $ServiceName returned $LASTEXITCODE" }
-    Register-PerplRollback -Undo { param($np, $sn) & $np remove $sn confirm | Out-Null } -UndoArgs @($NssmPath, $ServiceName)
+    # Rollback of this class of service (D62, the same pattern as D43 in common.psm1):
+    # a running service is stopped before its registration is removed, and the
+    # exit code of nssm remove is checked instead of being dropped. Without the
+    # stop the removal leaves a service that the next attempt cannot create and
+    # cannot remove; without the check a failed removal looked like a clean
+    # rollback. Every perpl-* service of this module family (prefect, worker,
+    # engine, bridge) is created here, so the pattern covers all four.
+    Register-PerplRollback -Undo { param($np, $sn) Stop-PerplServiceForRemoval -Name $sn | Out-Null; & $np remove $sn confirm | Out-Null; if ($LASTEXITCODE -ne 0) { throw "nssm remove $sn confirm returned exit code $LASTEXITCODE" } } -UndoArgs @($NssmPath, $ServiceName)
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "service $ServiceName was not created (read-back is empty)" }
     $rbDir = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppDirectory'
@@ -155,26 +162,52 @@ function Get-PerplPrefectClientEnv {
     }
 }
 
-function Ensure-PerplWorkPool {
-    # Idempotent work pool. The worker is started with --pool after this call,
-    # and a worker started against a missing pool exits at once, so the pool is
-    # created here and proven by a read-back list, not by the create exit code
-    # alone. An existing pool is reported and left as is.
+function Get-PerplWorkPoolState {
+    # The pool is read as JSON by tools\prefect-deployments.py, never as the text
+    # table of the CLI pool listing (defect D58). The table is formatted for the
+    # terminal width: at 80 columns the name column is cut to 'perpl-proc...', the
+    # name match fails on an existing pool and the step goes red before the worker.
+    # Absence of the pool comes back as exists=false, so the caller decides.
     param(
-        [Parameter(Mandatory=$true)][string]$PrefectExe,
+        [Parameter(Mandatory=$true)][string]$PythonExe,
+        [Parameter(Mandatory=$true)][string]$ToolPath,
         [Parameter(Mandatory=$true)][string]$PoolName,
         [Parameter(Mandatory=$true)][string]$WorkingDirectory,
         [Parameter(Mandatory=$true)][hashtable]$Client
     )
-    $pattern = '(^|[^A-Za-z0-9_-])' + [regex]::Escape($PoolName) + '([^A-Za-z0-9_-]|$)'
-    $list = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
-    if ([bool]($list.stdout -match $pattern)) { return @{ name = $PoolName; created = $false } }
+    $run = Invoke-PerplProcess -FilePath $PythonExe -Arguments ('"' + $ToolPath + '" pool ' + $PoolName) -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
+    if ($run.exit -ne 0) {
+        throw ('work pool ' + $PoolName + ' is not readable by the JSON reader ' + $ToolPath + ' (exit ' + $run.exit + '): ' + [string]$run.stdout + [string]$run.stderr)
+    }
+    try {
+        return ($run.stdout | ConvertFrom-Json)
+    } catch {
+        throw ('work pool ' + $PoolName + ': the JSON reader returned no readable report: ' + [string]$run.stdout)
+    }
+}
+
+function Ensure-PerplWorkPool {
+    # Idempotent work pool. The worker is started with --pool after this call,
+    # and a worker started against a missing pool exits at once, so the pool is
+    # created here and proven by a read-back, not by the create exit code alone.
+    # The read-back is the same JSON reader as the first read (defect D58), so a
+    # truncated terminal table cannot make an existing pool look absent.
+    param(
+        [Parameter(Mandatory=$true)][string]$PrefectExe,
+        [Parameter(Mandatory=$true)][string]$PythonExe,
+        [Parameter(Mandatory=$true)][string]$ToolPath,
+        [Parameter(Mandatory=$true)][string]$PoolName,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory,
+        [Parameter(Mandatory=$true)][hashtable]$Client
+    )
+    $state = Get-PerplWorkPoolState -PythonExe $PythonExe -ToolPath $ToolPath -PoolName $PoolName -WorkingDirectory $WorkingDirectory -Client $Client
+    if ([bool]$state.exists) { return @{ name = [string]$state.name; created = $false; type = [string]$state.type } }
     $null = Invoke-PerplProcess -FilePath $PrefectExe -Arguments ('--no-prompt work-pool create --type process ' + $PoolName) -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
-    $again = Invoke-PerplProcess -FilePath $PrefectExe -Arguments 'work-pool ls' -WorkingDirectory $WorkingDirectory -TimeoutSec 300 -Environment $Client.variables -Secret $Client.secret
-    if (-not [bool]($again.stdout -match $pattern)) {
+    $again = Get-PerplWorkPoolState -PythonExe $PythonExe -ToolPath $ToolPath -PoolName $PoolName -WorkingDirectory $WorkingDirectory -Client $Client
+    if (-not [bool]$again.exists) {
         throw "work pool $PoolName did not appear after create: the read-back list has no such name"
     }
-    return @{ name = $PoolName; created = $true }
+    return @{ name = [string]$again.name; created = $true; type = [string]$again.type }
 }
 
 Invoke-PerplStep -Name 'prefect' -Body {
@@ -330,6 +363,10 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $result.vault_markers_resolved = $resolvedMarkers
     $result.optional_markers_absent = $absentOptional
     $script:PerplOptionalMarkersAbsent = $absentOptional
+    # The list is also written to the journal as one event: on a resume this step
+    # is skipped as already green, the run variable is empty, and the final report
+    # must still name the values the owner has to deliver (D64).
+    Write-PerplJournal -Event info -Step 'prefect' -Data @{ absent_optional = @($absentOptional) }
 
     # 6) Dispatcher first. The worker waits for its turn: it is started only
     #    after the API answers and the work pool exists. A worker started
@@ -435,8 +472,13 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $apiUrl = 'http://' + $bind + ':' + $port + '/api'
     $prefectHome = Join-Path $root 'state\prefect-home'
     $client = Get-PerplPrefectClientEnv -ApiUrl $apiUrl -PrefectHome $prefectHome
-    $pool = Ensure-PerplWorkPool -PrefectExe $prefectExe -PoolName 'perpl-process' -WorkingDirectory $root -Client $client
+    $poolTool = Join-Path $root 'tools\prefect-deployments.py'
+    if (-not (Test-Path -LiteralPath $poolTool)) {
+        throw "work pool reader is absent: $poolTool. The package carries tools\prefect-deployments.py; without it the pool cannot be read as JSON, and the CLI table cuts the name at 80 columns."
+    }
+    $pool = Ensure-PerplWorkPool -PrefectExe $prefectExe -PythonExe $venvPy -ToolPath $poolTool -PoolName 'perpl-process' -WorkingDirectory $root -Client $client
     $result.work_pool = $pool.name
+    $result.work_pool_type = $pool.type
     $result.work_pool_created = $pool.created
 
     # 9) Worker last: it polls a pool that exists behind a protected API that

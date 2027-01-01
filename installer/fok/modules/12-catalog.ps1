@@ -81,7 +81,15 @@ Invoke-PerplStep -Name 'catalog' -Body {
             $cfgOwnState = 'same'
         } else {
             $cfgOwnState = 'existing_untouched'
+            # Чистятся оба списка, но решает второй: дерево config копировалось
+            # с -Conflicts ([ref]$cfgConflicts), поэтому отличающийся
+            # config\opencode.jsonc попадал именно туда, а прежняя чистка
+            # одного $conflicts не убирала ничего — файл, который по решению
+            # ниже не блокер, доходил до отказа каталога config и валил шаг 12
+            # (D63). Первый список чистится на случай, если запись конфликта
+            # config когда-нибудь пойдёт общим списком.
             $conflicts = @($conflicts | Where-Object { $_ -notmatch '(^|\\)opencode\.jsonc$' })
+            $cfgConflicts = @($cfgConflicts | Where-Object { $_ -notmatch '(^|\\)opencode\.jsonc$' })
             Write-Host 'config\opencode.jsonc существует и отличается от шаблона пакета — существующий не тронут; движок читает C:\ProgramData\opencode\opencode.jsonc (шаг 09-engine)'
         }
     }

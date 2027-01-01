@@ -5,9 +5,10 @@
 # ставится: дерево из 31 пакета разрешается на Linux, каждый файл сверяется с
 # sha256 из файла, версия собранного пакета сверяется с манифестом.
 #
-# Чего ворота не доказывают: установку на Windows узла. Платформенные колёса
-# win_amd64 в файле есть, они посчитаны генератором, но проверка установки на
-# Windows остаётся за живым окном на laptop_2.
+# Дерево Windows проверяется отдельной работой на windows-latest: установка идёт
+# той же командой pip --require-hashes по тому же файлу, что и на узле. До неё
+# ворота доказывали только Linux, и отсутствие windows-only пакета в файле
+# (pywin32) роняло установку на узле кодом 1 (дефект D60).
 name: mcp-proxy-hashes
 
 on:
@@ -44,3 +45,25 @@ jobs:
           PY
       - name: Prove the CLI starts
         run: proxy-venv/bin/mcp-proxy --version
+
+  # Дерево Windows — это дерево узла: установка на узле идёт pip --require-hashes
+  # по тому же файлу под Windows. Без этой работы ворота доказывали только Linux,
+  # а на Windows установка падала кодом 1 на пакете, которого не было в файле
+  # (pywin32, дефект D60).
+  hashes-windows:
+    name: mcp-proxy-hashes (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install from the hashed requirements file on Windows
+        run: |
+          python -m venv proxy-venv
+          proxy-venv\Scripts\python -m pip install --no-input --disable-pip-version-check --require-hashes --requirement requirements/mcp-proxy.txt
+      - name: Prove the installed version matches the manifest on Windows
+        run: |
+          proxy-venv\Scripts\python -c "import importlib.metadata as m, json, pathlib; w = json.loads(pathlib.Path('releases/manifest.json').read_text(encoding='utf-8'))['entries']['mcp-proxy']['version']; g = m.version('mcp-proxy'); print(f'mcp-proxy {g} installed from hashed requirements'); raise SystemExit(0 if g == w else 1)"
+      - name: Prove the CLI starts on Windows
+        run: proxy-venv\Scripts\mcp-proxy --version

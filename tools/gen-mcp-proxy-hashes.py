@@ -6,15 +6,23 @@ requirements file has to name every transitive dependency with the hash of the
 file pip will download. This script produces that file reproducibly:
 
 1. Reads the pinned mcp-proxy version from releases/manifest.json.
-2. Resolves the tree for CPython 3.13 twice, once for win_amd64 and once for
-   manylinux2014_x86_64, with --only-binary=:all:. The installer runs on the
-   Windows node and CI runs on Linux, so a tree that differs between the two
-   platforms is a hard stop here instead of a silent branch in the file.
+2. Resolves the tree for CPython 3.13 twice, once for Windows and once for
+   Linux, with uv (``uv pip compile --python-platform``). Resolution has to
+   evaluate environment markers for the target platform: pip's own --platform
+   switch only selects wheels and keeps the markers of the machine it runs on,
+   so a Windows-only dependency such as pywin32 silently fell out of the file
+   and the node's ``pip --require-hashes`` stopped with exit 1 (defect D60). uv
+   evaluates the markers of the target, so the Windows tree carries what Windows
+   installs. A package that exists on both platforms must have the same version;
+   a package that exists on one platform only is written with that platform's
+   marker, so a Linux run of the same file does not ask for a Windows wheel.
 3. Fetches the PyPI metadata of every resolved name and version and writes the
    hash of each file that can be installed on those two targets: sdists,
-   py3-none-any wheels, and wheels for win_amd64 or manylinux x86_64. Wheels of
-   other platforms are left out on purpose: they cannot be installed on either
-   target, and carrying them would hide a platform switch instead of showing it.
+   py3-none-any wheels, and wheels for win_amd64 or manylinux x86_64 (the
+   manylinux2014_x86_64 tag and its newer manylinux_x_y_x86_64 spelling). Wheels
+   of other platforms are left out on purpose: they cannot be installed on
+   either target, and carrying them would hide a platform switch instead of
+   showing it.
 
 The output is sorted and carries no timestamps, so two runs against the same
 PyPI state give byte-identical files. A new upstream release can change the
@@ -26,6 +34,7 @@ Usage: python3 tools/gen-mcp-proxy-hashes.py [--check]
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,8 +46,14 @@ MANIFEST = ROOT / "releases" / "manifest.json"
 OUTPUT = ROOT / "requirements" / "mcp-proxy.txt"
 PACKAGE = "mcp-proxy"
 PYTHON_VERSION = "3.13"
-PLATFORMS = ("win_amd64", "manylinux2014_x86_64")
-TARGET_TAGS = ("win_amd64", "manylinux")
+# Resolved platforms and the markers that mark a package living on only one of
+# them. The marker is written without spaces at all: PEP 508 allows it, and the
+# file keeps one pin per line in the compact form the gate tests parse.
+PLATFORMS = ("windows", "linux")
+PLATFORM_MARKERS = {"windows": 'sys_platform=="win32"', "linux": 'sys_platform!="win32"'}
+# Wheel platform tags that install on the two targets: the Windows node takes
+# win_amd64, Linux CI takes manylinux2014_x86_64 and its manylinux_x_y spelling.
+TARGET_TAGS = ("win_amd64", "manylinux2014_x86_64", "manylinux")
 
 
 def pinned_version() -> str:
@@ -46,34 +61,75 @@ def pinned_version() -> str:
     return str(manifest["entries"][PACKAGE]["version"])
 
 
+def uv_executable() -> str:
+    """uv from PATH: pip cannot evaluate the markers of a foreign platform (D60)."""
+    found = shutil.which("uv")
+    if not found:
+        raise SystemExit(
+            "uv is not found in PATH. The Windows resolution has to evaluate the markers "
+            "of the target (sys_platform) and pip --platform does not: pywin32 fell out of "
+            "the file and the node install stopped with exit 1. Install uv and rerun."
+        )
+    return found
+
+
+def locked_versions() -> dict[str, str]:
+    """Versions already locked in the file: they stay until they are raised by hand.
+
+    Without this constraint a rerun would pull fresh transitive releases and move
+    the installed tree as a side effect of an unrelated edit (defect D60: a
+    deliberate version bump is an edit of the file, not a generator side effect).
+    """
+    if not OUTPUT.exists():
+        return {}
+    locked: dict[str, str] = {}
+    for line in OUTPUT.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "==" not in line:
+            continue
+        name, got = line.split("==", 1)
+        locked[name.strip().lower().replace("_", "-")] = got.split(";", 1)[0].split("\\", 1)[0].strip()
+    return locked
+
+
 def resolve(version: str, platform: str, workdir: Path) -> dict[str, str]:
-    """Resolve the dependency tree for one platform, returning name -> version."""
+    """Resolve the tree for one platform: name -> version, markers of the target honoured."""
     pin = workdir / f"pin-{platform}.txt"
     pin.write_text(f"{PACKAGE}=={version}\n", encoding="utf-8", newline="\n")
-    dest = workdir / f"dl-{platform}"
-    dest.mkdir()
+    locked = locked_versions()
+    locked.pop(PACKAGE, None)
+    constraints = workdir / "constraints.txt"
+    constraints.write_text(
+        "".join(f"{name}=={ver}\n" for name, ver in sorted(locked.items())),
+        encoding="utf-8",
+        newline="\n",
+    )
+    out = workdir / f"tree-{platform}.txt"
     cmd = [
-        sys.executable, "-m", "pip", "download", "--quiet", "--no-cache-dir",
-        "--dest", str(dest), "--only-binary=:all:",
-        "--python-version", PYTHON_VERSION, "--implementation", "cp",
-        "--abi", "cp313", "--platform", platform,
-        "--requirement", str(pin),
+        uv_executable(), "pip", "compile", "--quiet",
+        "--python-version", PYTHON_VERSION,
+        "--python-platform", platform,
+        "--no-header", "--no-annotate",
+        "--output-file", str(out),
+        "--constraint", str(constraints),
+        str(pin),
     ]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
-        raise SystemExit(f"pip download failed for {platform}:\n{done.stderr[-2000:]}")
+        raise SystemExit(f"uv pip compile failed for {platform}:\n{done.stderr[-2000:]}")
     tree: dict[str, str] = {}
-    for wheel in sorted(dest.glob("*.whl")):
-        parts = wheel.name.split("-")
-        if len(parts) < 5:
-            raise SystemExit(f"unexpected wheel name: {wheel.name}")
-        name = parts[0].lower().replace("_", "-")
-        got = parts[1]
+    for line in out.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "==" not in line:
+            continue
+        name, got = line.split("==", 1)
+        name = name.strip().lower().replace("_", "-")
+        got = got.split(";", 1)[0].split("\\", 1)[0].strip()
         if name in tree and tree[name] != got:
             raise SystemExit(f"resolution gave two versions of {name} on {platform}")
         tree[name] = got
     if not tree:
-        raise SystemExit(f"no wheels were resolved for {platform}")
+        raise SystemExit(f"no packages were resolved for {platform}")
     return tree
 
 
@@ -101,18 +157,21 @@ def file_hashes(name: str, version: str) -> list[str]:
     return sorted(digests)
 
 
-def render(version: str, tree: dict[str, str]) -> str:
+def render(version: str, tree: dict[str, str], markers: dict[str, str]) -> str:
     lines = [
         "# Generated by tools/gen-mcp-proxy-hashes.py from releases/manifest.json.",
         "# Do not edit by hand: rerun the generator and review the diff.",
         f"# Top pin {PACKAGE}=={version}; the whole tree is locked, every package",
         "# names the sha256 of each file pip may install on the Windows node or on",
-        "# Linux CI. Trees for win_amd64 and manylinux2014_x86_64 were resolved",
-        "# with --only-binary=:all: and matched, so no platform marker is present.",
+        "# Linux CI. Trees for Windows and Linux were resolved with uv, which",
+        "# evaluates the markers of the target platform: a package that only one",
+        "# platform installs carries that platform's marker (pywin32 on win32).",
         "",
     ]
     for name in sorted(tree):
         pin = f"{name}=={tree[name]}"
+        if name in markers:
+            pin = f"{pin};{markers[name]}"
         digests = file_hashes(name, tree[name])
         lines.append(pin + " \\")
         for index, digest in enumerate(digests):
@@ -129,21 +188,27 @@ def main() -> int:
         for platform in PLATFORMS:
             trees[platform] = resolve(version, platform, workdir)
     first, second = (trees[p] for p in PLATFORMS)
-    if first != second:
-        only_first = sorted(set(first) - set(second))
-        only_second = sorted(set(second) - set(first))
-        moved = sorted(n for n in set(first) & set(second) if first[n] != second[n])
+    moved = sorted(n for n in set(first) & set(second) if first[n] != second[n])
+    if moved:
         raise SystemExit(
-            "trees differ between platforms, no silent platform branch is allowed: "
-            f"only {PLATFORMS[0]}: {only_first}; only {PLATFORMS[1]}: {only_second}; "
-            f"versions differ: {[(n, first[n], second[n]) for n in moved]}"
+            "the same package resolves to different versions per platform, "
+            f"no silent platform branch is allowed: {[(n, first[n], second[n]) for n in moved]}"
         )
-    tree = first
-    if PACKAGE not in tree:
-        raise SystemExit(f"{PACKAGE} is absent from the resolved tree")
-    if tree[PACKAGE] != version:
-        raise SystemExit(f"resolution gave {PACKAGE} {tree[PACKAGE]}, manifest says {version}")
-    text = render(version, tree)
+    tree = dict(first)
+    markers = {}
+    for name in sorted(set(second) - set(first)):
+        tree[name] = second[name]
+        markers[name] = PLATFORM_MARKERS[PLATFORMS[1]]
+    for name in sorted(set(first) - set(second)):
+        markers[name] = PLATFORM_MARKERS[PLATFORMS[0]]
+    for platform in PLATFORMS:
+        if PACKAGE not in trees[platform]:
+            raise SystemExit(f"{PACKAGE} is absent from the resolved tree of {platform}")
+        if trees[platform][PACKAGE] != version:
+            raise SystemExit(
+                f"resolution gave {PACKAGE} {trees[platform][PACKAGE]} on {platform}, manifest says {version}"
+            )
+    text = render(version, tree, markers)
     if "--check" in sys.argv[1:]:
         current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
         if current != text:

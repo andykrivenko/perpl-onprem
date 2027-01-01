@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 204. Со связью: 151. Без связи, под исключением: 53.
+Модулей в карте модулей: 204. Со связью: 152. Без связи, под исключением: 52.
 
 Документов в реестре: 78. Продуктовых: 49. Служебных: 29.
 
@@ -308,6 +308,7 @@
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | уникальное имя файла |
+| `installer/fok/modules/09-engine.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
@@ -435,6 +436,7 @@
 | `tools/document-retention.js` | `docs/perpl-etap7-7-dokumenty-katalog.md` | полный путь |
 | `tools/document-retention.test.js` | `docs/perpl-etap7-4-dokumenty.md` | полный путь |
 | `tools/gen-mcp-proxy-hashes.py` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
+| `tools/gen-mcp-proxy-hashes.py` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/gen-mcp-proxy-hashes.py` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `tools/gen-prefect-hashes.py` | `docs/perpl-fok-runbook.md` | полный путь |
 | `tools/install-watchdog.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
@@ -483,6 +485,7 @@
 | `tools/plugin-thread.test.js` | `docs/perpl-etap7-3-plaginy.md` | полный путь |
 | `tools/prefect-db-schema.py` | `docs/perpl-model-dannyh.md` | полный путь |
 | `tools/prefect-deploy-heartbeat.py` | `docs/perpl-razbor-16-7.md` | полный путь |
+| `tools/prefect-deployments.py` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/process-approval-gate-cli.js` | `docs/perpl-etap7-5-process.md` | полный путь |
 | `tools/process-approval-gate-cli.test.js` | `docs/perpl-etap7-5-process.md` | полный путь |
 | `tools/process-approval-gate.js` | `docs/perpl-etap7-5-process.md` | полный путь |
@@ -611,7 +614,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 39 |
+| `docs/perpl-karta-rabot.md` | 42 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |

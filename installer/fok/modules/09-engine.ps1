@@ -323,6 +323,9 @@ Invoke-PerplStep -Name 'engine' -Body {
     if ($absentOptional.Count -gt 0) {
         $script:PerplOptionalMarkersAbsent = @(@($script:PerplOptionalMarkersAbsent) + $absentOptional | Where-Object { $_ })
     }
+    # One journal event with the whole list: on a resume the step is skipped, the run
+    # variable is empty, and the final report still names the missing values (D64).
+    Write-PerplJournal -Event info -Step 'engine' -Data @{ absent_optional = @($absentOptional) }
 
     # 7) Started, then proven alive on its port.
     $result.started = (Start-PerplService -Name $name -TimeoutSec 240).started
