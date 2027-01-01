@@ -298,7 +298,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r tests/requirements.txt
-      - name: Twenty-three PowerShell tests on Windows
+      - name: Twenty-four PowerShell tests on Windows
         run: |
           $ids = @(
             'tests/test_fok_modules.py::TestNodeProfileWriter::test_builder_output_passes_the_registered_schema'
@@ -310,6 +310,7 @@ jobs:
             'tests/test_fok_modules.py::TestUninstallCleanlinessLive::test_leftover_service_is_reported'
             'tests/test_fok_modules.py::TestUninstallCleanlinessLive::test_leftover_account_is_reported'
             'tests/test_fok_modules.py::TestBootstrapExitCode::test_child_exit_code_survives_the_wait'
+            'tests/test_fok_modules.py::TestAntivirusRemovalDuringHashLive::test_missing_file_gives_primary_red_with_reason_and_path'
             'tests/test_fok_modules.py::TestRollbackSplattingLive::test_arguments_arrive_separately_with_their_types'
             'tests/test_fok_modules.py::TestProcessOutputEncodingLive::test_utf16_stderr_is_read_cleanly_with_the_listed_encoding'
             'tests/test_fok_modules.py::TestPythonRegistryRemovalLive::test_path_boundary_rules'
