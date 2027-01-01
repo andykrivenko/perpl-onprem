@@ -140,14 +140,25 @@ function Invoke-PerplHttpProbe {
     # GET of a loopback URL returning the status and the body. A non-200 answer is
     # data, not an exception: readiness is read from what a service answers, and
     # an error page has to be reportable. A transport failure returns status 0.
+    # A probe that has to prove a bearer token sends a POST with a body and a
+    # header, because the answer code then tells acceptance from refusal.
     param(
         [Parameter(Mandatory=$true)][string]$Uri,
-        [int]$TimeoutSec = 10
+        [int]$TimeoutSec = 10,
+        [string]$Method = 'GET',
+        [string]$RequestBody = '',
+        [hashtable]$Headers = @{}
     )
     $status = 0
     $body = ''
+    $request = @{ Uri = $Uri; UseBasicParsing = $true; TimeoutSec = $TimeoutSec; Method = $Method; ErrorAction = 'Stop' }
+    if ($Headers.Count -gt 0) { $request['Headers'] = $Headers }
+    if ($RequestBody.Length -gt 0) {
+        $request['Body'] = $RequestBody
+        $request['ContentType'] = 'application/json'
+    }
     try {
-        $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
+        $response = Invoke-WebRequest @request
         $status = [int]$response.StatusCode
         $body = [string]$response.Content
     } catch {
@@ -194,6 +205,63 @@ function Wait-PerplApiReady {
         Start-Sleep -Milliseconds 500
     }
     return @{ health = $healthCode; opaque = $opaqueReady; health_url = $healthUrl; capabilities_url = $capabilitiesUrl }
+}
+
+function Get-PerplValueFingerprint {
+    # Length and the head of sha256 of a value, uppercase hex. Two secrets are
+    # told apart without either of them reaching a journal or a chat: a report
+    # that names the difference by fingerprint never leaks the value itself.
+    param(
+        [Parameter(Mandatory=$true)][string]$Value
+    )
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Value))
+    } finally {
+        $sha.Dispose()
+    }
+    $head = -join ($bytes[0..7] | ForEach-Object { $_.ToString('X2') })
+    return ($Value.Length.ToString() + ' chars, fingerprint ' + $head)
+}
+
+function Test-PerplOpaqueToken {
+    # Whether the OPAQUE sidecar accepts the bearer token the Api runs with. The
+    # module gates every protocol route with that token and answers 401 for one
+    # it does not know (opaque-sidecar_test.go of the shipped tree asserts
+    # exactly that), while a request whose body it cannot parse answers 400. So
+    # 400 proves acceptance and 401 proves refusal; GET /healthz is useless here
+    # because it answers 200 without a token at all.
+    param(
+        [Parameter(Mandatory=$true)][string]$BaseUrl,
+        [Parameter(Mandatory=$true)][string]$Token
+    )
+    $url = $BaseUrl.TrimEnd('/') + '/v1/login/start'
+    $probe = Invoke-PerplHttpProbe -Uri $url -TimeoutSec 10 -Method 'POST' -RequestBody '{"probe":true}' -Headers @{ 'Authorization' = ('Bearer ' + $Token) }
+    return @{ status = $probe.status; url = $url; body = $probe.body }
+}
+
+function Test-PerplServiceOwnsPort {
+    # Whether the process listening on the port is the service itself or a child
+    # it started. A foreign process on that port answers health for itself, and
+    # its 200 would be counted as our readiness: the service could then never
+    # start and the step would still report a working vault.
+    param(
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][int]$Port
+    )
+    $service = Get-CimInstance -ClassName Win32_Service -Filter ("Name='" + $ServiceName + "'") -ErrorAction SilentlyContinue
+    if (-not $service) { return $false }
+    $servicePid = [int]$service.ProcessId
+    if ($servicePid -le 0) { return $false }
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+    foreach ($listener in $listeners) {
+        $ownerPid = [int]$listener.OwningProcess
+        if ($ownerPid -eq $servicePid) { return $true }
+        if ($ownerPid -le 0) { continue }
+        $owner = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $ownerPid) -ErrorAction SilentlyContinue
+        if ($owner -and [int]$owner.ParentProcessId -eq $servicePid) { return $true }
+    }
+    return $false
 }
 
 function Assert-PerplPostgresName {
@@ -792,6 +860,21 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         # it is.
         $envMissing = @($apiEnvRequired | Where-Object { -not (Get-PerplApiDatabaseSetting -Path $envFile -Key $_) })
         if ($envMissing.Count -gt 0) { throw ('application .env ' + $envFile + ' lacks values the vendor requires without a default: ' + ($envMissing -join ', ') + '. The file was left untouched: rewriting it would rotate settings under a working Api. Put the missing values in place (the store keeps SECRET_KEY, ENCRYPTION_KEY and OPAQUE_SIDECAR_TOKEN) or remove the file and let this step write all of it again.') }
+        # A file that worked before can still carry other values than the store:
+        # migrations would then run with one set and the service with another,
+        # and nothing in the log would say so. The three values that cannot be
+        # regenerated are compared by fingerprint and never printed.
+        foreach ($k in @('SECRET_KEY', 'ENCRYPTION_KEY', 'OPAQUE_SIDECAR_TOKEN')) {
+            $storeValue = ''
+            if ($k -eq 'SECRET_KEY') { $storeValue = $secretKeyValue }
+            elseif ($k -eq 'ENCRYPTION_KEY') { $storeValue = $encryptionKeyValue }
+            else { $storeValue = $opaqueSidecarToken }
+            $fileValue = Get-PerplApiDatabaseSetting -Path $envFile -Key $k
+            if ($fileValue -and $storeValue -and ($fileValue -cne $storeValue)) {
+                throw ('application .env ' + $envFile + ' carries ' + $k + ' that differs from the store: the file has ' + (Get-PerplValueFingerprint -Value $fileValue) + ', the store has ' + (Get-PerplValueFingerprint -Value $storeValue) + '. Migrations and the service would run with different values, so the step stops; align the file with the store.')
+            }
+        }
+        # A file that agrees with the store passes this point unchanged.
         & icacls $envFile /grant ($apiAccount + ':(R)') ($workerAccount + ':(R)') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls of the existing application .env returned $LASTEXITCODE" }
     }
@@ -999,7 +1082,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     #    arguments has to answer.
     $started = @{}
     $ready = @{}
-    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
+    # The login module starts first and the Api second, because the Api proves its
+    # readiness through that module: started the other way round, the Api waits
+    # two minutes for a sidecar that only starts on the next turn of the loop and
+    # then refuses. That order is part of the contract, not an accident.
+    foreach ($n in @('AgentSecretsOpaque', 'AgentSecretsApi')) {
         $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
         $argsText = [string]$svc[$n].arguments
         $port = 0
@@ -1032,9 +1119,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
             # same path, so a 200 there is the live proof that the Api started
             # with its settings, the three values without defaults included. The
             # login module is proven on its own: GET /api/auth/capabilities/
-            # reports opaque true only when the Api reaches the OPAQUE sidecar
-            # with the address and the token this step wrote, and a vault whose
-            # enrollment path is dead is not a ready vault.
+            # reports opaque true only when the Api reaches the OPAQUE sidecar,
+            # and a vault whose enrollment path is dead is not a ready vault.
+            # That answer proves reach alone, never the token: the Api takes
+            # opaque from the health path of the module, which answers without a
+            # bearer token, so an Api holding a stale token still sees it true.
             $probe = Wait-PerplApiReady -Port $port -TimeoutSec 120
             if ($probe.health -ne 200) {
                 throw ('AgentSecretsApi is not ready: GET ' + $probe.health_url + ' answered ' + $probe.health + ' instead of 200 within 120 seconds. A schema and a listening port are not a working vault.')
@@ -1042,7 +1131,22 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
             if (-not $probe.opaque) {
                 throw ('AgentSecretsApi is not ready: GET ' + $probe.capabilities_url + ' does not report opaque true within 120 seconds. The Api answers but cannot reach the OPAQUE sidecar, so enrollment would fail on a vault that looks healthy; check OPAQUE_SIDECAR_URL and OPAQUE_SIDECAR_TOKEN of the application .env and the AgentSecretsOpaque service.')
             }
-            $ready[$n] = ('schema ' + $requiredTables.Count + ' tables, health 200, opaque ready')
+            # A foreign process on the Api port answers health for itself, so its
+            # 200 would be counted as our readiness.
+            if (-not (Test-PerplServiceOwnsPort -ServiceName $n -Port $port)) {
+                throw ('AgentSecretsApi is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answers above belong to someone else. A foreign listener that replies 200 makes every check here meaningless and hides a vault that never started.')
+            }
+            # capabilities proves reach, not the token. The token is proven on the
+            # module itself: a protocol route with a body it cannot parse answers
+            # 400 when the bearer is accepted and 401 when it is not.
+            $tokenProbe = Test-PerplOpaqueToken -BaseUrl $opaqueSidecarUrl -Token $opaqueSidecarToken
+            if ($tokenProbe.status -eq 401) {
+                throw ('AgentSecretsApi is not ready: the OPAQUE sidecar at ' + $opaqueSidecarUrl + ' rejected the bearer token of the application .env (401 on POST ' + $tokenProbe.url + '), so enrollment fails even though the Api reports the login module healthy. The address and the token must be the pair the AgentSecretsOpaque service runs with; align the .env with the store.')
+            }
+            if ($tokenProbe.status -ne 400) {
+                throw ('AgentSecretsApi is not ready: POST ' + $tokenProbe.url + ' with a malformed body answered ' + $tokenProbe.status + ' instead of 400, so the token gate is not proven. An unproven gate is not a ready vault.')
+            }
+            $ready[$n] = ('schema ' + $requiredTables.Count + ' tables, health 200, opaque ready, token proven')
         } else {
             $answered = $false
             $deadline = (Get-Date).AddSeconds(120)
@@ -1057,6 +1161,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
                 Start-Sleep -Milliseconds 500
             }
             if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" }
+            # The same belongs-to check for the login module: a stranger holding
+            # its port would make the Api report a module that is not running.
+            if (-not (Test-PerplServiceOwnsPort -ServiceName $n -Port $port)) {
+                throw ('service ' + $n + ' is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answer came from someone else. A foreign listener on that port would make the Api report a login module that is not running.')
+            }
             $ready[$n] = 'tcp'
         }
     }
