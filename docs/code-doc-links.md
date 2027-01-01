@@ -11,9 +11,9 @@
 
 ## Состав
 
-Модулей в карте модулей: 204. Со связью: 150. Без связи, под исключением: 54.
+Модулей в карте модулей: 204. Со связью: 151. Без связи, под исключением: 53.
 
-Документов в реестре: 75. Продуктовых: 46. Служебных: 29.
+Документов в реестре: 76. Продуктовых: 47. Служебных: 29.
 
 ## Правила связей
 
@@ -306,6 +306,7 @@
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
+| `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-fok-pervaya-ploshadka.md` | уникальное имя файла |
@@ -420,6 +421,7 @@
 | `tools/gen-mcp-proxy-hashes.py` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
 | `tools/gen-mcp-proxy-hashes.py` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `tools/gen-prefect-hashes.py` | `docs/perpl-fok-runbook.md` | полный путь |
+| `tools/install-watchdog.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `tools/mcp-limit-delivery.test.js` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/mcp-limit-delivery.test.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
 | `tools/mcp-limit-policy-allow.test.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
@@ -510,8 +512,10 @@
 | `tools/watchdog-fok.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `tools/watchdog-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
 | `tools/watchdog-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
+| `tools/watchdog-fok.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-paket-4200-auth-plan.md` | полный путь |
+| `tools/watchdog.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `tools/window-dryrun.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 
 ## Исключения по модулям
@@ -619,6 +623,7 @@
 | `docs/perpl-razbor-token-v-remote-url.md` | 5 |
 | `docs/perpl-razvorachivanie-servera.md` | 5 |
 | `docs/perpl-stend-povedencheskih-proverok-18a.md` | 20 |
+| `docs/perpl-storozha-laptop2-ustroystvo.md` | 4 |
 | `docs/perpl-zhurnal-polya-i-srok.md` | 2 |
 
 ## Служебные документы
