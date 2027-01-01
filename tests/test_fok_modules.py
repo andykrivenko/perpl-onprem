@@ -3725,7 +3725,8 @@ class TestBatchLogonRightSidMatchingLive(unittest.TestCase):
 
     SID = "S-1-5-21-1111111111-2222222222-3333333333-1001"
     NAME = "perpl_svc"
-    ACCOUNTS = (MODULES / "01-accounts.ps1", "function ConvertTo-PerplRightSid {", "\nInvoke-PerplStep -Name 'accounts'")
+    ACCOUNTS = ((COMMON, "function ConvertTo-PerplRightSid {", "\nfunction Set-PerplServiceLogonRight {"),
+                (MODULES / "01-accounts.ps1", "function Set-PerplBatchLogonRight {", "\nInvoke-PerplStep -Name 'accounts'"))
     UNINSTALL_SPEC = (UNINSTALL, "function ConvertTo-PerplRightSid {", "\nif (-not $KeepAccounts) {")
     ACCEPTANCE = (MODULES / "91-acceptance-82.ps1", "    function ConvertTo-PerplRightSid {",
                   "    # Запуск процесса от служебной учётки")
@@ -3776,11 +3777,17 @@ try {
 """
 
     def segment(self, spec) -> str:
-        path, start, end = spec
-        text = path.read_text(encoding="utf-8-sig")
-        self.assertIn(start, text, "в файле нет сверки по SID: " + path.name)
-        self.assertIn(end, text)
-        return text[text.index(start):text.index(end)]
+        # Спецификация — одна часть (файл, начало, конец) или несколько: общая сверка
+        # записи права по SID живёт в common.psm1, а проверяемая функция — в модуле,
+        # поэтому прогон собирает их вместе так же, как установщик импортом common.
+        parts = spec if isinstance(spec[0], tuple) else (spec,)
+        out = ""
+        for path, start, end in parts:
+            text = path.read_text(encoding="utf-8-sig")
+            self.assertIn(start, text, "в файле нет сверки по SID: " + path.name)
+            self.assertIn(end, text)
+            out += text[text.index(start):text.index(end)]
+        return out
 
     def run_target(self, target: str, spec, entries: str, mode: str = "", hide: bool = False) -> str:
         import shutil
@@ -3859,15 +3866,29 @@ try {
         self.assertIn("RESULT=True", out, out)
 
     def test_every_place_resolves_the_entry_through_the_local_sam_first(self):
+        # Общая сверка записи права по SID живёт в common.psm1: модуль 01 зовёт её как
+        # общую и своей копии не держит, а снятие установки и приёмка 8.2 пока держат
+        # свои копии — они переводятся отдельно, чтобы не валить это в один PR.
+        shared = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function ConvertTo-PerplRightSid {", shared, "нет общей сверки записи права по SID")
+        head = shared[shared.index("function ConvertTo-PerplRightSid {"):][:2500]
+        local_sam = head.index("Get-LocalUser -Name $text")
+        translate = head.index("[System.Security.Principal.NTAccount]::new($text)")
+        self.assertLess(local_sam, translate,
+                        "имя обязано разрешаться сначала через локальный SAM: common.psm1")
+        accounts = (MODULES / "01-accounts.ps1").read_text(encoding="utf-8-sig")
+        self.assertNotIn("function ConvertTo-PerplRightSid {", accounts,
+                         "копия общей сверки права вернулась в модуль 01")
         for path in (MODULES / "01-accounts.ps1", UNINSTALL, MODULES / "91-acceptance-82.ps1"):
             text = path.read_text(encoding="utf-8-sig")
-            self.assertIn("function ConvertTo-PerplRightSid {", text, path.name)
             self.assertNotIn("$needle", text, "сверка по строке вернулась: " + path.name)
             self.assertIn("ConvertTo-PerplRightSid -Entry", text, "запись не переводится в SID: " + path.name)
+        for path in (UNINSTALL, MODULES / "91-acceptance-82.ps1"):
+            text = path.read_text(encoding="utf-8-sig")
+            self.assertIn("function ConvertTo-PerplRightSid {", text, path.name)
             head = text[text.index("function ConvertTo-PerplRightSid {"):][:2500]
-            local_sam = head.index("Get-LocalUser -Name $text")
-            translate = head.index("[System.Security.Principal.NTAccount]::new($text)")
-            self.assertLess(local_sam, translate,
+            self.assertLess(head.index("Get-LocalUser -Name $text"),
+                            head.index("[System.Security.Principal.NTAccount]::new($text)"),
                             "имя обязано разрешаться сначала через локальный SAM: " + path.name)
 
 
@@ -5217,7 +5238,7 @@ class TestServiceLogonRightBySid(unittest.TestCase):
 
     def test_entry_matching_is_by_sid_not_text(self):
         block = self.right_block()
-        self.assertIn("(ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid", block,
+        self.assertIn("(ConvertTo-PerplRightSid -Entry $_) -eq $Sid", block,
                       "запись права сверяется строкой: secedit пишет локальную учётку именем")
         self.assertNotIn("$entries -contains", block)
 
@@ -5255,7 +5276,7 @@ class TestServiceLogonRightLive(unittest.TestCase):
 
     SID = "S-1-5-21-7777777777-8888888888-9999999999-1040"
     NAME = "pplx_svc"
-    SPEC = (COMMON, "function ConvertTo-PerplRightEntrySid {", "\nfunction Get-PerplNssmDependOn {")
+    SPEC = (COMMON, "function ConvertTo-PerplRightSid {", "\nfunction Get-PerplNssmDependOn {")
 
     HARNESS = """param([string]$Script, [string]$Sid, [string]$Mode, [string]$Entries, [string]$ResolveName, [string]$ResolveSid, [switch]$RunRollback)
 $global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-svcright-' + [guid]::NewGuid().ToString('N'))
@@ -5359,6 +5380,100 @@ if ($RunRollback -and $global:Undo) { $ua = $global:UndoArgs; & $global:Undo @ua
         out = self.run_right("*S-1-5-32-544", mode="remove")
         self.assertIn("RESULT=absent", out, out)
         self.assertIn("CONFIGURES=0", out, "политика переписывалась без права в ней")
+
+
+class TestSharedRightSidResolution(unittest.TestCase):
+    """Сверка записи права по SID — одна реализация на весь установщик.
+
+    Раньше та же логика лежала двумя копиями: ConvertTo-PerplRightSid модуля 01 и
+    ConvertTo-PerplRightEntrySid в common.psm1, и копии разошлись — модуль 01 проверял
+    форму SID регуляркой, а помощник срезал звёздочку у любой строки. Реализация живёт
+    в common, потому что слой common ниже модулей: модуль 01 дот-сорсится в область, где
+    common импортирован, и зовёт общую функцию.
+    """
+
+    SID = "S-1-5-21-5555555555-6666666666-7777777777-1050"
+    NAME = "perpl_svc"
+    START = "function ConvertTo-PerplRightSid {"
+    END = "\nfunction Set-PerplServiceLogonRight {"
+
+    HARNESS = """param([string]$Script, [string]$Entry, [string]$ResolveName, [string]$ResolveSid)
+if ($Entry -eq 'EMPTY') { $Entry = '' }
+function global:Get-LocalUser { param([string]$Name, $ErrorAction)
+    if ($ResolveName -and $Name -eq $ResolveName -and $ResolveSid) {
+        return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = $ResolveSid } } }
+    return $null }
+. $Script
+$r = ConvertTo-PerplRightSid -Entry $Entry
+"RESULT=[" + [string]$r + "]"
+"ISNULL=" + ($null -eq $r)
+"""
+
+    def resolve(self, entry: str) -> str:
+        import shutil
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: общая сверка права по SID живьём не проверяется")
+        text = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn(self.START, text, "нет общей сверки записи права по SID")
+        self.assertIn(self.END, text)
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-shared-sid-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        script = tmp / "shared.ps1"
+        script.write_text(text[text.index(self.START):text.index(self.END)], encoding="utf-8")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(script), "-Entry", entry,
+             "-ResolveName", self.NAME, "-ResolveSid", self.SID],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+        )
+        return proc.stdout + proc.stderr
+
+    def test_one_implementation_for_the_whole_installer(self):
+        shared = COMMON.read_text(encoding="utf-8-sig")
+        self.assertEqual(shared.count(self.START), 1, "в common.psm1 не одна сверка записи права по SID")
+        self.assertNotIn("function ConvertTo-PerplRightEntrySid {", shared,
+                         "вторая копия сверки права вернулась под старым именем")
+        accounts = (MODULES / "01-accounts.ps1").read_text(encoding="utf-8-sig")
+        self.assertNotIn(self.START, accounts, "копия сверки права вернулась в модуль 01")
+        self.assertIn("ConvertTo-PerplRightSid -Entry", accounts, "модуль 01 не зовёт общую сверку права")
+
+    def test_shared_function_is_exported(self):
+        shared = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("ConvertTo-PerplRightSid", shared.split("Export-ModuleMember -Function")[1],
+                      "общая сверка права не экспортирована: модулю 01 она недоступна")
+
+    def test_starred_sid_loses_only_the_star(self):
+        out = self.resolve("*S-1-5-18")
+        self.assertIn("RESULT=[S-1-5-18]", out, out)
+
+    def test_plain_sid_stays_as_it_is(self):
+        out = self.resolve("S-1-5-18")
+        self.assertIn("RESULT=[S-1-5-18]", out, out)
+
+    def test_local_name_resolves_through_the_local_sam(self):
+        out = self.resolve(self.NAME)
+        self.assertIn("RESULT=[" + self.SID + "]", out, out)
+
+    def test_starred_text_that_is_not_a_sid_stays_unresolved(self):
+        # Копии разошлись именно здесь: помощник common срезал звёздочку у любой строки.
+        out = self.resolve("*" + self.NAME)
+        self.assertIn("RESULT=[]", out, out)
+        self.assertIn("ISNULL=True", out, out)
+
+    def test_unresolved_name_gives_nothing(self):
+        out = self.resolve("ghost_user")
+        self.assertIn("RESULT=[]", out, out)
+        self.assertIn("ISNULL=True", out, out)
+
+    def test_empty_entry_gives_nothing(self):
+        out = self.resolve("EMPTY")
+        self.assertIn("RESULT=[]", out, out)
+        self.assertIn("ISNULL=True", out, out)
 
 
 class TestAclRemovalBySid(unittest.TestCase):

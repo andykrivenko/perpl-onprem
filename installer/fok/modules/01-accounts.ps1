@@ -7,22 +7,10 @@
 # существуют, а паролей в хранилище нет. Обработка: модуль 07 перегенерирует
 # пароли существующим учёткам тем же вызовом (Set-LocalUser), а не только новым.
 
-function ConvertTo-PerplRightSid {
-    # Запись права в выгрузке secedit приходит в двух видах: SID со звёздочкой
-    # (*S-1-5-18) и имя учётной записи. Имя secedit пишет для ЛОКАЛЬНОЙ учётки
-    # (живой FOK 31.12.2026: «SeBatchLogonRight = perpl_probe,*S-1-5-32-544»),
-    # поэтому сверка права по строке имя не находила и валила установку с
-    # «право не выдано». Здесь запись переводится в SID: сравниваем только по нему.
-    # Неразрешимая запись остаётся несопоставленной — чужое право не наше.
-    param([Parameter(Mandatory=$true)][string]$Entry)
-    $text = ([string]$Entry).Trim()
-    if (-not $text) { return $null }
-    if ($text -match '^\*?S-1-[\d-]+$') { return ($text -replace '^\*', '') }
-    # Локальный SAM первым: на доменном узле NTAccount один увёл бы к доменной учётке
-    # с тем же именем, а secedit пишет в политику узла локальную.
-    try { $local = Get-LocalUser -Name $text -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
-    try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
-}
+# Сверка записи права по SID — одна на весь установщик, ConvertTo-PerplRightSid в
+# common.psm1. Своей копии здесь нет: раньше она была, копии разошлись, и модуль
+# проверял форму SID иначе, чем помощник права в common. Модуль видит общую функцию,
+# потому что дот-сорсится в область, где common уже импортирован.
 
 function Set-PerplBatchLogonRight {
     # Право «Вход в качестве элемента пакетного задания» (SeBatchLogonRight) на политике
