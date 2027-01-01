@@ -71,6 +71,21 @@ class TestArchiveDownloadAlignment(unittest.TestCase):
         self.assertIn("ngrok.exe из архива не совпал с манифестом", t)
         self.assertIn("$e.archive_sha256", t)
 
+    def test_ngrok_signature_is_checked_after_binary_hash(self):
+        # Живой факт 8r4: вторая проверка подписи на установленном 3.39.11 не
+        # состоялась — канал к узлу на время установки снят, откат вернул прежний
+        # файл раньше возврата канала. Решение по варианту А: проверка живёт в
+        # модуле и переживает откат через журнал. Издатель — по субъекту
+        # сертификата; отпечаток подписи ngrok снят живьём в 8r3 и 8r4.
+        t = module_text("05-ngrok.ps1")
+        self.assertIn("$sig = Get-AuthenticodeSignature -LiteralPath $ngrokPath", t)
+        self.assertIn("$sig.Status -ne 'Valid' -or $sigSubject -notlike '*ngrok, Inc.*'", t)
+        self.assertIn("подпись ngrok.exe не подтверждена", t)
+        self.assertIn("Write-PerplJournal -Event info -Step 'ngrok' -Data @{ signature_status", t)
+        self.assertIn("C1C9BFD40F4A6DBE7CA9023602390685E4CDCE4D", t)
+        self.assertLess(t.index("$liveHash -ne $e.sha256.ToUpper()"), t.index("Get-AuthenticodeSignature"))
+        self.assertLess(t.index("Get-AuthenticodeSignature"), t.index("Invoke-PerplProcess -FilePath $ngrokPath -Arguments 'version'"))
+
     def test_nssm_downloads_the_binary_itself_not_an_archive(self):
         # Находка аудита шага 22, Н1: в манифесте позиция nssm — бинарник
         # nssm.exe, а модуль скачивал его как zip и распаковывал архивом.
@@ -219,6 +234,55 @@ class TestAgentSecretsModule(unittest.TestCase):
         self.assertIn("Unregister-ScheduledTask", text)
         self.assertIn("data directory is not empty but has no PG_VERSION", text)
         self.assertIn("Get-PerplAccountPassword -Name $pgAccount", text)
+
+    def test_initdb_task_takes_bare_account_name(self):
+        # Живой факт 8r4 01.01.2027: задание, зарегистрированное с формой
+        # '.\' + учётка, падает 0x80070534, а голое имя доказано живьём в
+        # 91-acceptance-82.ps1 (задание W82-11, FOK 31.12.2026).
+        body = self.module().split("function Initialize-PerplPostgresData {", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("Register-ScheduledTask -TaskName $taskName -Action $action -User $Account -Password $Password", body)
+        self.assertNotIn(r"('.\' + $Account)", body)
+        self.assertIn("0x80070534", body)
+        self.assertIn("91-acceptance-82.ps1", body)
+
+    def test_initdb_task_gets_batch_logon_right_before_registration(self):
+        # Без SeBatchLogonRight планировщик отказывает 0x80070569 до старта
+        # задания, поэтому право выдаётся до регистрации и по SID учётки.
+        body = self.module().split("function Initialize-PerplPostgresData {", 1)[1].split("\nfunction ", 1)[0]
+        grant = body.index("Set-PerplBatchLogonRight -Sid")
+        self.assertLess(grant, body.index("Register-ScheduledTask -TaskName $taskName"))
+        self.assertIn("Get-LocalUser -Name $Account", body)
+        self.assertIn("-Mode add", body)
+        self.assertIn("0x80070569", body)
+
+    def test_service_account_gets_file_rights_before_initdb(self):
+        # initdb пишет каталог данных и журнал от служебной учётки, а не от
+        # учётки установки: права выдаются явно, по образцу 91-acceptance-82.
+        step = self.module().split("# 4) initdb", 1)[1]
+        self.assertIn(r"""foreach ($p in @($root, (Join-Path $root 'state')))""", step)
+        self.assertIn(r"""/grant "' + $pgAccount + ':(X)"'""", step)
+        self.assertIn(r"""-Arguments ('"' + $dataDir + '" /grant "' + $pgAccount + ':(OI)(CI)M"')""", step)
+        self.assertIn(r"""-Arguments ('"' + (Split-Path $logFile) + '" /grant "' + $pgAccount + ':M"')""", step)
+        self.assertLess(step.index("icacls"), step.index("Initialize-PerplPostgresData -PgBin"))
+
+    def test_empty_directory_cleanup_removes_trees_without_prompt(self):
+        # Пустой каталог с пустыми подкаталогами проходит проверку «файлов
+        # нет», а Remove-Item без -Recurse спрашивает подтверждение и падает
+        # в неинтерактивном режиме (живой факт rollback#16).
+        removals = [ln.strip() for ln in self.module().splitlines() if "Remove-Item -LiteralPath $d " in ln]
+        self.assertEqual(len(removals), 2, "оба места уборки каталогов должны нести -Recurse")
+        for line in removals:
+            self.assertIn("-Recurse -Force", line)
+            self.assertIn("Get-ChildItem -LiteralPath $d -Recurse -File", line)
+
+    def test_data_directory_rollback_is_registered_before_initdb(self):
+        # Отказ initdb оставляет полузаполненный каталог, поэтому откат
+        # регистрируется до запуска initdb, а не после успеха.
+        text = self.module()
+        step = text.split("# 4) initdb", 1)[1]
+        registration = "Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($dataDir)"
+        self.assertLess(step.index(registration), step.index("Initialize-PerplPostgresData -PgBin"))
+        self.assertEqual(text.count("-UndoArgs @($dataDir)"), 1, "регистрация отката каталога данных должна быть одна")
 
     def test_vault_markers_are_not_set_by_module_06(self):
         text = self.module()
@@ -4323,11 +4387,24 @@ function Invoke-PerplDownload { param($Url, $OutFile, $ExpectedSize, $ExpectedSh
 function Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
     return @{ stdout = 'ngrok version 3.39.11' }
 }
+# Signature of the installed binary is checked by step 05 since the 8r4 review:
+# the stand returns a valid ngrok signer by default, and case G asks for a broken
+# status on purpose.
+function Get-AuthenticodeSignature { param($LiteralPath)
+    return @{ Status = $script:SigStatus; SignerCertificate = @{
+        Subject = 'CN=ngrok, Inc., O=ngrok, Inc., L=San Francisco, S=California, C=US'
+        Thumbprint = 'C1C9BFD40F4A6DBE7CA9023602390685E4CDCE4D' } }
+}
+function Write-PerplJournal { param($Event, $Step, $Data)
+    $script:JournalLines += ,@{ event = $Event; step = $Step; data = $Data }
+}
 function Get-MpPreference { return @{ ExclusionPath = @($script:Root) } }
 function Add-MpPreference { param($ExclusionPath) }
 
 $script:RollbackStack = @()
 $script:RollbackErrors = 0
+$script:SigStatus = 'Valid'
+$script:JournalLines = @()
 function Register-PerplRollback { param([scriptblock]$Undo, [object[]]$UndoArgs = @())
     $script:RollbackStack += ,@{ block = $Undo; args = @($UndoArgs) }
 }
@@ -4373,6 +4450,8 @@ function Reset-Run { param($RootName)
     $script:StepFailed = $false
     $script:StepMessage = ''
     $script:Download = 'ok'
+    $script:SigStatus = 'Valid'
+    $script:JournalLines = @()
     $script:SourceZip = $env:PERPL_BAD_ZIP
     $script:Root = Join-Path $env:PERPL_SCRATCH $RootName
     New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
@@ -4437,6 +4516,18 @@ if (Test-Path -LiteralPath $installPath) {
     Write-Host ('D_HASH=' + (Get-FileHash -LiteralPath $installPath -Algorithm SHA256).Hash)
 }
 Write-Host ('D_TEMP=' + (@(Get-ChildItem -LiteralPath $env:TEMP -Filter 'perpl-ngrok*' -Force).Count))
+# G: the installed binary has no valid signature, step 05 fails as a normal red.
+Reset-Run 'g'
+$script:SigStatus = 'NotSigned'
+$script:SourceZip = $env:PERPL_GOOD_ZIP
+$m = @{ manifest = @{ entries = @{ ngrok = @{
+    archive_url = 'https://example.invalid/ngrok.zip'
+    size_bytes = $goodLen; sha256 = $goodSha
+    archive_size_bytes = 1; archive_sha256 = 'X' } } } }
+Run-Step
+Write-Host ('G_FAILED=' + $script:StepFailed)
+Write-Host ('G_MESSAGE=' + $script:StepMessage)
+
 # E: the archive has no ngrok.exe inside, the copy fails after the unpack.
 Reset-Run 'e'
 $script:SourceZip = $env:PERPL_WRONG_ZIP
@@ -4556,6 +4647,12 @@ Write-Host 'DONE=1'
         self.assertIn("F_TEMP=0", out,
                       "после отказа замены остались архив или каталог распаковки: " + out)
         self.assertIn("F_RBERR=0", out, "откат прошёл с ошибкой: " + out)
+
+    def test_invalid_signature_fails_the_step_as_a_normal_red(self):
+        out = self._run()
+        self.assertIn("G_FAILED=True", out, "невалидная подпись не дала штатный красный: " + out)
+        self.assertIn("подпись ngrok.exe не подтверждена", out,
+                      "отказ пришёл не от проверки подписи: " + out)
 
     def test_matching_archive_installs_and_cleans_temp_files(self):
         import hashlib

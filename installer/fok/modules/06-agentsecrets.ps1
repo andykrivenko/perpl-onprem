@@ -154,7 +154,12 @@ function Add-PerplApiSourceTree {
     } catch {
         foreach ($f in $placed) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
         foreach ($d in ($madeDirs | Sort-Object { $_.Length } -Descending)) {
-            if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Force }
+            # -Recurse: an empty directory with empty subdirectories passes the
+            # "no files" test, and Remove-Item without -Recurse asks for a
+            # confirmation that a non-interactive run cannot give, so cleanup
+            # failed live and left 27 empty directories behind (defect rollback#16,
+            # releases\as-server-src). The guard stays: files still block removal.
+            if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Recurse -Force }
         }
         throw
     }
@@ -164,7 +169,9 @@ function Add-PerplApiSourceTree {
         Register-PerplRollback -Undo {
             param($payload)
             foreach ($f in $payload.files) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
-            foreach ($d in $payload.dirs) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Force } }
+            # Same -Recurse as the cleanup path above: an empty directory tree
+            # must go without a prompt, files still block removal.
+            foreach ($d in $payload.dirs) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Recurse -File)) { Remove-Item -LiteralPath $d -Recurse -Force } }
         } -UndoArgs @(@{ files = $filesLocal; dirs = $dirsLocal })
     }
     return @{ placed = @($placed); unchanged = $unchanged; dirs = @($madeDirs) }
@@ -191,7 +198,26 @@ function Initialize-PerplPostgresData {
     $action = New-ScheduledTaskAction -Execute $cmd -Argument $argLine
     $code = $null
     try {
-        Register-ScheduledTask -TaskName $taskName -Action $action -User (('.\' + $Account)) -Password $Password -RunLevel Limited -Force | Out-Null
+        # The one-shot task runs as $Account, so that account needs the batch
+        # logon right: without it the scheduler refuses with 0x80070569 before
+        # the task ever starts (same note in 91-acceptance-82.ps1, live FOK
+        # 31.12.2026, and that script checks the right the same way). The SID is
+        # taken from the account, never from a name: a localized name proves
+        # nothing on the node. The grant registers its own rollback.
+        # Set-PerplBatchLogonRight lives in module 01, which install-fok.ps1
+        # loads before 06, so the function is in scope here.
+        $taskUser = Get-LocalUser -Name $Account -ErrorAction SilentlyContinue
+        if (-not $taskUser) { throw "account of the initdb task is not found: $Account" }
+        $null = Set-PerplBatchLogonRight -Sid ([string]$taskUser.SID.Value) -Mode add
+        # The bare account name, not '.\' + account: the qualified form makes
+        # Register-ScheduledTask fail 0x80070534 (live 8r4, 01.01.2027, journal
+        # 13:39:53), and NTAccount(''.\perpl_eng'') does not resolve while
+        # 'LAPTOP_02\perpl_eng' does (laptop_2). The bare name is the form
+        # proven live for exactly this kind of one-shot task on a domain-joined
+        # node: 91-acceptance-82.ps1 registers task W82-11 with -User $UserName
+        # (FOK, 31.12.2026) and it resolves the local account, not a domain
+        # account of the same name.
+        Register-ScheduledTask -TaskName $taskName -Action $action -User $Account -Password $Password -RunLevel Limited -Force | Out-Null
         Start-ScheduledTask -TaskName $taskName
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         do {
@@ -394,9 +420,26 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
         }
         $logFile = Join-Path $root ('state\ops\initdb-' + (Get-Date -Format 'yyyyMMddTHHmmss') + '.log')
         New-Item -ItemType Directory -Path (Split-Path $logFile) -Force | Out-Null
+        # initdb and its log write run as the service account, not as the account
+        # the installer runs under, so the rights are granted explicitly, in the
+        # live shape of 91-acceptance-82.ps1:195-199: traverse (X) on the parent
+        # directories and write on the target directory. Each grant is checked by
+        # icacls exit code, so a silent refusal cannot pass as success.
+        $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+        foreach ($p in @($root, (Join-Path $root 'state'))) {
+            $null = Invoke-PerplProcess -FilePath $icacls -Arguments ('"' + $p + '" /grant "' + $pgAccount + ':(X)"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        }
+        $null = Invoke-PerplProcess -FilePath $icacls -Arguments ('"' + $dataDir + '" /grant "' + $pgAccount + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        $null = Invoke-PerplProcess -FilePath $icacls -Arguments ('"' + (Split-Path $logFile) + '" /grant "' + $pgAccount + ':M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        # Rollback of the data directory is registered before initdb runs, not
+        # after it succeeds: a refused or interrupted initdb leaves a half-filled
+        # directory behind, and a late registration would never remove it (defect
+        # found reviewing the 8r4 run, 01.01.2027). The directory goes with its
+        # own ACL entry; the traversal and log-directory grants stay, exactly as
+        # the ACEs of 91-acceptance-82 are left in place.
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($dataDir)
         Initialize-PerplPostgresData -PgBin $pgBin -DataDir $dataDir -Account $pgAccount -Password $pgPassword -LogFile $logFile
         if (-not (Test-Path -LiteralPath $versionFile)) { throw "initdb finished but PG_VERSION is absent: $versionFile" }
-        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($dataDir)
         $result.initdb = 'created'
         $result.initdb_log = $logFile
     }
