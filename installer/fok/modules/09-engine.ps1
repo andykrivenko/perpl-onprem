@@ -224,6 +224,19 @@ Invoke-PerplStep -Name 'engine' -Body {
     $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $name -Arguments $arguments -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir 'nssm-engine.out.log') -StderrLog (Join-Path $logDir 'nssm-engine.err.log')
     $result.service_created = [bool]$r.created
 
+    # 5б) Порядок старта — зависимостью службы в SCM, а не только проверкой пункта 4.
+    #     Проверка выше держит порядок один раз, в момент установки; после
+    #     перезагрузки службы поднимает Windows, и движок без зависимости стартует
+    #     раньше хранилища. Инцидент 01.01.2027 на laptop_2: после ребута
+    #     perpl-engine поднялся, а провайдер отвечал 401 Authentication Fails
+    #     (governor) — ключ не дошёл до движка при старте. Запись идёт тем же nssm,
+    #     которым Install-PerplCmdService создаёт службу, поэтому применяется и на
+    #     живом узле, где служба уже существует; повторный прогон шага зависимость
+    #     не переписывает, а обратное чтение nssm get доказывает запись.
+    $dep = Set-PerplServiceDependency -NssmPath $nssm -ServiceName $name -DependsOn 'AgentSecretsKeychain'
+    $result.depend_on = 'AgentSecretsKeychain'
+    $result.depend_on_state = [string]$dep.state
+
     # 6) Environment in the live shape: the five profile variables point at the
     #    pplx_svc profile (design section 4 item 10, read back from laptop_2 on
     #    29.12.2026). They are not decoration: the engine cache lives in that

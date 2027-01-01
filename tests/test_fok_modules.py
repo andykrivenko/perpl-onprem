@@ -1582,6 +1582,414 @@ class TestWatchdogPrefectProbe(unittest.TestCase):
         self.assertNotIn("'http://127.0.0.1:4200/api'", t)
 
 
+class TestEngineKeychainServiceDependency(unittest.TestCase):
+    """Порядок «движок после хранилища» держится механизмом ОС, а не проверкой при установке.
+
+    Инцидент 01.01.2027 на laptop_2: после ребута perpl-engine поднялся, а провайдер
+    отвечал 401 Authentication Fails (governor) — ключ не дошёл до движка при старте.
+    Живой снимок узла (installer/fok/stack-services-lock.json, поле depend_on_service)
+    у perpl-engine пуст: порядок держался только проверкой модуля 09 в момент
+    установки, а после перезагрузки службы поднимает Windows.
+    """
+
+    ENGINE = ROOT / "installer" / "fok" / "modules" / "09-engine.ps1"
+
+    def read(self, path: Path) -> str:
+        return path.read_bytes().decode("utf-8-sig")
+
+    def test_the_step_writes_the_dependency_after_the_service_exists(self):
+        t = self.read(self.ENGINE)
+        call = "Set-PerplServiceDependency -NssmPath $nssm -ServiceName $name -DependsOn 'AgentSecretsKeychain'"
+        self.assertIn(call, t, "шаг движка не пишет зависимость службы")
+        created = t.index("Install-PerplCmdService -NssmPath $nssm -ServiceName $name")
+        self.assertLess(created, t.index(call), "зависимость пишется до создания службы")
+        self.assertIn("$result.depend_on = 'AgentSecretsKeychain'", t)
+        self.assertIn("$result.depend_on_state = [string]$dep.state", t)
+
+    def test_helper_writes_through_nssm_and_reads_it_back(self):
+        t = self.read(COMMON)
+        self.assertIn("function Set-PerplServiceDependency", t)
+        self.assertIn("function Get-PerplNssmDependOn", t)
+        self.assertIn("$argv = @('set', $ServiceName, 'DependOnService') + $want", t)
+        self.assertIn(
+            'if ($LASTEXITCODE -ne 0) { throw "nssm set DependOnService для $ServiceName вернул $LASTEXITCODE" }',
+            t,
+        )
+        self.assertIn("if (-not ($after -contains $DependsOn)) { throw", t)
+        export = t.split("Export-ModuleMember -Function")[1]
+        self.assertIn("Set-PerplServiceDependency", export)
+        self.assertIn("Get-PerplNssmDependOn", export)
+
+    def test_helper_is_idempotent_and_keeps_existing_dependencies(self):
+        t = self.read(COMMON)
+        self.assertIn(
+            "if ($before -contains $DependsOn) { return @{ state = 'present'; dependencies = $before } }",
+            t,
+            "повторный прогон переписывал бы уже стоящую зависимость",
+        )
+        self.assertIn("$want = @($before + $DependsOn)", t, "существующие зависимости затирались бы")
+
+
+class TestEngineDependencyLive(unittest.TestCase):
+    """Живой прогон записи зависимости на подставном nssm.
+
+    nssm подменяется скриптом, который держит состояние в файле: проверяется сама
+    логика шага — запись, идемпотентность, сохранение чужих зависимостей и красное
+    при несошедшемся обратном чтении. Настоящий nssm.exe здесь не запускается.
+    """
+
+    def _stub(self, tmp: Path):
+        stub = tmp / "nssm"
+        stub.write_text(
+            "#!/bin/bash\n"
+            'cmd="$1"; state="$NSSM_STUB_STATE"\n'
+            'case "$cmd" in\n'
+            '  get) cat "$state" 2>/dev/null; exit 0;;\n'
+            "  set) shift 3\n"
+            '       if [ -n "$NSSM_STUB_IGNORE_WRITE" ]; then exit 0; fi\n'
+            '       : > "$state"\n'
+            '       for n in "$@"; do printf "%s\\n" "$n" >> "$state"; done\n'
+            "       exit 0;;\n"
+            "esac\n"
+            "exit 3\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        state = tmp / "state"
+        state.write_text("", encoding="utf-8")
+        return stub, state
+
+    def _run(self, body: str, stub: Path, state: Path, ignore_write: bool = False) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая запись зависимости не проверяется")
+        if os.name != "posix":
+            self.skipTest("подставной nssm — скрипт bash: живая проверка только на posix")
+        script = "$ErrorActionPreference = 'Stop'\n"
+        script += f"Import-Module '{COMMON}' -Force\n"
+        script += body
+        env = dict(os.environ)
+        env["NSSM_STUB_STATE"] = str(state)
+        env["NSSM_STUB_IGNORE_WRITE"] = "1" if ignore_write else ""
+        with tempfile.TemporaryDirectory() as tmp2:
+            path = Path(tmp2) / "dep.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+                env=env,
+            )
+        if proc.returncode != 0:
+            self.fail(f"pwsh вернул {proc.returncode}: {proc.stderr.strip()[:500]}")
+        return proc.stdout
+
+    def _body(self, stub: Path) -> str:
+        return (
+            f"$nssm = '{stub}'\n"
+            "$r1 = Set-PerplServiceDependency -NssmPath $nssm -ServiceName perpl-engine -DependsOn AgentSecretsKeychain\n"
+            "Write-Output ('R1 ' + $r1.state + ' ' + ($r1.dependencies -join ','))\n"
+            "$r2 = Set-PerplServiceDependency -NssmPath $nssm -ServiceName perpl-engine -DependsOn AgentSecretsKeychain\n"
+            "Write-Output ('R2 ' + $r2.state + ' ' + ($r2.dependencies -join ','))\n"
+        )
+
+    def test_write_then_present_on_the_second_run(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, state = self._stub(Path(tmp))
+            out = self._run(self._body(stub), stub, state)
+        self.assertIn("R1 written AgentSecretsKeychain", out, out)
+        self.assertIn("R2 present AgentSecretsKeychain", out, out)
+
+    def test_existing_dependency_survives_the_write(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, state = self._stub(Path(tmp))
+            state.write_text("OtherSvc\n", encoding="utf-8")
+            out = self._run(self._body(stub), stub, state)
+        self.assertIn("R1 written OtherSvc,AgentSecretsKeychain", out, out)
+
+    def test_read_back_mismatch_is_red(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, state = self._stub(Path(tmp))
+            body = (
+                f"$nssm = '{stub}'\n"
+                "try { $null = Set-PerplServiceDependency -NssmPath $nssm -ServiceName perpl-engine -DependsOn AgentSecretsKeychain;"
+                " Write-Output 'NOFAIL' } catch { Write-Output ('THROW ' + $_.Exception.Message) }\n"
+            )
+            out = self._run(body, stub, state, ignore_write=True)
+        self.assertNotIn("NOFAIL", out, "несошедшееся обратное чтение принято как успех")
+        self.assertIn("THROW", out, out)
+        self.assertIn("AgentSecretsKeychain", out, out)
+
+
+class TestWatchdogEngineModelAuthProbe(unittest.TestCase):
+    """Сторож проверяет модельную авторизацию движка живым ответом модели.
+
+    Инцидент 01.01.2027: порт 4096 слушается, но провайдер отвечает 401
+    Authentication Fails (governor) — проба порта такой отказ не видит, а канал
+    лежит. Проба редкая (раз в 15 минут), отказ auth/401 перезапускает движок не
+    чаще раза в 30 минут, отказ другого класса — только журнал.
+    """
+
+    FOK = ROOT / "tools" / "watchdog-fok.ps1"
+    LAPTOP = ROOT / "tools" / "watchdog.ps1"
+    FUNCTIONS = ("Test-StampOlderThan", "Test-ModelAuthFailure", "Invoke-EngineModelAuthProbe")
+
+    def read(self, path: Path) -> str:
+        return path.read_bytes().decode("utf-8-sig")
+
+    def function_text(self, path: Path, name: str) -> str:
+        t = self.read(path)
+        return t.split("function " + name, 1)[1].split("\n}\n", 1)[0]
+
+    def test_probe_is_rare_and_restarts_only_on_auth(self):
+        for path in (self.FOK, self.LAPTOP):
+            t = self.read(path)
+            self.assertIn("[int]$IntervalMinutes = 15", t, f"{path.name}: проба не редкая")
+            self.assertIn("[int]$RestartMinutes = 30", t, f"{path.name}: нет защиты от шторма")
+            self.assertIn("[int]$BootGraceMinutes = 5", t, f"{path.name}: нет boot grace")
+            self.assertIn("MODELAUTH skip=boot_grace", t)
+            self.assertIn("MODELAUTH skip=no_credentials", t)
+            self.assertIn("MODELAUTH ok", t)
+            self.assertIn("MODELAUTH fail kind=auth", t)
+            self.assertIn("SKIP engine reason=model_auth_storm", t)
+            self.assertIn("RESTART engine reason=model_auth", t)
+
+    def test_probe_never_prints_the_password(self):
+        for path in (self.FOK, self.LAPTOP):
+            t = self.read(path)
+            for line in t.splitlines():
+                if "WLog" in line or "Write-Output" in line:
+                    self.assertNotIn("$pw", line, f"{path.name}: значение ключа попадает в журнал: {line}")
+            self.assertIn("$pw = [Environment]::GetEnvironmentVariable('OPENCODE_SERVER_PASSWORD')", t)
+
+    def test_probe_walks_the_live_engine_path(self):
+        t = self.read(self.FOK)
+        self.assertIn("/api/session') -Method Post", t)
+        self.assertIn("/prompt') -Method Post", t)
+        self.assertIn("/message') -Method Get", t)
+        self.assertIn('{"text":"ping"}', t)
+
+    def test_both_watchdogs_carry_the_same_probe(self):
+        for name in self.FUNCTIONS:
+            self.assertEqual(
+                self.function_text(self.FOK, name),
+                self.function_text(self.LAPTOP, name),
+                f"{name}: сторожа разошлись, зеркало нарушено",
+            )
+
+    def test_probe_is_wired_into_the_pass(self):
+        self.assertIn("    $null = Invoke-EngineModelAuthProbe\n    return $healthy", self.read(self.FOK))
+        self.assertIn(
+            "$null = Invoke-EngineModelAuthProbe -Target (GetTarget 'engine')",
+            self.read(self.LAPTOP),
+        )
+
+
+class TestWatchdogEngineModelAuthProbeLive(unittest.TestCase):
+    """Живой прогон пробы против подставного движка: те же функции из сторожа.
+
+    Подставной движок отвечает по форме живого 2.6.4 (сессия, сообщение, ответ
+    ассистента с error.message). Проверяется решение сторожа: ответ модели —
+    зелёно, auth/401 — перезапуск, сетевой отказ — только журнал, недавний
+    перезапуск — SKIP, отсутствие ключа — SKIP.
+    """
+
+    def _functions(self) -> str:
+        t = (ROOT / "tools" / "watchdog-fok.ps1").read_bytes().decode("utf-8-sig")
+        out = ""
+        for name in ("Test-StampOlderThan", "Test-ModelAuthFailure", "Invoke-EngineModelAuthProbe"):
+            out += "function " + name + t.split("function " + name, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        return out
+
+    def _server(self, mode: str):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, obj):
+                body = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(n)
+                if mode == "http500":
+                    return self._send(500, {"error": "boom"})
+                if self.path == "/api/session":
+                    return self._send(200, {"data": {"id": "s1"}})
+                if self.path.endswith("/prompt"):
+                    return self._send(200, {"data": {"ok": True}})
+                return self._send(404, {})
+
+            def do_GET(self):
+                if self.path.endswith("/message"):
+                    if mode == "auth":
+                        return self._send(200, {"data": [{"type": "assistant", "error": {
+                            "message": "Authentication Fails (governor) (request_id: 2f4ec411) 401"}, "content": []}]})
+                    if mode == "other_error":
+                        return self._send(200, {"data": [{"type": "assistant",
+                                                          "error": {"message": "Connection timed out after 30s"},
+                                                          "content": []}]})
+                    return self._send(200, {"data": [{"type": "assistant", "content": [
+                        {"type": "text", "text": "PONG"}]}]})
+                return self._send(404, {})
+
+            def do_DELETE(self):
+                return self._send(200, {"data": {}})
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        return srv, srv.server_address[1]
+
+    def _run(self, mode: str, password: bool = True, stamps=None, extra: str = "") -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проба движка не проверяется")
+        srv, port = self._server(mode)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                state = Path(tmp) / "state"
+                state.mkdir()
+                for name, value in (stamps or {}).items():
+                    (state / name).write_text(value, encoding="utf-8")
+                script = "$ErrorActionPreference = 'Stop'\n"
+                script += f"$stateDir = '{state}'\n"
+                script += "$Check = $false\n"
+                script += "function WLog($m) { Write-Output ('LOG ' + $m) }\n"
+                script += self._functions()
+                script += (
+                    f"Invoke-EngineModelAuthProbe -Api 'http://127.0.0.1:{port}' -AnswerTimeoutSec 10 {extra}\n"
+                )
+                path = Path(tmp) / "probe.ps1"
+                path.write_text(script, encoding="utf-8")
+                env = dict(os.environ)
+                env.pop("OPENCODE_SERVER_PASSWORD", None)
+                if password:
+                    env["OPENCODE_SERVER_PASSWORD"] = "probepassword-not-printed"
+                proc = subprocess.run(
+                    [pwsh, "-NoProfile", "-File", str(path)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=180,
+                    check=False,
+                    env=env,
+                )
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        if proc.returncode != 0:
+            self.fail(f"pwsh вернул {proc.returncode}: {proc.stderr.strip()[:500]}")
+        self.assertNotIn("probepassword-not-printed", proc.stdout + proc.stderr, "значение ключа попало в вывод")
+        return proc.stdout
+
+    def test_model_answer_is_green(self):
+        out = self._run("ok")
+        self.assertIn("MODELAUTH ok", out, out)
+
+    def test_auth_failure_restarts_the_engine(self):
+        out = self._run("auth")
+        self.assertIn("MODELAUTH fail kind=auth", out, out)
+        self.assertIn("engine reason=model_auth", out, "по отказу авторизации перезапуск не назначен")
+
+    def test_recent_restart_blocks_the_storm(self):
+        import datetime
+
+        stamp = (datetime.datetime.now() - datetime.timedelta(minutes=1)).isoformat()
+        out = self._run("auth", stamps={"watchdog-engine-model-restart.txt": stamp})
+        self.assertIn("SKIP engine reason=model_auth_storm", out, out)
+        self.assertNotIn("RESTART engine reason=model_auth", out, out)
+
+    def test_old_restart_stamp_allows_the_restart(self):
+        import datetime
+
+        stamp = (datetime.datetime.now() - datetime.timedelta(minutes=31)).isoformat()
+        out = self._run("auth", stamps={"watchdog-engine-model-restart.txt": stamp})
+        self.assertNotIn("SKIP engine reason=model_auth_storm", out, out)
+        self.assertIn("engine reason=model_auth", out, out)
+
+    def test_other_failure_is_logged_without_a_restart(self):
+        out = self._run("other_error")
+        self.assertIn("MODELAUTH fail kind=model_error", out, out)
+        self.assertNotIn("reason=model_auth", out, "сетевой отказ не должен перезапускать движок")
+
+    def test_unreachable_engine_is_logged_without_a_restart(self):
+        out = self._run("http500")
+        self.assertIn("MODELAUTH fail kind=engine_noanswer", out, out)
+        self.assertNotIn("reason=model_auth", out)
+
+    def test_no_password_skips_the_probe(self):
+        out = self._run("ok", password=False)
+        self.assertIn("MODELAUTH skip=no_credentials", out, out)
+
+    def test_probe_is_not_more_often_than_fifteen_minutes(self):
+        import datetime
+
+        stamp = (datetime.datetime.now() - datetime.timedelta(minutes=5)).isoformat()
+        out = self._run("ok", stamps={"watchdog-engine-model-probe.txt": stamp})
+        self.assertNotIn("MODELAUTH", out, "проба пошла раньше 15 минут")
+
+    def test_boot_grace_skips_the_probe(self):
+        out = self._run("ok", extra="-BootGraceMinutes 1000")
+        self.assertIn("MODELAUTH skip=boot_grace", out, out)
+
+    def test_classifier_separates_auth_from_network(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: разбор класса отказа не проверяется")
+        script = "$ErrorActionPreference = 'Stop'\n" + self._functions() + (
+            "foreach ($s in @('Authentication Fails (governor) (request_id: x)', '401 Unauthorized',"
+            " 'Connection timed out after 30s', 'network unreachable')) {"
+            " Write-Output ($s + ' => ' + (Test-ModelAuthFailure $s)) }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cls.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr[:500])
+        out = proc.stdout
+        self.assertIn("Authentication Fails (governor) (request_id: x) => True", out)
+        self.assertIn("401 Unauthorized => True", out)
+        self.assertIn("Connection timed out after 30s => False", out)
+        self.assertIn("network unreachable => False", out)
+
+
 class TestModuleListMatchesPackage(unittest.TestCase):
     """Список модулей оркестратора, каталог modules и состав пакета — один и тот же набор.
 

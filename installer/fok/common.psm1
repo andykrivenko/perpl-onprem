@@ -445,6 +445,56 @@ function Install-PerplNssmService {
     return @{ created = $true; status = $svc.Status.ToString() }
 }
 
+function Get-PerplNssmDependOn {
+    # Чтение зависимостей службы тем же инструментом, что её создаёт: nssm get
+    # DependOnService. Вывод идёт строками, имена могут быть перечислены через
+    # запятую; пустой ответ — факт «зависимостей нет», а не ошибка. Так читает
+    # зависимости живой узел (tools\collect-stack-services-laptop2.ps1).
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$ServiceName
+    )
+    $out = @()
+    foreach ($line in @(& $NssmPath get $ServiceName DependOnService 2>$null)) {
+        foreach ($part in (([string]$line) -split ',')) {
+            $t = $part.Trim()
+            if ($t) { $out += $t }
+        }
+    }
+    return $out
+}
+
+function Set-PerplServiceDependency {
+    # Зависимость службы — механизм ОС, а не порядок модулей установщика. Проверка
+    # «движок стартует после AgentSecretsKeychain» при установке держит порядок один
+    # раз; после перезагрузки Windows поднимает службы сама, и без записи в SCM
+    # движок стартует раньше хранилища. Инцидент 01.01.2027 на laptop_2: провайдер
+    # ответил 401 Authentication Fails (governor), потому что ключ не дошёл до
+    # движка при старте. Запись идёт nssm set того же nssm, которым службу создаёт
+    # Install-PerplCmdService, поэтому она попадает и на живой узел, где служба уже
+    # есть; существующий список зависимостей не затирается — пишется объединение.
+    # Код возврата записи ничего не доказывает: после записи идёт обратное чтение
+    # nssm get. Совпавшая зависимость не переписывается, поэтому повторный прогон
+    # шага ничего не меняет. Откат не регистрируется намеренно: зависимость —
+    # целевое состояние шага, её снятие вернуло бы гонку старта, а сама служба на
+    # чистой установке снимается откатом Install-PerplCmdService.
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][string]$DependsOn
+    )
+    if ([string]::IsNullOrWhiteSpace($DependsOn)) { throw "зависимость для $ServiceName не названа" }
+    $before = @(Get-PerplNssmDependOn -NssmPath $NssmPath -ServiceName $ServiceName)
+    if ($before -contains $DependsOn) { return @{ state = 'present'; dependencies = $before } }
+    $want = @($before + $DependsOn)
+    $argv = @('set', $ServiceName, 'DependOnService') + $want
+    & $NssmPath @argv | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set DependOnService для $ServiceName вернул $LASTEXITCODE" }
+    $after = @(Get-PerplNssmDependOn -NssmPath $NssmPath -ServiceName $ServiceName)
+    if (-not ($after -contains $DependsOn)) { throw "обратное чтение nssm get DependOnService для $ServiceName не показывает зависимость $DependsOn" }
+    return @{ state = 'written'; dependencies = $after }
+}
+
 function Grant-PerplServiceControl {
     # Даёт учётке права на управление службой: запуск, остановку и управляющий
     # код. Без них Restart-Service от непривилегированной учётки возвращает
@@ -1166,7 +1216,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, `
+    Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress
