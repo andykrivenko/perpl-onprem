@@ -52,7 +52,7 @@ function Get-PerplEngineModelWithoutKeyText {
 
 function Write-PerplJournal {
     param(
-        [Parameter(Mandatory=$true)][ValidateSet('start','ok','skip','fail','rollback','info')][string]$Event,
+        [Parameter(Mandatory=$true)][ValidateSet('start','ok','skip','fail','rollback','info','run_start','run_end')][string]$Event,
         [Parameter(Mandatory=$true)][string]$Step,
         [object]$Data = $null
     )
@@ -64,6 +64,31 @@ function Write-PerplJournal {
     }
     $line = ($rec | ConvertTo-Json -Depth 6 -Compress)
     [System.IO.File]::AppendAllText($script:JournalPath, $line + "`n")
+}
+
+function Test-PerplUnfinishedRun {
+    # Незаконченный прогон: в журнале есть начало прогона (run_start) и нет его
+    # конца (run_end). Такой прогон означает, что процесса установки больше нет —
+    # его убили или оборвали, — а откат сделанного живёт в памяти того процесса.
+    # Отметки нужны потому, что следы шагов хрупки: при потере хвоста журнала
+    # строка start оборванного шага пропадает, и по шагам оборванный прогон не
+    # отличить от законченного. Решение архитектора 01.01.2027: отказ на любом
+    # незаконченном прогоне, в том числе при обрыве между шагами, потому что
+    # откатить сделанное после обрыва нечем в любом случае.
+    # Решает последний прогон, а не любой прежний: после снятия установки и
+    # новой установки старые отметки значения не имеют.
+    if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $false }
+    $unfinished = $false
+    foreach ($line in [System.IO.File]::ReadLines($script:JournalPath)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try {
+            $o = $line | ConvertFrom-Json
+        } catch { continue }
+        $ev = [string]$o.event
+        if ($ev -eq 'run_start') { $unfinished = $true; continue }
+        if ($ev -eq 'run_end') { $unfinished = $false }
+    }
+    return $unfinished
 }
 
 function Get-PerplStepStatus {
@@ -1922,4 +1947,4 @@ Export-ModuleMember -Function `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
-    Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap, ConvertTo-PerplAccountSecretBlob, ConvertFrom-PerplAccountSecretBlob
+    Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap, ConvertTo-PerplAccountSecretBlob, ConvertFrom-PerplAccountSecretBlob, Test-PerplUnfinishedRun
