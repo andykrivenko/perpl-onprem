@@ -25,10 +25,15 @@ New-Item -ItemType Directory -Force -Path $dir|Out-Null
 $f="$dir\as-"+[DateTime]::Now.ToString('yyyyMMdd')+'.dump'
 & "$b\pg_dump.exe" -h 127.0.0.1 -p 5432 -U (V 'POSTGRES_USER') -d (V 'POSTGRES_DB') -Fc -f $f
 $rc=$LASTEXITCODE
+$ek=(V 'ENCRYPTION_KEY')
+$ekFile=$f+'.encryption_key'
+if($ek){ [System.IO.File]::WriteAllText($ekFile, $ek+"`r`n", (New-Object System.Text.ASCIIEncoding)) }
+$ekOk=0; if($ek -and (Test-Path $ekFile)){ $ekOk=1 }
 $toc=(& "$b\pg_restore.exe" -l $f 2>&1|Measure-Object -Line).Lines
 $env:PGPASSWORD=''
 Get-ChildItem $dir -Filter *.dump|Sort-Object LastWriteTime -Descending|Select-Object -Skip $keep|Remove-Item -Force
+Get-ChildItem $dir -Filter *.encryption_key|Where-Object{ $dump=$_.FullName -replace '\.encryption_key$',''; -not (Test-Path $dump) }|Remove-Item -Force
 $sz=0; if(Test-Path $f){ $sz=(Get-Item $f).Length }
-$st='BACKUP_FAIL'; if($rc -eq 0 -and $toc -gt 100){ $st='BACKUP_OK' }
-Add-Content "$d\logs\as-backup.log" ($st+' '+[DateTime]::Now.ToString('s')+' size='+$sz+' toc='+$toc+' keep='+$keep+' src='+$keepSrc)
+$st='BACKUP_FAIL'; if($rc -eq 0 -and $toc -gt 100 -and $ekOk -eq 1){ $st='BACKUP_OK' }
+Add-Content "$d\logs\as-backup.log" ($st+' '+[DateTime]::Now.ToString('s')+' size='+$sz+' toc='+$toc+' keep='+$keep+' src='+$keepSrc+' key='+$ekOk)
 $st

@@ -26,6 +26,7 @@ SCHEMA = os.path.join(ROOT, "state", "params", "schema.json")
 BASELINE = os.path.join(ROOT, "state", "params", "baseline.json")
 DEFAULT_KEEP = 7
 MIN_TOC_LINES = 100
+KEY_SUFFIX = ".encryption_key"
 
 
 def parse_env(text):
@@ -131,6 +132,13 @@ def perpl_db_backup(keep: int = 0):
                                  ("POSTGRES_PASSWORD", password)) if not v]
         log.error("в настройках базы нет обязательных значений: " + ", ".join(missing))
         raise RuntimeError("настройки базы неполные: " + ", ".join(missing))
+    # Ключ шифрования хранилища идёт в копию рядом с дампом: строками базы
+    # зашифрованы секреты, и дамп без ключа нерасшифровывается. Отсутствие ключа
+    # в настройках — именованный отказ, а не копия без него.
+    encryption_key = cfg.get("ENCRYPTION_KEY", "")
+    if not encryption_key:
+        log.error("в настройках базы нет ключа шифрования: ENCRYPTION_KEY")
+        raise RuntimeError("в настройках нет ENCRYPTION_KEY: копия секретов без ключа нерасшифровывается")
     if not os.path.isfile(PG_DUMP):
         log.error("нет pg_dump: " + PG_DUMP)
         raise RuntimeError("pg_dump не найден: " + PG_DUMP)
@@ -153,6 +161,13 @@ def perpl_db_backup(keep: int = 0):
     if size <= 0:
         log.error("копия пустая: " + target)
         raise RuntimeError("копия пустая: " + target)
+    key_target = target + KEY_SUFFIX
+    with open(key_target, "w", encoding="ascii") as f:
+        f.write(encryption_key + "\n")
+    key_size = os.path.getsize(key_target) if os.path.isfile(key_target) else 0
+    if key_size <= 0:
+        log.error("файл ключа копии не записан: " + key_target)
+        raise RuntimeError("файл ключа копии не записан: " + key_target)
 
     toc = 0
     if os.path.isfile(PG_RESTORE):
@@ -183,8 +198,24 @@ def perpl_db_backup(keep: int = 0):
             removed.append(name)
         except OSError as e:
             log.warning("не удалось удалить старую копию " + name + ": " + str(e))
+    removed_keys = []
+    for name in os.listdir(BACKUP_DIR):
+        if not name.endswith(KEY_SUFFIX):
+            continue
+        dump_name = name[:-len(KEY_SUFFIX)]
+        if os.path.isfile(os.path.join(BACKUP_DIR, dump_name)):
+            continue
+        try:
+            os.remove(os.path.join(BACKUP_DIR, name))
+            removed_keys.append(name)
+        except OSError as e:
+            log.warning("не удалось удалить файл ключа без копии " + name + ": " + str(e))
     log.info("копия " + os.path.basename(target) + ": размер " + str(size) + ", строк оглавления "
              + str(toc) + ", хранить " + str(planned_keep) + " (источник " + keep_src + "), удалено "
              + str(len(removed)))
+    log.info("ключ копии рядом с дампом: " + os.path.basename(key_target) + ", размер "
+             + str(key_size) + ", убрано файлов ключей без копий " + str(len(removed_keys)))
     return {"status": "ok", "file": target, "size": size, "toc_lines": toc,
-            "keep": planned_keep, "keep_source": keep_src, "removed": removed}
+            "keep": planned_keep, "keep_source": keep_src, "removed": removed,
+            "encryption_key": key_target, "encryption_key_size": key_size,
+            "removed_keys": removed_keys}

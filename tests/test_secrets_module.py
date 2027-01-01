@@ -469,6 +469,16 @@ def _run_ps(script: str) -> str:
     return (out.stdout or "") + (out.stderr or "")
 
 
+def _func_block(name: str) -> str:
+    """Тело функции модуля целиком: от строки объявления до закрывающей скобки."""
+    lines = SECRETS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    begins = [i for i, ln in enumerate(lines) if ln.startswith("function " + name)]
+    assert len(begins) == 1, f"не найдена функция {name}: {begins}"
+    ends = [i for i, ln in enumerate(lines) if i > begins[0] and ln == "}"]
+    assert ends, f"не найден конец функции {name}"
+    return "\n".join(lines[begins[0]:ends[0] + 1])
+
+
 def _statement(path, anchor: str) -> str:
     text = path.read_text(encoding="utf-8-sig")
     lines = [ln for ln in text.splitlines() if anchor in ln]
@@ -546,3 +556,224 @@ def test_the_same_role_query_with_tuples_only_passes_the_comparison():
     assert "THROW=" not in out, "-A -t вывод отвергнут сравнением роли: " + out[-600:]
     roles = [ln for ln in out.splitlines() if ln.startswith("ROLE=")]
     assert roles and roles[0] == "ROLE=pplx_svc@agentsecrets", out[-600:]
+
+
+# D74. Живой прогон аудитора на стенде PostgreSQL 17.2 с исходниками as-server-src
+# из П60: следом за разбором psql падает manage.py migrate с
+# decouple.UndefinedValueError: SECRET_KEY not found. Вендор читает SECRET_KEY,
+# ALLOWED_HOSTS и ENCRYPTION_KEY без умолчаний (core\settings\base.py строки 25-26
+# и 203), SETTINGS без значения даёт dev, а opaque.py поднимает SidecarError
+# «OPAQUE sidecar is not configured», когда адреса и токена нет. Прогон с полным
+# составом .env дал migrate код 0 и /health 200, поэтому состав закреплён тестами.
+# Состав, принятый аудитором как образец: SECRET_KEY — base64 от 48 байт,
+# ENCRYPTION_KEY — base64url от 32 байт с «=» на конце, ALLOWED_HOSTS —
+# 127.0.0.1 localhost, SETTINGS — prod, адрес OPAQUE — из аргументов службы.
+
+API_ENV_KEYS = ("SETTINGS", "ALLOWED_HOSTS", "SECRET_KEY", "ENCRYPTION_KEY",
+                "OPAQUE_SIDECAR_URL", "OPAQUE_SIDECAR_TOKEN")
+
+STORE_STUBS = """$script:store = @{}
+$result = @{}
+function Read-PerplSecretValue { param([string]$Name) if ($script:store.ContainsKey($Name)) { return $script:store[$Name] } return $null }
+function Write-PerplSecretValue { param([string]$Name, [string]$Value, [switch]$KeepExisting) $script:store[$Name] = $Value; return $true }
+"""
+
+
+def _values_block() -> str:
+    return _block(SECRETS_FILE, "    $apiEnvRequired = @(",
+                  "    $result.api_app_secrets = $appSecrets")
+
+
+def _values_script(prelude: str) -> str:
+    return (STORE_STUBS + prelude + "try {\n" + _values_block() +
+            "\nforeach ($k in $appSecrets.Keys) { 'ACT=' + $k + ':' + $appSecrets[$k].action }\n"
+            "'SK=' + $secretKeyValue\n'EK=' + $encryptionKeyValue\n'URL=' + $opaqueSidecarUrl\n"
+            "'TOK=' + $opaqueSidecarToken\n'SET=' + $apiSettings\n'HOSTS=' + $allowedHosts\n"
+            "} catch { 'THROW=' + $_.Exception.Message }\n")
+
+
+def test_api_values_are_generated_once_in_the_accepted_shape():
+    # Свежий узел: базы нет, .env нет, в хранилище только токен OPAQUE из 3c.
+    # Оба секрета создаются и попадают в хранилище, форма значений та, что
+    # проверена аудитором на стенде.
+    import base64
+    import re
+
+    prelude = ("$script:store['OPAQUE_SIDECAR_TOKEN'] = 'tok-abc123'\n"
+               "$dbPreexisting = $false\n$dbName = 'agentsecrets'\n"
+               "$envFile = '/nonexistent/.env'\n"
+               "$cfg = [pscustomobject]@{ services = @([pscustomobject]@{ name = 'AgentSecretsOpaque'; arguments = '-addr 127.0.0.1:8790' }) }\n")
+    out = _run_ps(_values_script(prelude))
+    assert "THROW=" not in out, out[-800:]
+    actions = dict(ln[4:].split(":", 1) for ln in out.splitlines() if ln.startswith("ACT="))
+    assert actions.get("SECRET_KEY") == "generated", actions
+    assert actions.get("ENCRYPTION_KEY") == "generated", actions
+    assert actions.get("OPAQUE_SIDECAR_TOKEN") == "reused", actions
+    values = dict(ln.split("=", 1) for ln in out.splitlines() if re.match(r"^(SK|EK|URL|TOK|SET|HOSTS)=", ln))
+    secret_key = values["SK"]
+    assert len(base64.b64decode(secret_key)) == 48, secret_key
+    encryption_key = values["EK"]
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}=", encryption_key), encryption_key
+    assert len(base64.urlsafe_b64decode(encryption_key)) == 32, encryption_key
+    assert values["SET"] == "prod", values
+    assert values["HOSTS"] == "127.0.0.1 localhost", values
+    # Адрес модуля входа берётся из аргументов службы, а не зашит в код.
+    assert values["URL"] == "http://127.0.0.1:8790", values
+    assert values["TOK"] == "tok-abc123", values
+
+
+def test_stored_values_are_reused_not_rotated():
+    # Повтор установки: значения уже в хранилище и обязаны остаться теми же.
+    prelude = ("$script:store['SECRET_KEY'] = 'saved-secret-key'\n"
+               "$script:store['ENCRYPTION_KEY'] = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='\n"
+               "$script:store['OPAQUE_SIDECAR_TOKEN'] = 'tok-abc123'\n"
+               "$dbPreexisting = $true\n$dbName = 'agentsecrets'\n"
+               "$envFile = '/nonexistent/.env'\n"
+               "$cfg = [pscustomobject]@{ services = @([pscustomobject]@{ name = 'AgentSecretsOpaque'; arguments = '-addr 127.0.0.1:8790' }) }\n")
+    out = _run_ps(_values_script(prelude))
+    assert "THROW=" not in out, out[-800:]
+    actions = dict(ln[4:].split(":", 1) for ln in out.splitlines() if ln.startswith("ACT="))
+    assert actions.get("SECRET_KEY") == "reused", actions
+    assert actions.get("ENCRYPTION_KEY") == "reused", actions
+    assert "SK=saved-secret-key" in out, out[-400:]
+
+
+def test_missing_encryption_key_over_a_live_database_is_refused():
+    # Ключом зашифрованы секреты в базе: новый ключ сделал бы их нечитаемыми,
+    # поэтому на живой базе отсутствие ключа — именованный отказ, не генерация.
+    prelude = ("$script:store['OPAQUE_SIDECAR_TOKEN'] = 'tok-abc123'\n"
+               "$dbPreexisting = $true\n$dbName = 'agentsecrets'\n"
+               "$envFile = '/nonexistent/.env'\n"
+               "$cfg = [pscustomobject]@{ services = @([pscustomobject]@{ name = 'AgentSecretsOpaque'; arguments = '-addr 127.0.0.1:8790' }) }\n")
+    out = _run_ps(_values_script(prelude))
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, "ключ сгенерирован поверх живой базы: " + out[-800:]
+    assert "ENCRYPTION_KEY" in throws[0] and "unreadable" in throws[0], throws[0]
+
+
+def test_broken_stored_encryption_key_is_refused_by_name():
+    # Значение другой формы упадёт внутри вендора на первом же расшифровании,
+    # поэтому оно отвергается здесь и не подменяется.
+    prelude = ("$script:store['ENCRYPTION_KEY'] = 'not-a-fernet-key'\n"
+               "$script:store['OPAQUE_SIDECAR_TOKEN'] = 'tok-abc123'\n"
+               "$dbPreexisting = $false\n$dbName = 'agentsecrets'\n"
+               "$envFile = '/nonexistent/.env'\n"
+               "$cfg = [pscustomobject]@{ services = @([pscustomobject]@{ name = 'AgentSecretsOpaque'; arguments = '-addr 127.0.0.1:8790' }) }\n")
+    out = _run_ps(_values_script(prelude))
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, "битый ключ принят: " + out[-800:]
+    assert "Fernet" in throws[0], throws[0]
+
+
+def test_existing_env_without_the_new_values_is_refused_by_name():
+    # Существующий .env без имён — именованный отказ: файл работающего узла не
+    # переписывается молча, а отсутствующие имена называются поимённо.
+    import tempfile
+
+    required = _statement(SECRETS_FILE, "    $apiEnvRequired = @(")
+    block = _block(SECRETS_FILE, "        $envMissing = @($apiEnvRequired",
+                   "The file was left untouched")
+    helper = ("function Get-PerplApiDatabaseSetting { param([string]$Path, [string]$Key)\n"
+              "  if (-not (Test-Path -LiteralPath $Path)) { return $null }\n"
+              "  foreach ($line in (Get-Content -LiteralPath $Path)) {\n"
+              "    if ($line -match ('^\\s*' + [regex]::Escape($Key) + '\\s*=\\s*(.*)$')) { $v = $Matches[1].Trim(); if ($v.Length -eq 0) { return $null }; return $v }\n"
+              "  }\n  return $null }\n")
+    with tempfile.TemporaryDirectory() as td:
+        env = Path(td) / ".env"
+        env.write_text("POSTGRES_HOST=127.0.0.1\nPOSTGRES_USER=pplx_svc\n", encoding="ascii")
+        script = (helper + required + "\n$envFile = " + _ps_string(str(env)) + "\n" +
+                  "try {\n" + block + "\n'OK=no-throw'\n} catch { 'THROW=' + $_.Exception.Message }\n")
+        out = _run_ps(script)
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, "существующий .env без значений принят молча: " + out[-800:]
+    for key in API_ENV_KEYS:
+        assert key in throws[0], f"{key} не назван в отказе: {throws[0]}"
+
+
+def test_written_env_carries_every_value_and_migrate_receives_them():
+    # Значения попадают и в файл, который читает служба, и в окружение migrate:
+    # команда миграций обязана видеть то же, что увидит Api.
+    write = _block(SECRETS_FILE, "        $envText = 'POSTGRES_HOST=127.0.0.1'",
+                   "OPAQUE_SIDECAR_TOKEN=' + $opaqueSidecarToken")
+    for key in API_ENV_KEYS:
+        assert "'" + key + "=" in write, f"{key} не пишется в .env: {write}"
+    migrate = _block(SECRETS_FILE, "    $migrateEnv = @{", "    }")
+    for key in API_ENV_KEYS:
+        assert "'" + key + "'" in migrate, f"{key} не передан в окружение migrate: {migrate}"
+
+
+def test_readiness_gate_wants_health_and_the_login_module():
+    # /health само по себе не доказательство: связь Api с модулем входа
+    # проверяется живым обращением к возможностям входа.
+    gate = _block(SECRETS_FILE, "            if ($probe.health -ne 200) {",
+                  "            $ready[$n] = ('schema '")
+    cases = (
+        ("@{ health = 500; opaque = $false; health_url = 'u1'; capabilities_url = 'u2' }", "instead of 200"),
+        ("@{ health = 200; opaque = $false; health_url = 'u1'; capabilities_url = 'u2' }", "does not report opaque true"),
+        ("@{ health = 200; opaque = $true; health_url = 'u1'; capabilities_url = 'u2' }", None),
+    )
+    for probe, expected in cases:
+        script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}\n$probe = " + probe +
+                  "\ntry {\n" + gate + "\n'OK=' + $ready[$n]\n} catch { 'THROW=' + $_.Exception.Message }\n")
+        out = _run_ps(script)
+        if expected is None:
+            assert "THROW=" not in out, out[-600:]
+            assert "OK=schema 1 tables, health 200, opaque ready" in out, out[-600:]
+        else:
+            throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+            assert len(throws) == 1, f"ворота приняли {probe}: " + out[-600:]
+            assert expected in throws[0], throws[0]
+
+
+def _http_server(body: str, status: int):
+    """Локальный сервис на свободном порту: любой GET получает код и тело."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - имя задано базовым классом
+            payload = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, server.server_address[1]
+
+
+def test_http_probe_returns_the_status_and_the_body():
+    # Проверка ворот идёт через настоящий HTTP, поэтому помощник проверен живым
+    # сервисом: код ответа и тело читаются, отказ связи даёт ноль.
+    probe = _func_block("Invoke-PerplHttpProbe")
+    server, port = _http_server('{"data": {"opaque": true}}', 200)
+    try:
+        out = _run_ps(probe + f"\n$r = Invoke-PerplHttpProbe -Uri 'http://127.0.0.1:{port}/health' -TimeoutSec 5\n"
+                              "'STATUS=' + $r.status + ' BODY=' + $r.body\n")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "STATUS=200" in out, out[-600:]
+    assert '"opaque": true' in out, out[-600:]
+
+
+def test_readiness_wait_times_out_instead_of_hanging():
+    # Служба молчит: ожидание заканчивается по сроку и говорит «не готово»,
+    # а не висит до таймаута задачи.
+    import socket
+
+    wait = _func_block("Wait-PerplApiReady")
+    probe = _func_block("Invoke-PerplHttpProbe")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    out = _run_ps(probe + "\n" + wait + f"\n$r = Wait-PerplApiReady -Port {port} -TimeoutSec 1\n"
+                                  "'HEALTH=' + $r.health + ' OPAQUE=' + $r.opaque\n")
+    assert "HEALTH=0 OPAQUE=False" in out, out[-600:]

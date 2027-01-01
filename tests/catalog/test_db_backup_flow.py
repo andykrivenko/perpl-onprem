@@ -106,3 +106,75 @@ def test_incomplete_env_file_stops_the_flow(backup, call_flow):
         f.write("POSTGRES_USER=as_user\nPOSTGRES_DB=agentsecrets\n")
     with pytest.raises(RuntimeError, match="POSTGRES_PASSWORD"):
         call_flow(backup.perpl_db_backup)
+
+
+# D74. Ключ шифрования хранилища нельзя терять: им зашифрованы строки секретов в
+# базе, и без ключа дамп нерасшифровывается. Поэтому рядом с каждой копией
+# ложится тот же ключ из настроек узла, а его отсутствие — именованный отказ.
+
+
+def _write_env(backup, text):
+    import os
+
+    os.makedirs(os.path.dirname(backup.ENV_FILE), exist_ok=True)
+    with open(backup.ENV_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _fake_dump(backup, monkeypatch, tmp_path):
+    """pg_dump, который создаёт файл копии: настоящая база тесту не нужна."""
+    dump = tmp_path / "pg_dump.exe"
+    dump.write_text("", encoding="ascii")
+
+    def fake_run(cmd, password, timeout=3600):
+        if cmd[0] == str(dump):
+            with open(cmd[-1], "w", encoding="ascii") as f:
+                f.write("dump")
+            return 0, "", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(backup, "PG_DUMP", str(dump))
+    monkeypatch.setattr(backup, "_run", fake_run)
+
+
+def test_backup_writes_the_encryption_key_next_to_the_dump(backup, call_flow, monkeypatch, tmp_path):
+    _write_env(backup, "POSTGRES_USER=as_user\nPOSTGRES_DB=agentsecrets\n"
+                       "POSTGRES_PASSWORD=s3cret\nENCRYPTION_KEY=ek-for-test\n")
+    _fake_dump(backup, monkeypatch, tmp_path)
+    result = call_flow(backup.perpl_db_backup)
+    key_file = result["file"] + ".encryption_key"
+    assert result["encryption_key"] == key_file
+    with open(key_file, "r", encoding="ascii") as f:
+        assert f.read().strip() == "ek-for-test"
+
+
+def test_backup_refuses_without_the_encryption_key(backup, call_flow, monkeypatch, tmp_path):
+    _write_env(backup, "POSTGRES_USER=as_user\nPOSTGRES_DB=agentsecrets\nPOSTGRES_PASSWORD=s3cret\n")
+    _fake_dump(backup, monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError, match="ENCRYPTION_KEY"):
+        call_flow(backup.perpl_db_backup)
+
+
+def test_pruning_removes_key_files_whose_dump_is_gone(backup, call_flow, monkeypatch, tmp_path):
+    import os
+
+    _write_env(backup, "POSTGRES_USER=as_user\nPOSTGRES_DB=agentsecrets\n"
+                       "POSTGRES_PASSWORD=s3cret\nENCRYPTION_KEY=ek-for-test\n")
+    _fake_dump(backup, monkeypatch, tmp_path)
+    os.makedirs(backup.BACKUP_DIR, exist_ok=True)
+    orphan = os.path.join(backup.BACKUP_DIR, "as-20261220.dump.encryption_key")
+    with open(orphan, "w", encoding="ascii") as f:
+        f.write("ek-for-test\n")
+    result = call_flow(backup.perpl_db_backup)
+    assert not os.path.isfile(orphan), "файл ключа без своей копии остался"
+    assert "as-20261220.dump.encryption_key" in result["removed_keys"]
+
+
+def test_node_backup_script_writes_the_key_next_to_the_dump(repo_root):
+    # Тот же ключ кладёт рядом с копией задача узла laptop_2 (tools/as_backup.ps1):
+    # копия без ключа нерасшифровывается, поэтому отсутствие ключа — BACKUP_FAIL.
+    text = (repo_root / "tools" / "as_backup.ps1").read_text(encoding="utf-8-sig")
+    assert "$ek=(V 'ENCRYPTION_KEY')" in text
+    assert "$f+'.encryption_key'" in text
+    assert "-and $ekOk -eq 1" in text
+    assert "*.encryption_key" in text
