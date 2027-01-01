@@ -32,7 +32,10 @@ function Set-PerplBatchLogonRight {
 }
 
 Invoke-PerplStep -Name 'accounts' -Body {
-    $accounts = @('perpl_eng', 'perpl_svc', 'pplx_svc')
+    # Список служебных учёток берётся из общего места в common.psm1: там же лежат
+    # имена их секретов в хранилище узла. Свой список здесь разошёлся бы с шагом 07
+    # и с приёмкой молча (дефект D57).
+    $accounts = @((Get-PerplAccountSecretMap).Keys)
     $result = @{}
     foreach ($name in $accounts) {
         $exists = [bool](Get-LocalUser -Name $name -ErrorAction SilentlyContinue)
@@ -41,6 +44,11 @@ Invoke-PerplStep -Name 'accounts' -Body {
         [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
         $password = [Convert]::ToBase64String($bytes)
         $sec = ConvertTo-SecureString $password -AsPlainText -Force
+        # Пароль записывается до смены учётной записи: память, затем хранилище
+        # узла, и только потом смена (дефект D57, вторичный аудит). Обрыв сразу
+        # после смены пароля иначе терял бы его навсегда — на узле он уже новый,
+        # а узнать его неоткуда. Единственный писатель — Set-PerplAccountPassword.
+        Set-PerplAccountPassword -Name $name -Password $password
         if ($exists) {
             Set-LocalUser -Name $name -Password $sec
             $result[$name] = 'reset-password'
@@ -58,9 +66,6 @@ Invoke-PerplStep -Name 'accounts' -Body {
             # затем профиль, затем учётка — пока SID ещё сопоставляется.
             Register-PerplRollback -Undo { param($a) Remove-PerplInstalledAccount -Name $a } -UndoArgs @($name)
         }
-        # Единственный реестр паролей — в common.psm1: пишем через его функцию,
-        # иначе шаги 06/07 читают другую переменную и пароль теряется.
-        Set-PerplAccountPassword -Name $name -Password $password
         # read-back
         $u = Get-LocalUser -Name $name -ErrorAction SilentlyContinue
         if (-not $u) { throw "учётка $name не найдена после создания (read-back)" }

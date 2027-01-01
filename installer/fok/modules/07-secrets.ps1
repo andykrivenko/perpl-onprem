@@ -218,25 +218,30 @@ Invoke-PerplStep -Name 'secrets' -Body {
 
     # 2) Service account passwords from step 01. Step 01 resets them on every
     # run, so the store is updated unconditionally to stay in sync.
-    $accountSecrets = @{
-        'perpl_eng' = 'PERPL_ENG_PASSWORD'
-        'perpl_svc' = 'PERPL_SVC_PASSWORD'
-        'pplx_svc'  = 'PPLX_SVC_PASSWORD'
-    }
+    # The account list and its secret names have one source in common.psm1: step
+    # 01 creates these accounts, the password of each goes to the node store at
+    # creation, and this step transfers them. A list of its own here would drift
+    # from both and fail silently (defect D57).
+    $accountSecrets = Get-PerplAccountSecretMap
     $storedAccounts = @()
-    foreach ($acct in $accountSecrets.Keys) {
+    foreach ($acct in @($accountSecrets.Keys)) {
         # Read-only access to the single registry of common.psm1: this step
         # transfers passwords that step 01 created, it never rotates them.
         $pw = Get-PerplKnownAccountPassword -Name $acct
-        if ($pw) {
-            Write-PerplSecretValue -Name $accountSecrets[$acct] -Value $pw | Out-Null
-            $storedAccounts += $acct
+        # A silent skip is forbidden (defect D57): a password this step does not
+        # know is the one acceptance 8.2 looks for in the store, and its absence
+        # turns acceptance red with no visible cause. The step names the account
+        # and stops instead of leaving the store short.
+        if (-not $pw) {
+            throw ('account password unknown: ' + $acct + ', no password in this run memory and none in the node store (' + $accountSecrets[$acct] + '). Step 07 cannot put it into the store, and acceptance 8.2 reads it from there. The install stops here instead of leaving acceptance without a password.')
         }
+        Write-PerplSecretValue -Name $accountSecrets[$acct] -Value $pw | Out-Null
+        $storedAccounts += $acct
     }
     $result.account_secrets = $storedAccounts
 
     # 3) Presence report: names and lengths only, never values.
-    $names = @($authName, $clientAuthName, 'PERPL_ENG_PASSWORD', 'PERPL_SVC_PASSWORD', 'PPLX_SVC_PASSWORD')
+    $names = @($authName, $clientAuthName) + @($accountSecrets.Values)
     $present = @()
     foreach ($n in $names) {
         $v = Read-PerplSecretValue -Name $n
