@@ -70,6 +70,14 @@ Invoke-PerplStep -Name 'limit' -Body {
     if (-not (Test-Path -LiteralPath $nodeExe)) {
         throw "node is absent: $nodeExe. Module 03 provisions it; this is a step order fault, not a reason to skip."
     }
+    # Identity of the runtime: the same pair of size and sha256 that module 03
+    # proved right after unpacking. The service is created on this file, so a
+    # replaced or truncated node.exe is refused here by name instead of dying
+    # later as an unexplained service start failure.
+    $nodeItem = Get-Item -LiteralPath $nodeExe
+    if ($nodeItem.Length -ne $nodeEntry.size_bytes -or (Get-PerplFileHash -Path $nodeExe) -ne $nodeEntry.sha256.ToUpper()) {
+        throw "node.exe does not match the manifest: size or sha256 ($nodeExe)"
+    }
     $result.node = $nodeExe
 
     # 3) Start order: the limiter forwards to the bridge, so the bridge has to be

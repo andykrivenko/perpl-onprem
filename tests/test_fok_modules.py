@@ -3360,6 +3360,110 @@ class TestEngineModelKeyAndLiveness(unittest.TestCase):
         self.assertNotIn("DEEPSEEK_API_KEY", json.dumps(svc.get("environment", {})))
 
 
+class TestLimitStepVerifiesNodeIdentity(unittest.TestCase):
+    """Поручение архитектора 01.01.2027, пункт бэклога 1: шаг ограничителя берёт
+    node.exe по полному пути, но личность бинарника не сверял. Подменённый или
+    обрезанный node.exe доходил до создания службы, и отказ выглядел падением
+    node, а не подменой файла. 04-nssm и 05-ngrok сверяют пару size_bytes +
+    sha256 с манифестом; шаг ограничителя обязан делать то же самое.
+    """
+
+    SLICE_START = "$nodeEntry = $m.manifest.entries.node"
+    SLICE_END = "$result.node = $nodeExe"
+    DIST = "node-v22.24.0-win-x64"
+
+    def slice_text(self) -> str:
+        t = module_text("09-limit.ps1")
+        start = t.index(self.SLICE_START)
+        end = t.index(self.SLICE_END) + len(self.SLICE_END)
+        return t[start:end]
+
+    def test_the_step_compares_size_and_sha_with_the_manifest(self):
+        s = self.slice_text()
+        self.assertIn("Get-PerplFileHash -Path $nodeExe", s,
+                      "шаг не считает отпечаток установленного node.exe")
+        self.assertIn("$nodeEntry.size_bytes", s, "нет сверки размера с манифестом")
+        self.assertIn("$nodeEntry.sha256.ToUpper()", s, "нет сверки sha256 с манифестом")
+
+    def test_the_refusal_names_the_replaced_binary(self):
+        s = self.slice_text()
+        self.assertIn("node.exe does not match the manifest", s,
+                      "отказ не называет подмену бинарника")
+        self.assertIn("$nodeExe", s.split("node.exe does not match the manifest", 1)[1],
+                      "отказ не называет путь к несовпавшему файлу")
+
+    def test_the_comparison_stands_before_the_runtime_is_reported(self):
+        t = module_text("09-limit.ps1")
+        absent = t.index("node is absent: $nodeExe")
+        check = t.index("Get-PerplFileHash -Path $nodeExe")
+        report = t.index("$result.node = $nodeExe")
+        self.assertLess(absent, check, "сверка стоит раньше проверки наличия файла")
+        self.assertLess(check, report,
+                        "шаг сообщает о node.exe до сверки личности: подмена прошла бы")
+
+    def live_slice(self, payload: bytes, entry: dict) -> str:
+        """Живой прогон среза шага на подставном корне: подменённый node.exe."""
+        import json as jsonlib
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if not pwsh:
+            self.skipTest("pwsh не найден")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            (root / "releases" / "node" / self.DIST).mkdir(parents=True)
+            (root / "releases" / "node" / self.DIST / "node.exe").write_bytes(payload)
+            script = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "Import-Module " + _ps_literal(str(ROOT / "installer" / "fok" / "common.psm1")) + " -Force\n"
+                "$root = " + _ps_literal(str(root)) + "\n"
+                "$m = " + _ps_literal(jsonlib.dumps({"manifest": {"entries": {"node": entry}}})) + " | ConvertFrom-Json\n"
+                "$result = @{}\n"
+                "try {\n"
+                + self.slice_text() + "\n"
+                "'NODE=' + $result.node\n"
+                "} catch { 'THROW=' + $_.Exception.Message }\n"
+            )
+            path = Path(td) / "run.ps1"
+            path.write_text(script, encoding="utf-8")
+            out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                                 capture_output=True, text=True, timeout=180)
+        return out.stdout or ""
+
+    def test_live_replaced_node_is_refused(self):
+        payload = b"substituted node\n"
+        entry = {
+            "version": "22.24.0",
+            "dist": self.DIST,
+            "size_bytes": 87428936,
+            "sha256": "F691BE7900000000000000000000000000000000000000000000000000000000",
+        }
+        text = self.live_slice(payload, entry)
+        throws = [ln for ln in text.splitlines() if ln.startswith("THROW=")]
+        self.assertEqual(len(throws), 1, "подменённый node.exe не отказал: " + text[-600:])
+        self.assertIn("node.exe does not match the manifest", throws[0],
+                      "отказ не называет подмену бинарника: " + throws[0])
+        self.assertIn("node.exe", throws[0], "отказ не называет файл: " + throws[0])
+        self.assertNotIn("NODE=", text, "шаг сообщил о node.exe, не сверив личность: " + text[-600:])
+
+    def test_live_matching_node_passes(self):
+        import hashlib
+
+        payload = b"node payload\n"
+        entry = {
+            "version": "22.24.0",
+            "dist": self.DIST,
+            "size_bytes": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest().upper(),
+        }
+        text = self.live_slice(payload, entry)
+        self.assertNotIn("THROW=", text, "совпавший node.exe отвергнут: " + text[-600:])
+        nodes = [ln for ln in text.splitlines() if ln.startswith("NODE=")]
+        self.assertEqual(len(nodes), 1, "шаг не вернул путь node.exe: " + text[-600:])
+        self.assertTrue(nodes[0].endswith("node.exe"), nodes[0])
+
+
 class TestLimiterStep(unittest.TestCase):
     """Задача И: ограничитель perpl-limit в составе пакета FOK.
 
