@@ -318,6 +318,12 @@ foreach ($mod in $modules) {
             throw "модуль $mod упал: $($_.Exception.Message)"
         }
         if ((Get-PerplPendingRollbackCount) -gt 0) { Invoke-PerplRollbackAll }
+        # Ошибки отката обязаны дойти до оператора, а не остаться в журнале:
+        # иначе упавший откат выглядит как успешный (D43, живое следствие на FOK —
+        # журнал result=ok по всем шагам при .err 12314 байт).
+        if ((Get-PerplRollbackFailureCount) -gt 0) {
+            Write-Host ('Откат неполный: ' + (Get-PerplRollbackFailureCount) + ' откатов завершились ошибкой. Журнал: ' + $JournalDir)
+        }
         $script:PerplFailCode = 1
         throw "модуль $mod упал: $($_.Exception.Message)"
     }

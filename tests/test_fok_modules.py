@@ -5997,3 +5997,344 @@ class TestProfilePathLive(unittest.TestCase):
     def test_explicit_sid_without_a_record_resolves_to_empty(self):
         out = self._run("Get-PerplProfilePath -Sid 'S-1-5-21-1111111111-2222222222-3333333333-4444'")
         self.assertIn("RESULT=[]", out, "записи для SID нет, а функция вернула путь: " + out)
+
+
+class TestSecretsLockComesFromThePackage(unittest.TestCase):
+    r"""D42: шаг 07 читал замок требований из КОРНЯ установки.
+
+    Живое следствие (окно 8r6, узел FOK): bootstrap вышел с кодом 1 в 16:56:14
+    на шаге 07-secrets со строкой «hashed requirements lock is absent:
+    C:\Perpl_onprem\requirements\agentsecrets.txt». В корень requirements
+    копирует 12-catalog, а он стоит в порядке установки ПОСЛЕ 07, поэтому на
+    чистом узле шаг 07 падал всегда. Правка: 07 читает файл из каталога пакета
+    (PERPL_INSTALLER_DIR\requirements\agentsecrets.txt) с той же сверкой размера
+    и sha256; порядок модулей не меняется.
+    """
+
+    def test_lock_is_read_from_the_package_not_from_the_install_root(self):
+        t = module_text("07-secrets.ps1")
+        self.assertNotIn("Join-Path $root 'requirements\\agentsecrets.txt'", t,
+                         "07 снова читает замок требований из корня установки: "
+                         "в корень его копирует 12-catalog, а он идёт после 07")
+        self.assertIn("$env:PERPL_INSTALLER_DIR", t,
+                      "07 не берёт каталог пакета для замка требований")
+        self.assertIn("'requirements\\agentsecrets.txt'", t,
+                      "07 не собирает путь к замку требований")
+
+    def test_the_lock_checks_survive_the_move(self):
+        t = module_text("07-secrets.ps1")
+        for needle in (
+            "hashed requirements lock is absent",
+            "pin lines without hashes",
+            "--hash=sha256 lines",
+            "--require-hashes",
+        ):
+            self.assertIn(needle, t, "проверка замка потерялась при переносе чтения: " + needle)
+        lines = [line for line in t.splitlines() if "'requirements\\agentsecrets.txt'" in line]
+        self.assertTrue(lines, "путь к замку требований в 07 не собирается")
+        for line in lines:
+            self.assertIn("$env:PERPL_INSTALLER_DIR", line,
+                          "путь к замку требований собран не из каталога пакета: " + line)
+
+    def test_the_missing_lock_message_names_the_package(self):
+        t = module_text("07-secrets.ps1")
+        lock = t.index("hashed requirements lock is absent")
+        window = t[lock:lock + 600]
+        self.assertIn("package", window,
+                      "сообщение об отсутствии замка не говорит, что файл идёт из пакета")
+
+
+class TestModuleReadOrder(unittest.TestCase):
+    r"""Аудит порядка чтения (шаг 2 задания D42/D43): файл из корня установки
+    либо создан предыдущим шагом, либо читается из пакета.
+
+    Таблица READ_ORDER — машинный список «читаемый файл → кто его создаёт» по
+    модулям 07-13, 90-91. Значения:
+      PACKAGE — файл приходит из каталога пакета: его кладёт 12-catalog, поэтому
+                читать его можно только на 12-catalog и позже;
+      имя модуля — файл создаёт этот модуль, он обязан идти раньше читателя;
+      'self' — модуль сам создаёт файл до чтения (каталоги state, logs, bin и
+               собственные артефакты шага); это утверждение проверено чтением
+               кода при аудите, машинной проверки создания тут нет.
+    Покрытие таблицы проверяется тестом: новый литерал чтения из корня без
+    записи в таблице краснит набор, а не проходит молча.
+    """
+
+    PACKAGE = "PACKAGE"
+    ORDER = [
+        "00-inventory.ps1", "01-accounts.ps1", "02-python.ps1", "03-node.ps1",
+        "04-nssm.ps1", "05-ngrok.ps1", "06-agentsecrets.ps1", "07-secrets.ps1",
+        "12-catalog.ps1", "08-prefect.ps1", "09-engine.ps1", "09-bridge.ps1",
+        "09-limit.ps1", "10-watchdogs.ps1", "11-tunnel.ps1", "13-profile.ps1",
+        "90-acceptance.ps1", "91-acceptance-82.ps1",
+    ]
+    READ_ORDER = {
+        "07-secrets.ps1": {
+            r"bin": "self",
+            r"bin\opaque-sidecar.exe": "06-agentsecrets.ps1",
+            r"releases\as-server-src\agentsecrets-server-main": "06-agentsecrets.ps1",
+            r"releases\as-venv": "self",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"releases\pgsql\bin\psql.exe": "06-agentsecrets.ps1",
+            r"releases\python\python.exe": "02-python.ps1",
+            r"state\secrets": "self",
+        },
+        "12-catalog.ps1": {
+            r"catalog": "PACKAGE",
+            r"config": "PACKAGE",
+            r"config\opencode.jsonc": "PACKAGE",
+        },
+        "08-prefect.ps1": {
+            r"bin\prefect-vault.cmd": "self",
+            r"logs": "self",
+            r"prefect.yaml": "PACKAGE",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"releases\prefect-venv\Scripts\python.exe": "self",
+            r"releases\python\python.exe": "02-python.ps1",
+            r"state\prefect-home": "self",
+            r"tools\prefect-db-schema.py": "PACKAGE",
+            r"tools\prefect-deployments.py": "PACKAGE",
+        },
+        "09-engine.ps1": {
+            r"bin\start-opencode.cmd": "self",
+            r"logs": "self",
+            r"releases\agentsecrets-cli": "self",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"releases\opencode\opencode.exe": "self",
+            r"state\backup": "self",
+        },
+        "09-bridge.ps1": {
+            r"bin\start-mcp-bridge.cmd": "self",
+            r"logs": "self",
+            r"releases\mcp-proxy-venv": "self",
+            r"releases\mcp-proxy-venv\Scripts\mcp-proxy.exe": "self",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"releases\opencode-mcp": "self",
+            r"releases\opencode-mcp\node_modules\opencode-mcp\dist\index.js": "self",
+            r"releases\python\python.exe": "02-python.ps1",
+            r"state\backup": "self",
+        },
+        "09-limit.ps1": {
+            r"config\limit-params.example.json": "PACKAGE",
+            r"config\limit-policy.example.json": "PACKAGE",
+            r"config\limiter-watchdog-manifest.example.json": "PACKAGE",
+            r"logs": "self",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"state": "self",
+            r"tools\mcp-limit.js": "PACKAGE",
+        },
+        "10-watchdogs.ps1": {
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"tools": "PACKAGE",
+            r"tools\watchdog-fok.ps1": "PACKAGE",
+        },
+        "11-tunnel.ps1": {
+            r"config": "PACKAGE",
+            r"config\ngrok-policy.yml": "self",
+            r"logs\ngrok-bridge.log": "self",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"state\ops\fok-ngrok-endpoint.txt": "self",
+            r"state\ops\fok-public-endpoint.txt": "self",
+            r"tools": "PACKAGE",
+            r"tools\ngrok-bridge-policy.yml.template": "PACKAGE",
+            r"tools\start-ngrok-bridge-fok.ps1": "PACKAGE",
+            r"tools\start-ngrok-fok.ps1": "PACKAGE",
+        },
+        "13-profile.ps1": {
+            r"logs": "self",
+            r"releases": "06-agentsecrets.ps1",
+            r"state": "07-secrets.ps1",
+            r"state\perpl-profil-uzla.json": "self",
+            r"state\pgsql-data": "06-agentsecrets.ps1",
+            r"state\secrets": "07-secrets.ps1",
+        },
+        "90-acceptance.ps1": {
+            r"catalog": "PACKAGE",
+            r"ngrok\ngrok.exe": "05-ngrok.ps1",
+            r"releases\nssm\nssm.exe": "04-nssm.ps1",
+            r"releases\python\python.exe": "02-python.ps1",
+            r"state\ops\fok-ngrok-endpoint.txt": "11-tunnel.ps1",
+            r"tools": "PACKAGE",
+            r"tools\watchdog-fok.ps1": "PACKAGE",
+        },
+        "91-acceptance-82.ps1": {
+            r"prefect.yaml": "PACKAGE",
+            r"releases\as-server-src\agentsecrets-server-main": "06-agentsecrets.ps1",
+            r"releases\pgsql\bin\psql.exe": "06-agentsecrets.ps1",
+            r"state": "self",
+            r"state\ops": "self",
+            r"state\prefect-home": "08-prefect.ps1",
+            r"tools\prefect-deployments.py": "PACKAGE",
+        },
+    }
+
+    READ_PATTERN = re.compile(r"Join-Path\s+\(?(\$root|\$script:Root)\)?\s+'([^']+)'")
+
+    def reads(self, name: str) -> set[str]:
+        return {literal for _root, literal in self.READ_PATTERN.findall(module_text(name))}
+
+    def test_the_order_table_matches_the_installer(self):
+        t = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig")
+        found = [m + ".ps1" for m in re.findall(r"'modules\\([0-9A-Za-z\-]+)\.ps1'", t)]
+        self.assertEqual(found, self.ORDER,
+                         "порядок модулей в установщике разошёлся с таблицей порядка чтения")
+
+    def test_every_read_from_the_root_is_registered(self):
+        for name in self.READ_ORDER:
+            with self.subTest(module=name):
+                self.assertEqual(self.reads(name), set(self.READ_ORDER[name]),
+                                 "набор литералов чтения из корня разошёлся с таблицей аудита: " + name)
+
+    def test_package_trees_are_read_only_after_the_catalog_step(self):
+        catalog = self.ORDER.index("12-catalog.ps1")
+        for name, table in self.READ_ORDER.items():
+            position = self.ORDER.index(name)
+            for literal, creator in table.items():
+                if creator != self.PACKAGE:
+                    continue
+                with self.subTest(module=name, literal=literal):
+                    self.assertGreaterEqual(
+                        position, catalog,
+                        "модуль читает из корня файл пакета до шага 12-catalog: "
+                        + name + " -> " + literal,
+                    )
+
+    def test_the_creator_runs_before_the_reader(self):
+        for name, table in self.READ_ORDER.items():
+            reader = self.ORDER.index(name)
+            for literal, creator in table.items():
+                if creator in (self.PACKAGE, "self"):
+                    continue
+                with self.subTest(module=name, literal=literal):
+                    self.assertIn(creator, self.ORDER, "создатель вне порядка модулей: " + creator)
+                    self.assertLess(
+                        self.ORDER.index(creator), reader,
+                        "модуль читает файл раньше, чем его создаёт " + creator + ": "
+                        + name + " -> " + literal,
+                    )
+
+
+class TestRollbackStopsServiceBeforeRemoval(unittest.TestCase):
+    r"""D43: откат удалял службу, не останавливая её.
+
+    Живые следствия на FOK: после «успешного» отката AgentSecretsKeychain
+    осталась работать (nssm 2180, keychain-auth 9324), файлы были заняты и не
+    удалились, Postgres дважды аварийно завершился во время отката. Причина:
+    common.psm1 Register-PerplRollback для nssm remove и 06-agentsecrets.ps1 для
+    pg_ctl unregister снимали регистрацию, не останавливая процесс.
+    """
+
+    def test_common_has_a_stop_helper_for_removal(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Stop-PerplServiceForRemoval {", t,
+                      "в common.psm1 нет помощника остановки службы перед удалением")
+        body = t[t.index("function Stop-PerplServiceForRemoval {"):]
+        body = body[:body.index("function ", 10)]
+        self.assertIn("Stopped", body, "помощник не ждёт статус Stopped")
+        self.assertIn("TimeoutSec", body, "у помощника нет таймаута")
+        self.assertIn("taskkill", body, "по таймауту нет принудительного снятия процесса")
+        self.assertIn("Write-PerplJournal", body, "принудительное снятие не пишется в журнал")
+        self.assertIn("forced-stop", body, "журнал не различает принудительную остановку")
+        exports = t.split("Export-ModuleMember -Function")[1]
+        self.assertIn("Stop-PerplServiceForRemoval", exports,
+                      "помощник не экспортирован из модуля")
+
+    def test_the_nssm_undo_stops_the_service_and_checks_the_exit_code(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        lines = [line for line in t.splitlines() if "& $np remove $sn confirm" in line]
+        self.assertTrue(lines, "в common.psm1 нет отката nssm remove")
+        for line in lines:
+            self.assertIn("Stop-PerplServiceForRemoval", line,
+                          "откат nssm remove снимает службу без остановки: " + line)
+            self.assertIn("$LASTEXITCODE", line,
+                          "откат nssm remove не проверяет код возврата: " + line)
+            self.assertLess(line.index("Stop-PerplServiceForRemoval"),
+                            line.index("& $np remove"),
+                            "остановка стоит после удаления службы: " + line)
+
+    def test_the_pg_ctl_undo_stops_the_service_and_checks_the_exit_code(self):
+        t = module_text("06-agentsecrets.ps1")
+        lines = [line for line in t.splitlines() if "unregister -N" in line]
+        self.assertTrue(lines, "в 06-agentsecrets.ps1 нет отката pg_ctl unregister")
+        for line in lines:
+            self.assertIn("Stop-PerplServiceForRemoval", line,
+                          "откат pg_ctl unregister снимает службу без остановки: " + line)
+            self.assertIn("$LASTEXITCODE", line,
+                          "откат pg_ctl unregister не проверяет код возврата: " + line)
+            self.assertLess(line.index("Stop-PerplServiceForRemoval"),
+                            line.index("unregister -N"),
+                            "остановка стоит после снятия регистрации: " + line)
+
+
+class TestRollbackErrorsAreNotReportedAsSuccess(unittest.TestCase):
+    r"""D43: журнал отката писал result=ok по всем шагам при фактических ошибках.
+
+    Живое следствие: файл .err 12314 байт при «успешном» откате. Причина: код
+    отката ловил только исключения, а ненулевой код возврата nssm/pg_ctl
+    исключения не даёт; итог отката нигде не считался.
+    """
+
+    HARNESS = r"""param([string]$Module)
+$text = [IO.File]::ReadAllText($Module)
+$start = $text.IndexOf('function Register-PerplRollback {')
+$end = $text.IndexOf('function Invoke-PerplStep {')
+if ($start -lt 0 -or $end -le $start) { Write-Host 'SEGMENT=MISSING'; exit 2 }
+$script:RollbackStack = @()
+$script:RollbackFailures = 0
+$global:Journal = New-Object System.Collections.ArrayList
+function global:Write-PerplJournal { param($Event, $Step, $Data) $null = $global:Journal.Add([string]$Step + ':' + [string]$Data.result) }
+. ([scriptblock]::Create($text.Substring($start, $end - $start)))
+Register-PerplRollback -Undo { param($x) throw 'undo broke on purpose' } -UndoArgs @('a')
+Register-PerplRollback -Undo { param($x) 'fine' } -UndoArgs @('b')
+$ret = Invoke-PerplRollbackAll
+Write-Host ('SEGMENT=OK')
+Write-Host ('RET=' + [string]$ret)
+Write-Host ('GETTER=' + [string](Get-PerplRollbackFailureCount))
+Write-Host ('JOURNAL=' + ($global:Journal -join ','))
+$global:Journal.Clear()
+Register-PerplRollback -Undo { param($x) 'fine' } -UndoArgs @('c')
+$ret2 = Invoke-PerplRollbackAll
+Write-Host ('RET2=' + [string]$ret2)
+Write-Host ('JOURNAL2=' + ($global:Journal -join ','))
+"""
+
+    def _run(self) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка итога отката не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-rollback-error-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        harness = tmp / "rollback-error.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness), "-Module", str(COMMON)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        return proc.stdout + proc.stderr
+
+    def test_a_failing_undo_is_recorded_as_error_with_a_non_zero_total(self):
+        out = self._run()
+        self.assertIn("SEGMENT=OK", out, out)
+        self.assertIn("JOURNAL=rollback#1:ok,rollback#0:error", out,
+                      "упавший откат записан не как error: " + out)
+        self.assertIn("RET=1", out, "итог отката не вернул число упавших шагов: " + out)
+        self.assertIn("GETTER=1", out, "счётчик упавших откатов не выставлен: " + out)
+
+    def test_a_clean_rollback_stays_zero_and_quiet(self):
+        out = self._run()
+        self.assertIn("RET2=0", out, "успешный откат вернул не ноль: " + out)
+        self.assertNotIn("JOURNAL2=summary", out,
+                         "успешный откат пишет итоговую запись об ошибке: " + out)
+        exports = COMMON.read_text(encoding="utf-8-sig").split("Export-ModuleMember -Function")[1]
+        self.assertIn("Get-PerplRollbackFailureCount", exports,
+                      "счётчик упавших откатов не экспортирован из модуля")
+
+    def test_the_installer_reports_an_incomplete_rollback_to_the_operator(self):
+        t = (ROOT / "installer" / "fok" / "install-fok.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("Get-PerplRollbackFailureCount", t,
+                      "установщик не спрашивает итог отката")
+        self.assertIn("Откат неполный", t,
+                      "неполный откат не доходит до оператора и остаётся только в журнале")

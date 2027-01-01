@@ -246,6 +246,7 @@
 | `installer/fok/install-fok.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
+| `installer/fok/install-fok.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/install-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
 | `installer/fok/install-fok.ps1` | `docs/perpl-progon-shag20-dva-tsikla-perestanovki.md` | уникальное имя файла |
@@ -273,6 +274,7 @@
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-etap8-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | уникальное имя файла |
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-model-dannyh.md` | полный путь |
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/06-agentsecrets.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
@@ -602,7 +604,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 30 |
+| `docs/perpl-karta-rabot.md` | 32 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |
