@@ -1,5 +1,5 @@
 {
-  "passport_version": 5,
+  "passport_version": 6,
   "release_id": null,
   "release_status": "DRAFT",
   "created": "2026-12-29",
@@ -93,12 +93,12 @@
     },
     {
       "name": "ngrok",
-      "version": "3.39.11-msix-stable",
+      "version": "3.39.11",
       "version_status": "locked",
-      "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
-      "size_bytes": 33266688,
-      "sha256": "6CCA51C969E13AD038A608B015000815135A3148CE4BB6A6F63C8AA536198E16",
-      "note": "size_bytes и sha256 — живой замер ngrok.exe на laptop_2 29.12.2026; архив ngrok-v3-stable-windows-amd64.zip — 12326476 байт, sha256 B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7. Версия записана как 3.39.11-msix-stable по манифесту; прежнее значение размера 32714056 расходилось с живым замером."
+      "source_url": "https://bin.equinox.io/a/P2eJimSQ97/ngrok-v3-3.39.11-windows-amd64.zip",
+      "size_bytes": 33274696,
+      "sha256": "D339BCBD0713233337E860163F5249EEA679CF26750A5700510DBC241D201748",
+      "note": "size_bytes и sha256 — бинарник внутри официального версионированного архива вендора, снято 01.01.2027: ProductVersion 3.39.11, подпись с издателем ngrok, Inc. (сертификат DigiCert). Прежние значения 33266688/6CCA51C9 — живой замер ngrok.exe на laptop_2 29.12.2026, другая сборка той же версии; в паспорт не идут, как и в манифест."
     },
     {
       "name": "pgsql",
@@ -141,11 +141,11 @@
     {
       "name": "ngrok",
       "kind": "archive",
-      "source_url": "https://github.com/andykrivenko/perpl-onprem/releases/download/binaries-v1/ngrok-v3-stable-windows-amd64.zip",
-      "size_bytes": 12326476,
-      "sha256": "B0D75FEDE4C1FA52BFE0B258B7D86ED0A950D3579F5F4BC9D920FEE7A6CB0FF7",
+      "source_url": "https://bin.equinox.io/a/P2eJimSQ97/ngrok-v3-3.39.11-windows-amd64.zip",
+      "size_bytes": 12257844,
+      "sha256": "699BBF1932EC43A573B764BD03E6568EFA2C4E45955EB3CC2089C19BB4BE4464",
       "integrity": null,
-      "note": "Архив ngrok-v3-stable-windows-amd64.zip из GitHub Releases binaries-v1. Сверка при установке: installer/fok/modules/05-ngrok.ps1 строка 17."
+      "note": "Официальный версионированный архив вендора ngrok для windows-amd64 версии 3.39.11: размер и sha256 совпали с опубликованными на странице архивов вендора. Прежний адрес stable убран — он плавающий и на 01.01.2027 отдавал 3.39.17. Сверка при установке идёт в installer/fok/modules/05-ngrok.ps1 по полям archive_url, archive_size_bytes и archive_sha256."
     },
     {
       "name": "pgsql",
@@ -199,5 +199,5 @@
     "no_node_values": "Значения узла — роли, SID учётных записей, пути, порты, кратность процессов — в паспорт не попадают, они живут в профиле узла. Значений секретов в паспорте нет: только имена и отпечатки артефактов.",
     "install_sources": "Слой install_sources описывает отпечаток источника установки: архив, колесо или npm tarball с size_bytes, sha256 либо integrity. Он отделён от artifacts: artifacts описывает установленный файл, install_sources — то, из чего он ставится. Значение из install_sources нельзя переносить в size_bytes или sha256 артефакта и наоборот."
   },
-  "notes": "Паспорт собран из releases/manifest.json по замку releases/manifest.lock.json. Версия 2.0.0 заполнена по манифесту и замку. Версия 3.0.0 вводит слой install_sources решением архитектора 30.12.2026: отпечатки архивов, колёс и npm integrity отделены от отпечатков установленных файлов; у prefect и agentsecrets-cli поля условия очищены, потому что прежние значения описывали не условие установки. release_id остаётся null: тег релиза не выпущен, а отпечаток коммита нельзя записать в тот же коммит."
+  "notes": "Паспорт собран из releases/manifest.json по замку releases/manifest.lock.json. Версия 2.0.0 заполнена по манифесту и замку. Версия 3.0.0 вводит слой install_sources решением архитектора 30.12.2026: отпечатки архивов, колёс и npm integrity отделены от отпечатков установленных файлов; у prefect и agentsecrets-cli поля условия очищены, потому что прежние значения описывали не условие установки. release_id остаётся null: тег релиза не выпущен, а отпечаток коммита нельзя записать в тот же коммит. Версия 3.3.0 приводит пины ngrok к официальному версионированному архиву вендора 3.39.11 по решению архитектора 01.01.2027: размер и отпечаток сняты с бинарника внутри архива, адрес stable убран как плавающий."
 }
