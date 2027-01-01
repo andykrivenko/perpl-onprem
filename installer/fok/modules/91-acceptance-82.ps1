@@ -834,7 +834,7 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
         $pw13 = Read-PerplSecretValue -Name 'POSTGRES_PASSWORD'
         if ([string]::IsNullOrWhiteSpace($pw13)) { $f13 += 'schema_unreadable:пароль роли базы не найден в хранилище' }
         else {
-            $args13 = '-X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $role13 + ' -d ' + $db13
+            $args13 = '-X -q -w -v ON_ERROR_STOP=1 -A -t -h 127.0.0.1 -p 5432 -U ' + $role13 + ' -d ' + $db13
             $sql13 = "SELECT 'table=' || tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN (" + ((@($required13 | ForEach-Object { "'" + $_ + "'" })) -join ', ') + ');' + "`n" + 'SELECT ' + "'migrations=' || count(*) FROM django_migrations;"
             try {
                 $null = Assert-PerplPostgresName -Name $db13 -Source 'POSTGRES_DB'

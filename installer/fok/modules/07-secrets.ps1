@@ -569,7 +569,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
 
     # -w: never ask for a password. A cluster whose pg_hba demands one then
     # fails in seconds with a clear message instead of waiting for the timeout.
-    $psqlArgs = '-X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $pgAccount + ' -d postgres'
+    $psqlArgs = '-X -q -w -v ON_ERROR_STOP=1 -A -t -h 127.0.0.1 -p 5432 -U ' + $pgAccount + ' -d postgres'
     # Superuser of a fresh cluster is the account that ran initdb, and initdb of
     # module 06 runs without auth flags, so loopback is trusted. A different
     # configuration stops here with the psql error rather than guessing a
@@ -586,7 +586,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     # Live proof that the role and database work: connect as the role itself.
     # The password reaches only this child process through PGPASSWORD, never the
     # command line and never the installer environment.
-    $roleArgs = '-X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U ' + $dbRole + ' -d ' + $dbName
+    $roleArgs = '-X -q -w -v ON_ERROR_STOP=1 -A -t -h 127.0.0.1 -p 5432 -U ' + $dbRole + ' -d ' + $dbName
     $roleProbe = Invoke-PerplPsqlScript -Psql $psql -Arguments $roleArgs -Root $root -TimeoutSec 120 -Environment @{ 'PGPASSWORD' = $dbPassword } -Secret $dbPassword -Script ('SELECT current_user || ' + "'@'" + ' || current_database();')
     $roleConn = $roleProbe.stdout.Trim()
     if ($roleConn -cne ($dbRole + '@' + $dbName)) { throw "role connection returned '$roleConn', expected '$dbRole@$dbName'" }

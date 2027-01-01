@@ -403,3 +403,146 @@ def test_application_env_is_written_when_the_package_carries_none():
     assert "$envUser -cne $dbRole" in text
     assert "$envPw -cne $dbPassword" in text
     assert "state = $envState" in text
+
+
+# --- D72: psql печатает таблицу, пока не сказано -A -t -----------------------
+#
+# Живой прогон П60 на FOK 01.01.2027 упал на шаге 07 с кодом 1: psql вызывался
+# без -A -t и на «SELECT current_user;» печатал таблицу с заголовком, разделителем
+# и строкой «(1 строка)», а код сравнивал весь вывод с именем учётки. Подключение
+# было верным, сломан только разбор. Запись живого вывода с FOK:
+#   current_user \r\n--------------\r\n pplx_svc\r\n(1 строка)
+# С -A -t psql печатает только значение: pplx_svc.
+
+PSQL_TABLE_OF_THE_LIVE_RUN = "current_user \r\n--------------\r\n pplx_svc\r\n(1 строка)\r\n"
+PSQL_TUPLES_OF_THE_SAME_QUERY = "pplx_svc\r\n"
+PSQL_ROLE_TABLE = "?column? \r\n----------------------\r\n pplx_svc@agentsecrets\r\n(1 строка)\r\n"
+PSQL_ROLE_TUPLES = "pplx_svc@agentsecrets\r\n"
+
+SECRETS_FILE = MODULE
+ACCEPTANCE_FILE = MODULE.parent / "91-acceptance-82.ps1"
+
+# Три места, где аргументы psql собираются для шага 07 и приёмки 8.2: имя файла,
+# начало строки аргументов, переменная с аргументами и значения для её сборки.
+PSQL_ARGS_SITES = (
+    (SECRETS_FILE, "    $psqlArgs = '-X -q -w", "$psqlArgs",
+     {"pgAccount": "pplx_svc"}),
+    (SECRETS_FILE, "    $roleArgs = '-X -q -w", "$roleArgs",
+     {"dbRole": "pplx_svc", "dbName": "agentsecrets"}),
+    (ACCEPTANCE_FILE, "            $args13 = '-X -q -w", "$args13",
+     {"role13": "postgres", "db13": "agentsecrets"}),
+)
+
+
+def _pwsh_path():
+    import shutil
+
+    found = shutil.which("pwsh")
+    if found:
+        return found
+    alt = Path("/tmp/pwsh/pwsh")
+    return str(alt) if alt.exists() else None
+
+
+def _ps_string(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _run_ps(script: str) -> str:
+    import subprocess
+    import tempfile
+
+    pwsh = _pwsh_path()
+    if pwsh is None:
+        import pytest
+
+        pytest.skip("pwsh не найден: разбор вывода psql живьём не проверяется")
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "proof.ps1"
+        try:
+            path.write_text(script, encoding="utf-8")
+            out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                                 capture_output=True, text=True, timeout=180)
+        finally:
+            if path.exists():
+                path.unlink()
+    return (out.stdout or "") + (out.stderr or "")
+
+
+def _statement(path, anchor: str) -> str:
+    text = path.read_text(encoding="utf-8-sig")
+    lines = [ln for ln in text.splitlines() if anchor in ln]
+    assert len(lines) == 1, f"не найдена одна строка аргументов psql по {anchor!r}: {lines}"
+    return lines[0]
+
+
+def _block(path, start: str, end: str) -> str:
+    """Строки сверки целиком: от строки с началом до строки с концом включительно."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    begins = [i for i, ln in enumerate(lines) if start in ln]
+    assert len(begins) == 1, f"не найдено начало сверки {start!r}: {begins}"
+    ends = [i for i, ln in enumerate(lines) if i >= begins[0] and end in ln]
+    assert ends, f"не найден конец сверки {end!r}"
+    return "\n".join(lines[begins[0]:ends[0] + 1])
+
+
+def test_psql_prints_tuples_only_where_the_output_is_compared():
+    # Без -A -t psql печатает таблицу, и сравнение с именем учётки не сходится.
+    for path, anchor, variable, values in PSQL_ARGS_SITES:
+        line = _statement(path, anchor)
+        prelude = "".join(f"${name} = {_ps_string(val)}\n" for name, val in values.items())
+        out = _run_ps(prelude + line + "\n'ARGS=' + " + variable + "\n")
+        args = [ln for ln in out.splitlines() if ln.startswith("ARGS=")]
+        assert len(args) == 1, f"аргументы psql не собрались в {path.name}: {out[-600:]}"
+        built = args[0][len("ARGS="):]
+        assert " -A " in built + " ", f"нет -A в аргументах psql {path.name}: {built}"
+        assert " -t " in built + " ", f"нет -t в аргументах psql {path.name}: {built}"
+        # Прежние свойства аргументов остаются: без -w psql ждёт пароль до таймаута.
+        for flag in ("-X", "-q", "-w", "-v ON_ERROR_STOP=1"):
+            assert flag in built, f"потерян {flag} в аргументах psql {path.name}: {built}"
+
+
+def test_the_live_table_output_fails_the_account_comparison():
+    # Записанный живой вывод FOK, прогнанный через логику сравнения шага 07:
+    # таблица не равна имени учётки, и шаг обязан отказать.
+    block = _block(SECRETS_FILE, "    $superUser = $probe.stdout.Trim()", "if ($superUser -cne $pgAccount)")
+    script = ("$pgAccount = 'pplx_svc'\n"
+              "$probe = [pscustomobject]@{ stdout = " + _ps_string(PSQL_TABLE_OF_THE_LIVE_RUN) + " }\n"
+              "try {\n" + block + "\n'SUPER=' + $superUser\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, "таблица psql принята за имя учётки: " + out[-600:]
+    assert "psql connected as" in throws[0], throws[0]
+
+
+def test_the_same_query_with_tuples_only_passes_the_account_comparison():
+    block = _block(SECRETS_FILE, "    $superUser = $probe.stdout.Trim()", "if ($superUser -cne $pgAccount)")
+    script = ("$pgAccount = 'pplx_svc'\n"
+              "$probe = [pscustomobject]@{ stdout = " + _ps_string(PSQL_TUPLES_OF_THE_SAME_QUERY) + " }\n"
+              "try {\n" + block + "\n'SUPER=' + $superUser\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    assert "THROW=" not in out, "-A -t вывод отвергнут сравнением шага 07: " + out[-600:]
+    supers = [ln for ln in out.splitlines() if ln.startswith("SUPER=")]
+    assert supers and supers[0] == "SUPER=pplx_svc", out[-600:]
+
+
+def test_the_live_table_output_fails_the_role_comparison():
+    block = _block(SECRETS_FILE, "    $roleConn = $roleProbe.stdout.Trim()", "role connection returned")
+    script = ("$dbRole = 'pplx_svc'\n$dbName = 'agentsecrets'\n"
+              "$roleProbe = [pscustomobject]@{ stdout = " + _ps_string(PSQL_ROLE_TABLE) + " }\n"
+              "try {\n" + block + "\n'ROLE=' + $roleConn\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, "таблица psql принята за строку роли: " + out[-600:]
+    assert "role connection returned" in throws[0], throws[0]
+
+
+def test_the_same_role_query_with_tuples_only_passes_the_comparison():
+    block = _block(SECRETS_FILE, "    $roleConn = $roleProbe.stdout.Trim()", "role connection returned")
+    script = ("$dbRole = 'pplx_svc'\n$dbName = 'agentsecrets'\n"
+              "$roleProbe = [pscustomobject]@{ stdout = " + _ps_string(PSQL_ROLE_TUPLES) + " }\n"
+              "try {\n" + block + "\n'ROLE=' + $roleConn\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    assert "THROW=" not in out, "-A -t вывод отвергнут сравнением роли: " + out[-600:]
+    roles = [ln for ln in out.splitlines() if ln.startswith("ROLE=")]
+    assert roles and roles[0] == "ROLE=pplx_svc@agentsecrets", out[-600:]
