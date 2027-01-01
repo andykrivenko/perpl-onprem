@@ -4297,6 +4297,169 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
                       "случай остатка не записан отдельной строкой с причиной: " + out)
 
 
+class TestNodeRollbackLive(unittest.TestCase):
+    """Живой прогон откатной части модуля 03: текст берётся из самого модуля.
+
+    Проверяются оба места, которые правились под пустой каталог releases\\node:
+    вычисление $madeBase и тело отката. Исполняется живой текст модуля, поэтому
+    отключение уборки, подмена $madeBase на $false и снятие проверки на пустоту
+    переводят тесты в красный.
+    """
+
+    HARNESS = """param([string]$Module)
+$text = [IO.File]::ReadAllText($Module)
+$m = [regex]::Match($text, '(?s)Register-PerplRollback -Undo \\{\\r?\\n(.*?)\\r?\\n    \\} -UndoArgs')
+if (-not $m.Success) { Write-Host 'SEGMENT=MISSING'; exit 2 }
+$undo = [scriptblock]::Create($m.Groups[1].Value)
+$c = [regex]::Match($text, '(?m)^    \\$madeBase = (.+)$')
+if (-not $c.Success) { Write-Host 'MADEBASE=MISSING'; exit 2 }
+$madeExpr = $c.Groups[1].Value
+Write-Host 'SEGMENT=OK'
+$dist = 'node-v22.24.0-win-x64'
+
+# A: releases\\node was created by this run, there is no previous version.
+$rootA = Join-Path $env:PERPL_SCRATCH 'a'
+New-Item -ItemType Directory -Path $rootA -Force | Out-Null
+$nodeBase = Join-Path $rootA 'releases\\node'
+$made = Invoke-Expression $madeExpr
+$nd = Join-Path $nodeBase $dist
+New-Item -ItemType Directory -Path $nd -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nd 'node.exe') -Value 'NEW' -NoNewline
+& $undo $nd $nodeBase $made $null $dist
+Write-Host ('A_MADE=' + $made)
+Write-Host ('A_ND=' + (Test-Path -LiteralPath $nd))
+Write-Host ('A_BASE=' + (Test-Path -LiteralPath $nodeBase))
+
+# B: releases\\node existed before the install and holds a foreign file, no previous version.
+$rootB = Join-Path $env:PERPL_SCRATCH 'b'
+$nodeBase = Join-Path $rootB 'releases\\node'
+New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nodeBase 'keep.txt') -Value 'KEEP' -NoNewline
+$made = Invoke-Expression $madeExpr
+$nd = Join-Path $nodeBase $dist
+New-Item -ItemType Directory -Path $nd -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nd 'node.exe') -Value 'NEW' -NoNewline
+& $undo $nd $nodeBase $made $null $dist
+Write-Host ('B_MADE=' + $made)
+Write-Host ('B_ND=' + (Test-Path -LiteralPath $nd))
+Write-Host ('B_BASE=' + (Test-Path -LiteralPath $nodeBase))
+Write-Host ('B_KEEP=' + (Get-Content -LiteralPath (Join-Path $nodeBase 'keep.txt') -Raw))
+
+# C: the previous version went to the backup and comes back on undo.
+$rootC = Join-Path $env:PERPL_SCRATCH 'c'
+$nodeBase = Join-Path $rootC 'releases\\node'
+New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
+$made = Invoke-Expression $madeExpr
+$bkp = Join-Path $rootC 'state\\backup\\node-20270101T000000'
+$oldDir = Join-Path $bkp $dist
+New-Item -ItemType Directory -Path $oldDir -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $oldDir 'node.exe') -Value 'OLD' -NoNewline
+$nd = Join-Path $nodeBase $dist
+New-Item -ItemType Directory -Path $nd -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nd 'node.exe') -Value 'NEW' -NoNewline
+& $undo $nd $nodeBase $made $bkp $dist
+Write-Host ('C_MADE=' + $made)
+Write-Host ('C_BASE=' + (Test-Path -LiteralPath $nodeBase))
+Write-Host ('C_NODE=' + (Get-Content -LiteralPath (Join-Path $nd 'node.exe') -Raw))
+
+# D: the base was created by the install but already holds a foreign version: keep it.
+$rootD = Join-Path $env:PERPL_SCRATCH 'd'
+New-Item -ItemType Directory -Path $rootD -Force | Out-Null
+$nodeBase = Join-Path $rootD 'releases\\node'
+$made = Invoke-Expression $madeExpr
+$nd = Join-Path $nodeBase $dist
+New-Item -ItemType Directory -Path $nd -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nd 'node.exe') -Value 'NEW' -NoNewline
+$other = Join-Path $nodeBase 'node-v20.0.0-win-x64'
+New-Item -ItemType Directory -Path $other -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $other 'node.exe') -Value 'OTHER' -NoNewline
+& $undo $nd $nodeBase $made $null $dist
+Write-Host ('D_MADE=' + $made)
+Write-Host ('D_ND=' + (Test-Path -LiteralPath $nd))
+Write-Host ('D_BASE=' + (Test-Path -LiteralPath $nodeBase))
+Write-Host ('D_OTHER=' + (Get-Content -LiteralPath (Join-Path $other 'node.exe') -Raw))
+
+# E: releases\\node existed before the install and was empty: undo must keep it.
+$rootE = Join-Path $env:PERPL_SCRATCH 'e'
+$nodeBase = Join-Path $rootE 'releases\\node'
+New-Item -ItemType Directory -Path $nodeBase -Force | Out-Null
+$made = Invoke-Expression $madeExpr
+$nd = Join-Path $nodeBase $dist
+New-Item -ItemType Directory -Path $nd -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $nd 'node.exe') -Value 'NEW' -NoNewline
+& $undo $nd $nodeBase $made $null $dist
+Write-Host ('E_MADE=' + $made)
+Write-Host ('E_ND=' + (Test-Path -LiteralPath $nd))
+Write-Host ('E_BASE=' + (Test-Path -LiteralPath $nodeBase))
+Write-Host ('E_EMPTY=' + (@(Get-ChildItem -LiteralPath $nodeBase -Force).Count -eq 0))
+Write-Host ('ERRORS=' + $Error.Count)
+"""
+
+    def _run(self):
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой прогон отката модуля 03 не идёт")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-node-rollback-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        harness = tmp / "node-rollback.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        env = dict(__import__("os").environ)
+        env["PERPL_SCRATCH"] = str(tmp)
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness),
+             "-Module", str(MODULES / "03-node.ps1")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=180, env=env,
+        )
+        return proc.stdout + proc.stderr
+
+    def test_rollback_removes_the_base_created_by_the_install(self):
+        out = self._run()
+        self.assertIn("SEGMENT=OK", out, "откат в модуле 03 не найден: " + out)
+        self.assertIn("A_MADE=True", out, "каталог до установки считался существующим: " + out)
+        self.assertIn("A_ND=False", out, "новая версия осталась после отката: " + out)
+        self.assertIn("A_BASE=False", out,
+                      "пустой releases\\node остался после отката: " + out)
+
+    def test_rollback_keeps_the_base_that_existed_before_the_install(self):
+        out = self._run()
+        self.assertIn("B_MADE=False", out, "существовавший каталог считался созданным: " + out)
+        self.assertIn("B_ND=False", out, "новая версия осталась после отката: " + out)
+        self.assertIn("B_BASE=True", out,
+                      "откат убрал releases\\node, которого установка не создавала: " + out)
+        self.assertIn("B_KEEP=KEEP", out, "откат тронул чужой файл в каталоге: " + out)
+
+    def test_rollback_brings_the_previous_version_back(self):
+        out = self._run()
+        self.assertIn("C_MADE=False", out, "существовавший каталог считался созданным: " + out)
+        self.assertIn("C_BASE=True", out, "откат убрал существовавший releases\\node: " + out)
+        self.assertIn("C_NODE=OLD", out,
+                      "прежняя версия не вернулась на прежнее место: " + out)
+
+    def test_rollback_runs_without_errors(self):
+        out = self._run()
+        self.assertIn("ERRORS=0", out,
+                      "откат оставил ошибки в потоке: " + out)
+
+    def test_rollback_keeps_the_base_that_was_empty_before_the_install(self):
+        out = self._run()
+        self.assertIn("E_MADE=False", out, "существовавший каталог считался созданным: " + out)
+        self.assertIn("E_ND=False", out, "новая версия осталась после отката: " + out)
+        self.assertIn("E_BASE=True", out,
+                      "откат убрал пустой releases\\node, который был до установки: " + out)
+
+    def test_rollback_keeps_the_base_that_is_not_empty(self):
+        out = self._run()
+        self.assertIn("D_MADE=True", out, "каталог до установки считался существующим: " + out)
+        self.assertIn("D_ND=False", out, "новая версия осталась после отката: " + out)
+        self.assertIn("D_BASE=True", out,
+                      "откат убрал каталог, в котором осталась чужая версия: " + out)
+        self.assertIn("D_OTHER=OTHER", out, "откат тронул чужую версию в каталоге: " + out)
+
+
 class TestPostgresRuntimePreconditionLive(unittest.TestCase):
     """pg_ctl падал кодом 0xC0000135 без причины: на FOK нет среды Visual C++ x64.
 
