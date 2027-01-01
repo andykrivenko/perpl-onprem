@@ -300,7 +300,19 @@ function Hide-PerplSecretValues {
     }
     $result = [regex]::Replace($result, '(?i)((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+', '${1}<masked>')
     $result = [regex]::Replace($result, '(?i)(://[^:/@\s]+:)[^@\s]+(@)', '${1}<masked>${2}')
-    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*[""']?\s*[:=]\s*)(""[^""]*""|'[^']*'|[^\s,;]+)", '${1}<masked>')
+    # A name and a value separated by a colon or an equals sign. Two shapes stay
+    # out of the mask on purpose. An exception name ends with Error and contains
+    # the word key, so KeyError: 'DATABASE' was masked as if the setting were a
+    # secret, and the name of the missing setting is the only thing that explains
+    # the failure. A json dump escapes its quotes ({\"password\": \"...\"}), so the
+    # quote before the colon and around the value carries a backslash (auditor
+    # finding, D81).
+    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])(?![A-Za-z0-9_]*Error[""']?\s*[:=])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\\?[""']?\s*[:=]\s*)(\\?""[^""]*\\?""|'[^']*'|[^\s,;]+)", '${1}<masked>')
+    # A name and a value separated by a space only, the shape a log writes when it
+    # echoes a command line or a config line without punctuation: it stayed open
+    # (auditor finding, D81). The value has to look like a token rather than a
+    # word, otherwise the mask would eat the prose of the refusal itself.
+    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\s+)([A-Za-z0-9._~+/=-]{8,})", '${1}<masked>')
     return $result
 }
 

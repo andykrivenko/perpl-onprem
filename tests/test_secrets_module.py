@@ -1201,6 +1201,51 @@ def test_the_fallback_shapes_mask_values_the_step_does_not_hold():
         "замаскировано не всё: " + text
 
 
+def test_the_name_of_a_missing_setting_survives_masking():
+    # Имя ошибки Python содержит слово key, и шаблон принимал его за имя секрета:
+    # «KeyError: 'DATABASE'» превращалось в «KeyError: <masked>», а имя пропавшей
+    # настройки — единственное, что объясняет отказ, — терялось (находка
+    # аудитора, D81). Маскировка настоящих значений при этом обязана остаться.
+    text_lines = [
+        "KeyError: 'DATABASE'",
+        "ValueError: 'SECRET_KEY'",
+        "POSTGRES_PASSWORD=keyerr-one-password",
+    ]
+    script = (_func_block("Hide-PerplSecretValues") + "\n"
+              + "$text = @'\n" + "\n".join(text_lines) + "\n'@\n"
+              + "$masked = Hide-PerplSecretValues -Text $text\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for kept in ("KeyError: 'DATABASE'", "ValueError: 'SECRET_KEY'"):
+        assert kept in text, "маскировка съела имя ошибки " + kept + ": " + text
+    assert "keyerr-one-password" not in text, "настоящее значение осталось открытым: " + text
+    assert text.count("<masked>") == 1, "замаскировано лишнее: " + text
+
+
+def test_the_bare_token_form_and_escaped_json_are_masked():
+    # Запасной слой без списка значений не закрывал форму «token VALUE» и json
+    # с экранированными кавычками: в хвосте журнала они оставались открытыми
+    # (находка аудитора, D81).
+    shapes = [
+        ("token barespaceeight", "barespaceeight"),
+        ('{\\"password\\": \\"escapedjsonvalue\\"}', "escapedjsonvalue"),
+    ]
+    script = (_func_block("Hide-PerplSecretValues") + "\n"
+              + "$text = @'\n" + "\n".join(s for s, _ in shapes) + "\n'@\n"
+              + "$masked = Hide-PerplSecretValues -Text $text\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for shape, value in shapes:
+        assert value not in text, "запасной шаблон пропустил " + shape + ": " + text
+    assert text.count("<masked>") == len(shapes), "замаскировано не всё: " + text
+
+
 def test_the_log_directory_rights_are_granted_to_the_service_account():
     # Журнал заводит служба под своей учёткой, а не установщик: право на папку
     # журналов выдаётся явно и снимается откатом, а не остаётся на наследовании
