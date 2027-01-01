@@ -309,16 +309,28 @@ if (-not $KeepAccounts) {
                 continue
             }
             if (Get-LocalUser -Name $n -ErrorAction SilentlyContinue) {
+                $svcSid = [string](Get-LocalUser -Name $n).SID.Value
                 if ($n -eq 'perpl_svc') {
                     # Право выдаёт установщик шагом accounts; снимается вместе с
                     # учёткой, иначе политика узла оставит висячий SID удалённой учётки.
-                    $svcSid = [string](Get-LocalUser -Name $n).SID.Value
                     try {
                         $null = Remove-PerplBatchLogonRight -Sid $svcSid
                     } catch {
                         Write-Warning ('право SeBatchLogonRight: ' + $_.Exception.Message)
                         $policyLeft += $n
                     }
+                }
+                # Право «Вход в качестве службы» выдаёт nssm при set ObjectName (наша
+                # копия — Set-PerplServiceLogonRight до создания службы), а снятие его не
+                # трогало: живой 8r5 оставил в политике SID удалённой pplx_svc (…-1040 в
+                # SeServiceLogonRight против базовой, отличие единственное). Снимаем по SID
+                # у каждой удаляемой учётки: если права не было, функция ответит absent и
+                # политику не тронет.
+                try {
+                    $null = Set-PerplServiceLogonRight -Sid $svcSid -Mode remove
+                } catch {
+                    Write-Warning ('право SeServiceLogonRight: ' + $_.Exception.Message)
+                    $policyLeft += $n
                 }
                 Remove-LocalUser -Name $n
                 $accountsRemoved += $n

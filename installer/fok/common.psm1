@@ -415,6 +415,31 @@ function Get-PerplNssm {
     return $NssmPath
 }
 
+function Get-PerplNssmValue {
+    # Единственное чтение nssm get на весь установщик. nssm отвечает в UTF-16LE, и без
+    # Unicode-кодировки консоли строка приходит с нулевыми байтами: -ne и -contains нули
+    # не замечают (живая проверка на laptop_2, PS 5.1), а -notmatch замечает — поэтому
+    # часть сверок проходила случайно, а read-back ObjectName на 8r5 упал. Смена
+    # кодировки взята у образца Set-PerplNssmEnvironment: старая возвращается в finally.
+    # Код возврата проверяется здесь же: без него пустой ответ неотличим от отказа
+    # инструмента. Нули здесь НЕ вычищаются: их убирает кодировка, и подмена чтения без
+    # Unicode обязана остаться видимой снаружи.
+    param(
+        [Parameter(Mandatory=$true)][string]$NssmPath,
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [Parameter(Mandatory=$true)][string]$Parameter
+    )
+    $oldEnc = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::Unicode
+        $lines = @(& $NssmPath get $ServiceName $Parameter 2>$null)
+    } finally {
+        [Console]::OutputEncoding = $oldEnc
+    }
+    if ($LASTEXITCODE -ne 0) { throw "nssm get $Parameter для $ServiceName вернул $LASTEXITCODE" }
+    return ((@($lines) | ForEach-Object { ([string]$_).Trim() }) -join "`n")
+}
+
 function Install-PerplNssmService {
     # Создание службы NSSM с проверкой кодов возврата каждого set и read-back.
     # НЕ ставит задачи от SYSTEM: аккаунт и пароль служебной учётки обязательны.
@@ -429,14 +454,31 @@ function Install-PerplNssmService {
         [Parameter(Mandatory=$true)][string]$ObjectName,
         [Parameter(Mandatory=$true)][string]$ObjectPassword
     )
+    # Право «Вход в качестве службы» выдаём сами ДО того, как nssm поставит учётку: nssm
+    # выдаёт его сам при set ObjectName (см. Set-PerplServiceLogonRight), но тогда право
+    # достаётся без владельца — ни откат, ни снятие установки его не убирают, и в политике
+    # остаётся SID удалённой учётки (живой 8r5: pplx_svc …-1040). Уже стоявшее право не
+    # трогаем: функция вернёт already-present и отката не зарегистрирует.
+    # SID не определился — право ведёт nssm, как было раньше; факт пишем в журнал, а не
+    # выдаём молчаливое согласие.
+    $svcSid = Get-PerplAccountSid -Account $ObjectName
+    if ($svcSid) {
+        $null = Set-PerplServiceLogonRight -Sid $svcSid -Mode add
+    } else {
+        # Журнал может быть ещё не открыт (вызов помощника вне шага установки) — тогда
+        # факт остаётся только в ответе функции, а не роняет вызов пустым путём журнала.
+        if ($script:JournalPath) {
+            Write-PerplJournal -Event skip -Step 'service-logon-right' -Data ([ordered]@{ account = $ObjectName; reason = 'SID учётной записи не определён, право выдаёт nssm' })
+        }
+    }
     if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
         # Служба есть: каталог сверяем и правим при расхождении; ObjectName с
         # паролем ставим БЕЗУСЛОВНО — сверить пароль нельзя, а рассинхрон
         # (например, после ротации) молча ломает старт службы.
-        $curObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
-        $curDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
+        $curObj = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'ObjectName'
+        $curDir = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppDirectory'
         $repaired = @()
-        if ($curDir.Trim() -ne $AppDirectory) {
+        if ($curDir -ne $AppDirectory) {
             & $NssmPath set $ServiceName AppDirectory $AppDirectory | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "nssm set AppDirectory (ремонт) для $ServiceName вернул $LASTEXITCODE" }
             $repaired += 'AppDirectory'
@@ -447,9 +489,9 @@ function Install-PerplNssmService {
         if ($curObj -notmatch [regex]::Escape($ObjectName)) { $repaired += 'ObjectName' }
         else { $repaired += 'ObjectName+Password' }
         # Read-back ремонта.
-        $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
-        $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
-        if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back ремонта AppDirectory не сошёлся" }
+        $rbDir = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppDirectory'
+        $rbObj = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'ObjectName'
+        if ($rbDir -ne $AppDirectory) { throw "read-back ремонта AppDirectory не сошёлся" }
         if ($rbObj -notmatch [regex]::Escape($ObjectName)) { throw "read-back ремонта ObjectName не сошёлся" }
         return @{ created = $false; reason = 'already-exists'; repaired = $repaired }
     }
@@ -472,13 +514,221 @@ function Install-PerplNssmService {
     # Read-back: служба существует, каталог и учётка легли, автозапуск стоит.
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "служба $ServiceName не создана (read-back пуст)" }
-    $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
-    $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+    $rbDir = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppDirectory'
+    $rbObj = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'ObjectName'
     $rbStart = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartMode
-    if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' вместо '$AppDirectory'" }
+    if ($rbDir -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' вместо '$AppDirectory'" }
     if ($rbObj -notmatch [regex]::Escape($ObjectName)) { throw "read-back ObjectName не совпал: '$rbObj'" }
     if ($rbStart -ne 'Auto') { throw "read-back StartMode: $rbStart вместо Auto" }
     return @{ created = $true; status = $svc.Status.ToString() }
+}
+
+function Get-PerplAccountSid {
+    # SID учётной записи службы по имени: сначала локальная SAM (учётки стека локальные),
+    # затем перевод NTAccount — как имя разрешает ConvertTo-PerplRightSid модуля 01, только
+    # в обратную сторону. Имя принимается и как '.\name', и голым, и с именем машины:
+    # nssm получает '.\name', а в выгрузке политики то же имя стоит без префикса.
+    # Пустая строка — имя не разрешилось; решает вызывающий.
+    param([Parameter(Mandatory=$true)][string]$Account)
+    $name = $Account -replace '^\.\\', ''
+    if ($name -match '\\') { $name = ($name -split '\\')[-1] }
+    try { $local = Get-LocalUser -Name $name -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
+    try { return [string]([System.Security.Principal.NTAccount]::new($Account).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return '' }
+}
+
+function ConvertTo-PerplRightEntrySid {
+    # Запись права из выгрузки secedit переводится в SID: SID со звёздочкой (*S-1-5-18)
+    # отдаётся без звёздочки, имя разрешается локальной SAM, затем переводом NTAccount.
+    # Это копия ConvertTo-PerplRightSid модуля 01, и копия намеренная: импортированному
+    # common функции модуля 01 не видны, а помощник права обязан работать сам по себе.
+    # Пустая строка — запись не разрешилась; чужое право тогда не наше.
+    param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Entry)
+    $text = $Entry.Trim()
+    if (-not $text) { return '' }
+    if ($text.StartsWith('*')) { return $text.Substring(1) }
+    try { $local = Get-LocalUser -Name $text -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
+    try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return '' }
+}
+
+function Set-PerplServiceLogonRight {
+    # Право «Вход в качестве службы» (SeServiceLogonRight) на политике узла: выдача и снятие
+    # через secedit тем же порядком, что Set-PerplBatchLogonRight модуля 01 — выгрузка
+    # политики, правка строки права, configure, ОБЯЗАТЕЛЬНАЯ контрольная выгрузка. Код
+    # возврата secedit доказательством не служит: он бывает 1 и при успехе, поэтому решение
+    # принимает только состояние политики в контрольной выгрузке.
+    # Кто выдаёт это право без нас — сам nssm при set ObjectName. Документация nssm (nssm.cc)
+    # обещает: nssm will automatically ensure that the account you choose has the necessary
+    # log on as a service permissions; разбор исходников nssm показывает LsaAddAccountRights
+    # с SeServiceLogonRight в grant_logon_as_service. SCM право не выдаёт: sc.exe config с
+    # obj= требует, чтобы оно уже стояло. Отсюда живой след 8r5: после отката в политике
+    # остался SID удалённой pplx_svc (…-1040) в SeServiceLogonRight — 3994/69E81D48 против
+    # базовой 3904/4295B95A, отличие единственное, — потому что право выдал nssm, а ни откат,
+    # ни снятие установки его не снимали, и каждый прогон оставлял след. Поэтому установщик
+    # выдаёт право САМ до создания службы: уже стоявшее возвращается как already-present и
+    # отката не получает, а выданное нами снимается откатом здесь же и снятием установки.
+    param(
+        [Parameter(Mandatory=$true)][string]$Sid,
+        [Parameter(Mandatory=$true)][ValidateSet('add', 'remove')][string]$Mode
+    )
+    $right = 'SeServiceLogonRight'
+    $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
+    $tag = [guid]::NewGuid().ToString('N')
+    $src = Join-Path $env:TEMP ('perpl-right-' + $tag + '-src.inf')
+    $dst = Join-Path $env:TEMP ('perpl-right-' + $tag + '-dst.inf')
+    $db = Join-Path $env:TEMP ('perpl-right-' + $tag + '.sdb')
+    $toolError = ''
+    try {
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
+        if (-not (Test-Path $src)) { throw ('право ' + $right + ': политика не выгружена. ' + $toolError) }
+        $lines = @(Get-Content -Path $src -Encoding Unicode)
+        $idx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ('^\s*' + $right + '\s*=')) { $idx = $i; break } }
+        $entries = @()
+        if ($idx -ge 0) {
+            $value = [string](($lines[$idx] -split '=', 2)[1]).Trim()
+            if ($value) { $entries = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+        }
+        # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
+        # (*S-1-5-18), а локальную учётку — именем (pplx_svc). Сверка по строке такого
+        # права на узле не находит, и снятие ушло бы с ответом «absent», оставив запись.
+        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid }).Count -gt 0)
+        # Идемпотентность: право уже стоит — не трогаем, откат на него не регистрируется.
+        if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }
+        if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }
+        if ($Mode -eq 'remove') {
+            # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись того
+            # же права переживёт снятие, и контрольная выгрузка снова его найдёт.
+            $entries = @($entries | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -ne $Sid })
+        } else {
+            $entries += ('*' + $Sid)
+        }
+        $newLine = $right + ' = ' + ($entries -join ',')
+        if ($idx -ge 0) {
+            $lines[$idx] = $newLine
+        } else {
+            # Строки права нет: она дописывается в раздел [Privilege Rights], потому что
+            # secedit читает права только оттуда.
+            $section = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[Privilege Rights\]') { $section = $i; break } }
+            if ($section -lt 0) { throw ('право ' + $right + ': в выгруженной политике нет раздела [Privilege Rights]') }
+            $grown = New-Object System.Collections.Generic.List[string]
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                $grown.Add($lines[$i])
+                if ($i -eq $section) { $grown.Add($newLine) }
+            }
+            $lines = $grown.ToArray()
+        }
+        Set-Content -Path $dst -Value $lines -Encoding Unicode
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
+        # Откат регистрируется сразу после применения политики и ДО контрольной проверки:
+        # если проверка ниже упадёт, выданное право всё равно снимется откатом, а не останется
+        # на узле. Сюда доходим только с новым правом: уже стоявшее вернулось выше как
+        # already-present и отката не получает, поэтому чужую настройку узла снятие не унесёт.
+        if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = Set-PerplServiceLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }
+        # Контрольная выгрузка: она и только она решает, применилась ли политика.
+        Remove-Item -Path $src -Force -ErrorAction SilentlyContinue
+        try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 180 } catch { $toolError = $_.Exception.Message }
+        $check = @()
+        if (Test-Path $src) {
+            foreach ($line in @(Get-Content -Path $src -Encoding Unicode)) {
+                if ($line -match ('^\s*' + $right + '\s*=')) {
+                    $v = [string](($line -split '=', 2)[1]).Trim()
+                    if ($v) { $check = @($v -split ',' | ForEach-Object { $_.Trim() }) }
+                    break
+                }
+            }
+        }
+        $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid }).Count -gt 0)
+        if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $right + ' не выдано: контрольная выгрузка его не содержит. ' + $toolError) }
+        if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $right + ' не снято: контрольная выгрузка его содержит. ' + $toolError) }
+        return @{ result = $(if ($Mode -eq 'add') { 'added' } else { 'removed' }); entries = $check.Count }
+    } finally {
+        foreach ($f in @($src, $dst, $db)) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-PerplAclSid {
+    # Снятие ACE учётной записи с пути ПО SID через .NET, а не icacls /remove:g:
+    # живой факт чистки после 8r5 — icacls /remove:g по SID уже удалённой учётки
+    # возвращает 1332 и ничего не снимает, а снятие через .NET по SID сработало
+    # (код 0, контрольный листинг показал 0 записей этого SID). Поэтому зовём это
+    # до удаления учётки, пока SID ещё сопоставляется, и не полагаемся на разбор
+    # имён: локализованное имя на узле ничего не доказывает.
+    # Возвращает факт контрольного листинга; остаток SID не глушится, а пишется
+    # в журнал, потому что откат не имеет права падать и обрывать цепочку.
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$Sid
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return @{ path = $Path; state = 'absent'; removed = 0; left = 0 } }
+    $acl = Get-Acl -LiteralPath $Path
+    $removed = 0
+    foreach ($ace in @($acl.Access)) {
+        $aceSid = ''
+        try { $aceSid = $ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { continue }
+        if ($aceSid -ne $Sid) { continue }
+        $acl.RemoveAccessRuleSpecific($ace) | Out-Null
+        $removed++
+    }
+    if ($removed -gt 0) { Set-Acl -LiteralPath $Path -AclObject $acl }
+    # Контроль: после записи SID не должен остаться ни в одной записи списка.
+    $left = 0
+    foreach ($ace in @((Get-Acl -LiteralPath $Path).Access)) {
+        try { if ($ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq $Sid) { $left++ } } catch { }
+    }
+    if ($left -gt 0 -and $script:JournalPath) {
+        Write-PerplJournal -Event info -Step 'acl-removal' -Data ([ordered]@{ path = $Path; sid = $Sid; left = $left })
+    }
+    return @{ path = $Path; state = 'checked'; removed = $removed; left = $left }
+}
+
+function Remove-PerplAccountProfile {
+    # Профиль учётки, созданной установщиком, снимается вместе с учёткой при откате.
+    # Живой 8r5: откат 01-accounts снимал только учётку, профиль оставался, после
+    # initdb куст HKU\<SID> держался загруженным, reg unload возвращал 1, и профиль
+    # pplx_svc того прогона снять не удалось. Порядок внутри: выгрузка кустов профиля
+    # (HKU\<SID> и <SID>_Classes), снятие записи ProfileList, затем каталог профиля:
+    # пока куст загружен, каталог занят, а запись ProfileList заставляет Windows
+    # выбирать суффиксное имя следующему циклу установки — та же причина описана в
+    # uninstall-fok.ps1, где профиль снимается механизмом Win32_UserProfile; здесь
+    # механизм другой намеренно, потому что там профиль уже не загружен, а в откате
+    # куст может держаться и явная выгрузка нужна первой.
+    # Профиль, существовавший до установки, сюда не приходит: решает вызывающий.
+    param(
+        [Parameter(Mandatory=$true)][string]$Sid,
+        [Parameter(Mandatory=$true)][string]$Name
+    )
+    $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
+    foreach ($hive in @(('HKU\' + $Sid), ('HKU\' + $Sid + '_Classes'))) {
+        & $reg unload $hive 2>$null | Out-Null
+        # Код 1 — куст не был загружен, это не остаток; прочие коды пишем в журнал.
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1 -and $script:JournalPath) {
+            Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; hive = $hive; code = $LASTEXITCODE })
+        }
+    }
+    & $reg delete ('HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $Sid) /f 2>$null | Out-Null
+    $prof = Join-Path (Join-Path $env:SystemDrive 'Users') $Name
+    if (Test-Path -LiteralPath $prof) {
+        Remove-Item -LiteralPath $prof -Recurse -Force -ErrorAction SilentlyContinue
+        if ((Test-Path -LiteralPath $prof) -and $script:JournalPath) {
+            Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; profile = $prof; state = 'left' })
+        }
+    }
+}
+
+function Remove-PerplInstalledAccount {
+    # Снятие учётки, созданной установщиком, в откате: сначала профиль, потом учётка.
+    # Обратный порядок оставляет профиль без владельца — Remove-LocalUser не трогает
+    # ни каталог профиля, ни куст HKU\<SID> (живой 8r5). SID берётся у ещё существующей
+    # учётки, поэтому ACE учётки снимаются раньше, откатом того шага, который их выдал.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [Parameter(Mandatory=$true)][bool]$HadProfile
+    )
+    $sid = ''
+    try { $u = Get-LocalUser -Name $Name -ErrorAction Stop; if ($u -and $u.SID) { $sid = [string]$u.SID.Value } } catch { }
+    if ((-not $HadProfile) -and $sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }
+    Remove-LocalUser -Name $Name -ErrorAction SilentlyContinue
 }
 
 function Get-PerplNssmDependOn {
@@ -491,7 +741,8 @@ function Get-PerplNssmDependOn {
         [Parameter(Mandatory=$true)][string]$ServiceName
     )
     $out = @()
-    foreach ($line in @(& $NssmPath get $ServiceName DependOnService 2>$null)) {
+    $value = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'DependOnService'
+    foreach ($line in ($value -split "`n")) {
         foreach ($part in (([string]$line) -split ',')) {
             $t = $part.Trim()
             if ($t) { $out += $t }
@@ -1252,7 +1503,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Install-PerplNssmService, Set-PerplNssmEnvironment, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Remove-PerplAclSid, Remove-PerplInstalledAccount, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress

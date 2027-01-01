@@ -1708,7 +1708,9 @@ class TestEngineDependencyLive(unittest.TestCase):
             "#!/bin/bash\n"
             'cmd="$1"; state="$NSSM_STUB_STATE"\n'
             'case "$cmd" in\n'
-            '  get) cat "$state" 2>/dev/null; exit 0;;\n'
+            # Настоящий nssm отвечает в UTF-16LE: подставной обязан писать те же байты,
+            # иначе чтение через Unicode-кодировку консоли видит разряженную строку.
+            '  get) cat "$state" 2>/dev/null | iconv -f UTF-8 -t UTF-16LE; exit 0;;\n'
             "  set) shift 3\n"
             '       if [ -n "$NSSM_STUB_IGNORE_WRITE" ]; then exit 0; fi\n'
             '       : > "$state"\n'
@@ -5037,3 +5039,506 @@ Remove-Item $ok -Force
                       "пустой хэш не проверяется на исчезнувший файл")
         self.assertIn("Assert-PerplFileReadable -Path $Path -Stage 'после вычисления хэша'\n    return $h.Hash", h,
                       "после вычисления хэша нет проверки файла перед возвратом")
+
+
+class TestNssmGetSingleRead(unittest.TestCase):
+    """Одно чтение nssm get на весь установщик (красный 8r5 на 06-agentsecrets).
+
+    nssm отвечает в UTF-16LE. Чтения были размазаны по коду с разной стойкостью к нулям:
+    -ne и -contains нули в строке не замечают (живая проверка на laptop_2, PS 5.1),
+    -notmatch замечает — поэтому часть сверок проходила случайно, а read-back ObjectName
+    8r5 упал на строке с нулевыми байтами.
+    """
+
+    def reader_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Get-PerplNssmValue {", t, "нет единой функции чтения nssm get")
+        return t.split("function Get-PerplNssmValue {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_reader_switches_console_to_unicode_and_returns_the_old_one(self):
+        block = self.reader_block()
+        self.assertIn("$oldEnc = [Console]::OutputEncoding", block, "старая кодировка не сохраняется")
+        self.assertIn("[Console]::OutputEncoding = [Text.Encoding]::Unicode", block,
+                      "чтение идёт без Unicode-кодировки консоли: строка придёт с нулями")
+        self.assertIn("[Console]::OutputEncoding = $oldEnc", block, "старая кодировка не возвращается")
+        self.assertLess(block.index("$oldEnc = [Console]::OutputEncoding"),
+                        block.index("[Text.Encoding]::Unicode"), "кодировка меняется до сохранения старой")
+        self.assertIn("} finally {", block, "кодировка не возвращается в finally")
+        self.assertLess(block.index("[Text.Encoding]::Unicode"), block.index("} finally {"),
+                        "смена кодировки вне блока finally")
+        self.assertLess(block.index("} finally {"), block.index("[Console]::OutputEncoding = $oldEnc"),
+                        "старая кодировка возвращается не в finally")
+
+    def test_reader_checks_the_tool_exit_code_after_restoring(self):
+        block = self.reader_block()
+        self.assertIn("if ($LASTEXITCODE -ne 0) { throw", block,
+                      "код возврата nssm не проверяется: пустой ответ неотличим от отказа")
+        self.assertIn("nssm get $Parameter", block)
+        self.assertLess(block.index("} finally {"), block.index("$LASTEXITCODE"),
+                        "код возврата проверяется внутри finally, а не после возврата кодировки")
+
+    def test_no_raw_nssm_get_reads_remain(self):
+        for path in (COMMON, MODULES / "08-prefect.ps1", MODULES / "09-limit.ps1"):
+            text = path.read_text(encoding="utf-8-sig")
+            for m in re.finditer(r"\(& \$[A-Za-z]+ get ", text):
+                head = text[:m.start()]
+                enclosing = head[head.rindex("function "):].split("{", 1)[0].strip()
+                self.assertIn(enclosing, ("function Get-PerplNssmValue", "function Set-PerplNssmEnvironment"),
+                              "сырое чтение nssm get вне единой функции в " + path.name + ": " + enclosing)
+
+    def test_modules_read_through_the_single_function(self):
+        self.assertIn("Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppParameters'",
+                      module_text("08-prefect.ps1"), "08-prefect читает nssm get в обход единой функции")
+        self.assertIn("Get-PerplNssmValue -NssmPath $nssm -ServiceName $name -Parameter 'AppStdout'",
+                      module_text("09-limit.ps1"), "09-limit читает nssm get в обход единой функции")
+
+    def test_comparisons_do_not_strip_around_the_read_value(self):
+        for path in (COMMON, MODULES / "08-prefect.ps1", MODULES / "09-limit.ps1"):
+            text = path.read_text(encoding="utf-8-sig")
+            self.assertNotIn(".Trim() -ne", text,
+                             "сверка со снятием пробелов вокруг строки nssm: " + path.name)
+
+
+class TestNssmGetEncodingLive(unittest.TestCase):
+    """Живой прогон единого чтения nssm get на подставном nssm.
+
+    Подставной nssm пишет ровно те байты, что настоящий: UTF-16LE. Чтение без Unicode
+    кодировки консоли даёт строку с нулевыми байтами — тогда NULS=True и тест краснеет;
+    это и есть ловля мутации «чтение без Unicode». Настоящий nssm.exe не запускается.
+    """
+
+    def _run(self, value: str, code: int = 0) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живое чтение nssm не проверяется")
+        if os.name != "posix":
+            self.skipTest("подставной nssm — скрипт python: живая проверка только на posix")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stub = tmp / "nssm"
+            stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "sys.stdout.buffer.write(os.environ.get('NSSM_STUB_VALUE', '').encode('utf-16-le'))\n"
+                "sys.stdout.buffer.flush()\n"
+                "sys.exit(int(os.environ.get('NSSM_STUB_CODE', '0')))\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            body = (
+                "$before = [Console]::OutputEncoding.WebName\n"
+                f"$nssm = '{stub}'\n"
+                "try {\n"
+                "  $v = Get-PerplNssmValue -NssmPath $nssm -ServiceName perpl-svc -Parameter ObjectName\n"
+                "  Write-Output ('NULS=' + [bool]($v.Contains([char]0)))\n"
+                "  Write-Output ('VALUE=' + $v)\n"
+                "} catch { Write-Output ('THROW=' + $_.Exception.Message) }\n"
+                "Write-Output ('RESTORED=' + ([Console]::OutputEncoding.WebName -eq $before))\n"
+            )
+            script = tmp / "read.ps1"
+            script.write_text(
+                "$ErrorActionPreference = 'Stop'\n" + f"Import-Module '{COMMON}' -Force\n" + body,
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env["NSSM_STUB_VALUE"] = value
+            env["NSSM_STUB_CODE"] = str(code)
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+                env=env,
+            )
+        return proc.stdout + proc.stderr
+
+    def test_value_comes_clean_without_nul_bytes(self):
+        out = self._run(".\\pplx_svc\r\n")
+        self.assertIn("NULS=False", out, "строка после чтения содержит нулевые байты: " + out)
+        self.assertIn("VALUE=.\\pplx_svc", out, out)
+        self.assertIn("RESTORED=True", out, "кодировка консоли не вернулась после чтения: " + out)
+
+    def test_tool_failure_is_not_read_as_an_empty_value(self):
+        out = self._run("", code=3)
+        self.assertIn("THROW=", out, "отказ nssm принят за пустое значение: " + out)
+        self.assertIn("вернул 3", out, out)
+        self.assertIn("RESTORED=True", out, "кодировка консоли не вернулась после отказа: " + out)
+
+
+class TestServiceLogonRightBySid(unittest.TestCase):
+    """Право «Вход в качестве службы» выдаём сами (живой след 8r5).
+
+    Право выдаёт nssm при set ObjectName, installer его не выдавал, откат и снятие его
+    не снимали: после отката в политике остался SID удалённой pplx_svc (…-1040 в
+    SeServiceLogonRight, 3994/69E81D48 против базовой 3904/4295B95A, отличие единственное).
+    """
+
+    def right_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Set-PerplServiceLogonRight {", t,
+                      "нет выдачи права SeServiceLogonRight в common.psm1")
+        return t.split("function Set-PerplServiceLogonRight {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_the_right_is_se_service_logon_right(self):
+        block = self.right_block()
+        self.assertIn("$right = 'SeServiceLogonRight'", block)
+
+    def test_helper_is_exported(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("Set-PerplServiceLogonRight", t.split("Export-ModuleMember -Function")[1],
+                      "помощник права не экспортирован: снятию установки он недоступен")
+
+    def test_rollback_registers_only_for_the_new_right(self):
+        block = self.right_block()
+        line = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = "
+                "Set-PerplServiceLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }")
+        self.assertIn(line, block, "откат не снимает выданное право")
+        self.assertLess(block.index("already-present"), block.index(line),
+                        "откат регистрируется до проверки «право уже стояло»: чужое право унесёт откат")
+        self.assertLess(block.index(line), block.index("не выдано: контрольная выгрузка его не содержит"),
+                        "откат регистрируется после контрольной выгрузки: выданное право переживёт падение")
+
+    def test_existing_right_is_left_alone(self):
+        block = self.right_block()
+        self.assertIn("if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }",
+                      block, "стоявшее право не отличается от выданного нами")
+
+    def test_entry_matching_is_by_sid_not_text(self):
+        block = self.right_block()
+        self.assertIn("(ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid", block,
+                      "запись права сверяется строкой: secedit пишет локальную учётку именем")
+        self.assertNotIn("$entries -contains", block)
+
+    def test_who_grants_the_right_is_documented(self):
+        block = self.right_block()
+        self.assertIn("nssm", block, "в комментарии нет факта, кто выдаёт право")
+        self.assertIn("LsaAddAccountRights", block, "факт выдачи права nssm не подкреплён разбором исходников")
+
+    def test_service_creation_grants_the_right_before_nssm_sets_the_account(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("$svcSid = Get-PerplAccountSid -Account $ObjectName", t)
+        self.assertLess(t.index("$svcSid = Get-PerplAccountSid -Account $ObjectName"),
+                        t.index("& $NssmPath set $ServiceName ObjectName $ObjectName $ObjectPassword"),
+                        "право выдаётся после того, как nssm поставил учётку: владельца у права нет")
+        self.assertLess(t.index("$svcSid = Get-PerplAccountSid -Account $ObjectName"),
+                        t.index("& $NssmPath install $ServiceName $Program $Arguments"),
+                        "право выдаётся после создания службы")
+
+    def test_uninstall_removes_the_right_by_sid_before_deleting_the_account(self):
+        t = UNINSTALL.read_text(encoding="utf-8-sig")
+        call = "$null = Set-PerplServiceLogonRight -Sid $svcSid -Mode remove"
+        self.assertIn(call, t, "снятие установки не снимает право: висячий SID остаётся в политике")
+        self.assertLess(t.index(call), t.index("Remove-LocalUser -Name $n"),
+                        "право снимается после удаления учётки: SID уже не разрешается")
+
+
+class TestServiceLogonRightLive(unittest.TestCase):
+    """Живой прогон выдачи и снятия права на подменённом secedit.
+
+    secedit подменяется: выгрузка отдаёт INF-текст политики, configure применяет
+    правку, локальная SAM и регистрация отката тоже подменены. Проверяется сама
+    логика: выдача только при отсутствии, откат снимает выданное, стоявшее право
+    не трогается, запись узнаётся по SID, а не по строке.
+    """
+
+    SID = "S-1-5-21-7777777777-8888888888-9999999999-1040"
+    NAME = "pplx_svc"
+    SPEC = (COMMON, "function ConvertTo-PerplRightEntrySid {", "\nfunction Get-PerplNssmDependOn {")
+
+    HARNESS = """param([string]$Script, [string]$Sid, [string]$Mode, [string]$Entries, [string]$ResolveName, [string]$ResolveSid, [switch]$RunRollback)
+$global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-svcright-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path (Join-Path $global:Root 'System32') -Force
+$env:SystemRoot = $global:Root
+$env:TEMP = $global:Root
+$global:Policy = "[Privilege Rights]`r`nSeServiceLogonRight = " + $Entries + "`r`n"
+$global:Configures = 0
+$global:Rollbacks = 0
+$global:Undo = $null
+$global:UndoArgs = $null
+function global:Get-LocalUser { param([string]$Name, $ErrorAction)
+    if ($ResolveName -and $Name -eq $ResolveName -and $ResolveSid) {
+        return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = $ResolveSid } } }
+    return $null }
+function global:Register-PerplRollback { param($Undo, $UndoArgs)
+    $global:Rollbacks++
+    $global:Undo = $Undo
+    $global:UndoArgs = $UndoArgs }
+function global:Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    $path = [regex]::Match([string]$Arguments, '/cfg "([^"]+)"').Groups[1].Value
+    if ([string]$Arguments -like '*/export*') {
+        [IO.File]::WriteAllText($path, $global:Policy, [Text.Encoding]::Unicode)
+        return }
+    if ([string]$Arguments -like '*/configure*') {
+        $global:Configures++
+        $global:Policy = [IO.File]::ReadAllText($path, [Text.Encoding]::Unicode) } }
+. $Script
+try {
+    $r = Set-PerplServiceLogonRight -Sid $Sid -Mode $Mode
+    "RESULT=$($r.result)" } catch { "THROW=$($_.Exception.Message)" }
+if ($RunRollback -and $global:Undo) { $ua = $global:UndoArgs; & $global:Undo @ua }
+"CONFIGURES=$global:Configures"
+"ROLLBACKS=$global:Rollbacks"
+"POLICY=" + (($global:Policy -replace "`r`n", "|") -replace "`n", "|")
+"""
+
+    def segment(self) -> str:
+        path, start, end = self.SPEC
+        text = path.read_text(encoding="utf-8-sig")
+        self.assertIn(start, text, "в common.psm1 нет помощника права по SID")
+        self.assertIn(end, text)
+        return text[text.index(start):text.index(end)]
+
+    def run_right(self, entries: str, mode: str = "add", rollback: bool = False) -> str:
+        import shutil
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая выдача права не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-svcright-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        script = tmp / "functions.ps1"
+        script.write_text(self.segment(), encoding="utf-8")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        argv = [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(script), "-Sid", self.SID,
+                "-Entries", entries, "-ResolveName", self.NAME, "-ResolveSid", self.SID]
+        if mode:
+            argv += ["-Mode", mode]
+        if rollback:
+            argv.append("-RunRollback")
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=120, check=False)
+        return proc.stdout + proc.stderr
+
+    def test_absent_right_is_granted_and_the_sid_lands_in_the_policy(self):
+        out = self.run_right("")
+        self.assertIn("RESULT=added", out, out)
+        self.assertIn("ROLLBACKS=1", out, "откат не зарегистрирован: право переживёт падение")
+        self.assertIn("*" + self.SID, out, "право не легло в политику: " + out)
+
+    def test_granted_right_is_dropped_by_the_registered_rollback(self):
+        out = self.run_right("", rollback=True)
+        self.assertIn("RESULT=added", out, out)
+        policy = [line for line in out.splitlines() if line.startswith("POLICY=")][0]
+        self.assertNotIn("*" + self.SID, policy, "откат не снял выданное право: " + policy)
+
+    def test_right_that_was_already_there_is_left_alone(self):
+        out = self.run_right("*" + self.SID)
+        self.assertIn("RESULT=already-present", out, out)
+        self.assertIn("ROLLBACKS=0", out, "на стоявшее право зарегистрирован откат: снятие унесёт чужое право")
+        self.assertIn("CONFIGURES=0", out, "политика переписывалась при уже стоящем праве")
+
+    def test_entry_is_matched_by_sid_not_by_text(self):
+        out = self.run_right(self.NAME)
+        self.assertIn("RESULT=already-present", out,
+                      "имя учётки в политике не узнано по SID: " + out)
+        self.assertIn("ROLLBACKS=0", out, out)
+
+    def test_removal_drops_the_right(self):
+        out = self.run_right("*" + self.SID, mode="remove")
+        self.assertIn("RESULT=removed", out, out)
+        policy = [line for line in out.splitlines() if line.startswith("POLICY=")][0]
+        self.assertNotIn(self.SID, policy, "снятие не убрало запись: " + policy)
+        self.assertIn("ROLLBACKS=0", out, "снятие зарегистрировало откат")
+
+    def test_removal_of_an_absent_right_does_not_rewrite_the_policy(self):
+        out = self.run_right("*S-1-5-32-544", mode="remove")
+        self.assertIn("RESULT=absent", out, out)
+        self.assertIn("CONFIGURES=0", out, "политика переписывалась без права в ней")
+
+
+class TestAclRemovalBySid(unittest.TestCase):
+    """ACE учётки снимаются по SID через .NET до удаления учётки (живой факт 8r5).
+
+    icacls /remove:g по SID уже удалённой учётки возвращает 1332 и ничего не снимает;
+    снятие через .NET по SID сработало (код 0, контрольный листинг — 0 записей SID).
+    """
+
+    def acl_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Remove-PerplAclSid {", t, "нет снятия ACE учётки по SID")
+        return t.split("function Remove-PerplAclSid {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_removal_goes_through_net_not_icacls(self):
+        block = self.acl_block()
+        self.assertIn("RemoveAccessRuleSpecific($ace)", block, "ACE не снимается .NET-механизмом")
+        self.assertIn("Set-Acl -LiteralPath $Path -AclObject $acl", block, "список доступа не записывается")
+        code = "\n".join(line for line in block.splitlines() if not line.strip().startswith("#"))
+        self.assertNotIn("/remove:g", code, "снятие через icacls /remove:g по SID не работает")
+        self.assertIn("1332", block, "живой факт про 1332 не зафиксирован в коде")
+
+    def test_removal_matches_by_sid_and_checks_the_result(self):
+        block = self.acl_block()
+        self.assertIn("if ($aceSid -ne $Sid) { continue }", block, "ACE сверяется не по SID")
+        self.assertIn("$left = 0", block, "нет контрольного листинга после снятия")
+        self.assertIn("acl-removal", block, "остаток SID не попадает в журнал")
+
+    def test_no_installer_code_removes_aces_by_name(self):
+        self.assertIn("function Remove-PerplAclSid {", COMMON.read_text(encoding="utf-8-sig"),
+                      "в установщике нет снятия ACE по SID")
+        for path in sorted((ROOT / "installer").rglob("*.ps1")) + sorted((ROOT / "installer").rglob("*.psm1")):
+            text = path.read_text(encoding="utf-8-sig")
+            code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+            self.assertNotIn("/remove:g", code,
+                             "снятие ACE через icacls /remove:g не работает по SID в " + path.name)
+
+    def test_module_06_registers_removal_of_its_grants_before_initdb(self):
+        t = module_text("06-agentsecrets.ps1")
+        call = ("Register-PerplRollback -Undo { param($sid, $paths) foreach ($p in ($paths -split '\\|')) "
+                "{ $null = Remove-PerplAclSid -Path $p -Sid $sid } }")
+        self.assertIn(call, t, "откат модуля 06 не снимает выданные ACE")
+        self.assertLess(t.index(call), t.index("Initialize-PerplPostgresData -PgBin"),
+                        "снятие ACE регистрируется после initdb")
+        self.assertLess(t.index("$null = Invoke-PerplProcess -FilePath $icacls -Arguments ('\"' + (Split-Path $logFile) + '\" /grant"),
+                        t.index(call), "снятие ACE регистрируется раньше, чем ACE выданы")
+
+
+class TestAccountRollbackProfile(unittest.TestCase):
+    """Откат учётки снимает и профиль, созданный установкой (живой факт 8r5).
+
+    Откат 01-accounts удалял только учётку: после initdb каждый откат оставлял
+    загруженный куст HKU\\<SID> и папку профиля, профиль pplx_svc того прогона
+    снять не удалось, reg unload возвращал 1.
+    """
+
+    def profile_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Remove-PerplAccountProfile {", t, "нет снятия профиля в откате")
+        return t.split("function Remove-PerplAccountProfile {", 1)[1].split("\nfunction ", 1)[0]
+
+    def account_block(self) -> str:
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Remove-PerplInstalledAccount {", t, "нет единого снятия учётки в откате")
+        return t.split("function Remove-PerplInstalledAccount {", 1)[1].split("\nfunction ", 1)[0]
+
+    def test_profile_hive_is_unloaded_before_the_folder_goes(self):
+        block = self.profile_block()
+        self.assertIn("('HKU\\' + $Sid)", block, "куст профиля не выгружается")
+        self.assertIn("('HKU\\' + $Sid + '_Classes')", block, "куст _Classes не выгружается")
+        self.assertIn("ProfileList", block, "запись ProfileList не снимается")
+        self.assertLess(block.index("reg.exe"), block.index("ProfileList\\' + $Sid"))
+        self.assertLess(block.index("ProfileList\\' + $Sid"), block.index("Remove-Item -LiteralPath $prof"),
+                        "каталог профиля снимается раньше записи реестра")
+        self.assertIn("$Sid + '_Classes'", block)
+
+    def test_profile_removal_is_not_silent(self):
+        block = self.profile_block()
+        self.assertIn("profile-rollback", block, "неудача снятия профиля не попадает в журнал")
+
+    def test_pre_existing_profile_is_left_alone(self):
+        block = self.account_block()
+        self.assertIn("if ((-not $HadProfile) -and $sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }",
+                      block, "профиль снимается без учёта того, был ли он до установки")
+        self.assertIn("[Parameter(Mandatory=$true)][bool]$HadProfile", block)
+
+    def test_profile_goes_before_the_account(self):
+        block = self.account_block()
+        self.assertLess(block.index("Remove-PerplAccountProfile -Sid $sid -Name $Name"),
+                        block.index("Remove-LocalUser -Name $Name"),
+                        "учётка удаляется раньше профиля: профиль остаётся без владельца")
+
+    def test_accounts_rollback_uses_the_helper_and_learns_the_profile_up_front(self):
+        t = module_text("01-accounts.ps1")
+        call = "Register-PerplRollback -Undo { param($a, $had) Remove-PerplInstalledAccount -Name $a -HadProfile $had } -UndoArgs @($name, [bool]$hadProfile)"
+        self.assertIn(call, t, "откат учётки не снимает профиль")
+        self.assertIn("$hadProfile = Test-Path -LiteralPath (Join-Path (Join-Path $env:SystemDrive 'Users') $name)", t)
+        self.assertLess(t.index("$hadProfile = Test-Path"), t.index("New-LocalUser -Name $name"),
+                        "признак профиля снимается после создания учётки")
+
+
+class TestAccountRollbackProfileLive(unittest.TestCase):
+    """Живой прогон снятия учётки в откате на подменённом reg.exe.
+
+    reg.exe подменён скриптом, который пишет вызовы в журнал; ProfilList и каталог
+    профиля живут в подставном SystemDrive. Проверяется порядок: куст → запись
+    ProfileList → каталог → учётка, и то, что профиль, существовавший до установки,
+    не трогается.
+    """
+
+    SID = "S-1-5-21-4444444444-5555555555-6666666666-1041"
+    NAME = "pplx_svc"
+
+    def _run(self, had_profile: bool) -> str:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой откат учётки не проверяется")
+        if os.name != "posix":
+            self.skipTest("подставной reg.exe — скрипт python: живая проверка только на posix")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fake = tmp / "fake"
+            fake.mkdir()
+            log = tmp / "calls.log"
+            log.write_text("", encoding="utf-8")
+            (fake / "System32").mkdir()
+            reg = fake / "System32" / "reg.exe"
+            reg.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "with open(os.environ['PERPL_TEST_LOG'], 'a', encoding='utf-8') as f:\n"
+                "    f.write('reg ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            reg.chmod(0o755)
+            body = (
+                "$ErrorActionPreference = 'Stop'\n"
+                f"Import-Module '{COMMON}' -Force\n"
+                f"$env:SystemRoot = '{fake}'\n"
+                f"$env:SystemDrive = '{fake}'\n"
+                f"$env:PERPL_TEST_LOG = '{log}'\n"
+                "$prof = Join-Path (Join-Path $env:SystemDrive 'Users') '" + self.NAME + "'\n"
+                "$null = New-Item -ItemType Directory -Path $prof -Force\n"
+                "function global:Get-LocalUser { param([string]$Name, $ErrorAction)\n"
+                "    return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = '" + self.SID + "' } } }\n"
+                "function global:Remove-LocalUser { param([string]$Name, $ErrorAction)\n"
+                "    Add-Content -Path $env:PERPL_TEST_LOG -Value ('account ' + $Name) }\n"
+                f"Remove-PerplInstalledAccount -Name '{self.NAME}' -HadProfile ${'true' if had_profile else 'false'}\n"
+                "Write-Output ('PROFILE_EXISTS=' + (Test-Path -LiteralPath $prof))\n"
+            )
+            script = tmp / "rollback.ps1"
+            script.write_text(body, encoding="utf-8")
+            env = dict(os.environ)
+            env["PERPL_TEST_LOG"] = str(log)
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+                env=env,
+            )
+            calls = log.read_text(encoding="utf-8").splitlines()
+        return (proc.stdout + proc.stderr) + "|CALLS=" + ";".join(calls)
+
+    def test_hive_registry_and_folder_go_before_the_account(self):
+        out = self._run(False)
+        self.assertIn("PROFILE_EXISTS=False", out, "каталог профиля не снят: " + out)
+        calls = out.split("|CALLS=")[1]
+        self.assertIn("reg unload HKU\\" + self.SID, calls, "куст профиля не выгружен: " + out)
+        self.assertIn("reg unload HKU\\" + self.SID + "_Classes", calls, "куст _Classes не выгружен: " + out)
+        self.assertIn("ProfileList\\" + self.SID, calls, "запись ProfileList не снята: " + out)
+        self.assertLess(calls.index("reg unload HKU\\" + self.SID), calls.index("ProfileList\\" + self.SID),
+                        "запись реестра снимается раньше выгрузки куста: " + out)
+        self.assertTrue(calls.rstrip(";").endswith("account " + self.NAME),
+                        "учётка удаляется не последней: " + out)
+
+    def test_profile_that_existed_before_the_install_is_left_alone(self):
+        out = self._run(True)
+        self.assertIn("PROFILE_EXISTS=True", out, "профиль, существовавший до установки, снят: " + out)
+        calls = out.split("|CALLS=")[1]
+        self.assertNotIn("reg unload", calls, "трогались кусты профиля, стоявшего до установки: " + out)
+        self.assertIn("account " + self.NAME, calls, "учётка не снята: " + out)
