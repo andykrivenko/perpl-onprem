@@ -718,6 +718,8 @@ def test_readiness_gate_wants_health_and_the_login_module():
                   "$opaqueSidecarUrl = 'http://127.0.0.1:8790'; $opaqueSidecarToken = 'tok'\n"
                   "function Test-PerplServiceOwnsPort { param([string]$ServiceName, [int]$Port) return $true }\n"
                   "function Test-PerplOpaqueToken { param([string]$BaseUrl, [string]$Token) return @{ status = 400; url = 'u' } }\n"
+                  "$serviceLogs = @{}; $logSecrets = @()\n"
+                  "function Get-PerplReadinessLogTail { param([string]$ServiceName, [hashtable]$Logs, [int]$Lines, [string[]]$SecretValues) return '' }\n"
                   "$probe = " + probe +
                   "\ntry {\n" + gate + "\n'OK=' + $ready[$n]\n} catch { 'THROW=' + $_.Exception.Message }\n")
         out = _run_ps(script)
@@ -844,6 +846,8 @@ def test_token_gate_refuses_a_token_the_login_module_rejects():
         script = ("$requiredTables = @('a'); $n = 'AgentSecretsApi'; $ready = @{}\n"
                   "$opaqueSidecarUrl = 'http://127.0.0.1:8790'; $opaqueSidecarToken = 'tok'\n"
                   "$probe = @{ health = 200; opaque = $true; health_url = 'h'; capabilities_url = 'c' }\n"
+                  "$serviceLogs = @{}; $logSecrets = @()\n"
+                  "function Get-PerplReadinessLogTail { param([string]$ServiceName, [hashtable]$Logs, [int]$Lines, [string[]]$SecretValues) return '' }\n"
                   "$tokenProbe = " + probe + "\ntry {\n" + gate + "\n'OK=' + $ready[$n]\n"
                   "} catch { 'THROW=' + $_.Exception.Message }\n")
         out = _run_ps(script)
@@ -1042,6 +1046,8 @@ def test_api_gate_refuses_a_port_held_by_someone_else():
                   "function Test-PerplOpaqueToken { param([string]$BaseUrl, [string]$Token) return @{ status = 400; url = 'u' } }\n"
                   "$probe = @{ health = 200; opaque = $true; health_url = 'h'; capabilities_url = 'c' }\n"
                   "$tokenProbe = @{ status = 400; url = 'u' }\n"
+                  "$serviceLogs = @{}; $logSecrets = @()\n"
+                  "function Get-PerplReadinessLogTail { param([string]$ServiceName, [hashtable]$Logs, [int]$Lines, [string[]]$SecretValues) return '' }\n"
                   "try {\n" + gate + "\n'OK=' + $ready[$n]\n} catch { 'THROW=' + $_.Exception.Message }\n")
         out = _run_ps(script)
         if expected is None:
@@ -1049,3 +1055,79 @@ def test_api_gate_refuses_a_port_held_by_someone_else():
         else:
             throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
             assert len(throws) == 1 and expected in throws[0], out[-600:]
+
+def test_a_readiness_refusal_carries_the_service_log_tail():
+    # Отказ ворот без хвоста журнала слепой: на стенде аудитора одна чистая
+    # установка из пяти ответила 0 на /health за 120 секунд, а к разбору журнал
+    # Api был уже затёрт следующим запуском (D77). Отказ обязан нести хвост.
+    gate = _block(SECRETS_FILE, "$probe = Wait-PerplApiReady -Port $port -TimeoutSec 120",
+                  "A schema and a listening port are not a working vault.")
+    script = ("$n = 'AgentSecretsApi'; $port = 8000; $serviceLogs = @{}\n"
+              "function Wait-PerplApiReady { param([int]$Port, [int]$TimeoutSec)\n"
+              "  return [pscustomobject]@{ health = 0; health_url = 'http://127.0.0.1:8000/health' } }\n"
+              "function Get-PerplReadinessLogTail { param([string]$ServiceName, [hashtable]$Logs, [int]$Lines, [string[]]$SecretValues)\n"
+              "  return (' LOGTAIL_CALLED=' + $ServiceName) }\n"
+              "try {\n" + gate + "\n            }\n'OK=no refusal'\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, out[-600:]
+    assert "answered 0 instead of 200" in throws[0], "смена поведения ворот: " + throws[0]
+    assert "LOGTAIL_CALLED=AgentSecretsApi" in throws[0], \
+        "отказ ворот не несёт хвоста журнала службы: " + throws[0]
+
+
+def test_the_log_tail_in_a_refusal_masks_secret_values(tmp_path=None):
+    # Значения из хранилища и .env не попадают в вывод даже хвостом журнала:
+    # в журнал их пишет и сам Api, и обёртка службы при ошибке.
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    log_out = os.path.join(d, "nssm-secrets-api.out.log")
+    log_err = os.path.join(d, "nssm-secrets-api.err.log")
+    secret_key = "plain-value-one-for-the-test"
+    opaque_token = "plain-value-two-for-the-test"
+    bearer = "plain-bearer-three"
+    db_password = "plain-db-four"
+    keyword_value = "plain-keyword-five"
+    with open(log_out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("[ERROR] startup failed: SECRET_KEY=" + secret_key + "\n")
+        f.write("Authorization: Bearer " + bearer + "\n")
+        f.write("connection postgresql://agentsecrets:" + db_password + "@127.0.0.1:5432/agentsecrets failed\n")
+        f.write("password: " + keyword_value + "\n")
+        f.write("raw value " + opaque_token + " echoed\n")
+        f.write("last line kept for the operator\n")
+    fn = _func_block("Hide-PerplSecretValues") + "\n" + _func_block("Get-PerplReadinessLogTail")
+    prelude = ("$n = 'AgentSecretsApi'; $port = 8000\n"
+               "$serviceLogs = @{ 'AgentSecretsApi' = @{ stdout = " + _ps_string(log_out)
+               + "; stderr = " + _ps_string(log_err) + " } }\n"
+               "$logSecrets = @(" + _ps_string(secret_key) + ", " + _ps_string(opaque_token) + ")\n")
+    gate = _block(SECRETS_FILE, "$probe = Wait-PerplApiReady -Port $port -TimeoutSec 120",
+                  "A schema and a listening port are not a working vault.")
+    script = (prelude
+              + "function Wait-PerplApiReady { param([int]$Port, [int]$TimeoutSec)\n"
+              + "  return [pscustomobject]@{ health = 0; health_url = 'http://127.0.0.1:8000/health' } }\n"
+              + fn + "\n"
+              + "try {\n"
+              + gate
+              + "\n            }\n'OK=no refusal'\n} catch { 'THROW=' + $_.Exception.Message }\n")
+    out = _run_ps(script)
+    throws = [ln for ln in out.splitlines() if ln.startswith("THROW=")]
+    assert len(throws) == 1, out[-800:]
+    message = throws[0]
+    for value in (secret_key, opaque_token, bearer, db_password, keyword_value):
+        assert value not in message, "значение секрета в отказе: " + message
+    assert "<masked>" in message, "маскировка не отмечена в отказе: " + message
+    assert "last line kept for the operator" in message, "хвост журнала не доехал до отказа: " + message
+    assert "absent" in message, "отсутствующий журнал не назван: " + message
+
+
+def test_both_secret_services_get_logs_the_step_can_read():
+    # Хвост читается только из журнала, который кто-то завёл: шаг 07 сам
+    # направляет вывод Api и модуля входа в logs\ и читает настройку обратно.
+    src = SECRETS_FILE.read_text(encoding="utf-8")
+    assert "nssm-secrets-api.out.log" in src and "nssm-secrets-opaque.out.log" in src, \
+        "журналы служб секретов не заводятся"
+    assert "@('AppStdout', $logOut), @('AppStderr', $logErr), @('AppRotateFiles', '1')" in src, \
+        "вывод службы не направлен в журнал"
+    assert "read-back AppStdout for " in src, "настройка журнала не сверена обратным чтением"
+
+

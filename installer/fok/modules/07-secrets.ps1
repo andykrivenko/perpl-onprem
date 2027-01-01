@@ -277,6 +277,63 @@ function Test-PerplProcessDescendsFrom {
     return $false
 }
 
+function Hide-PerplSecretValues {
+    # Secret values never reach a message, not even inside a log tail: the values
+    # this step holds are replaced, and so are the shapes a log writes when it
+    # echoes a header, a password inside a connection string or a key assignment.
+    param(
+        [string]$Text,
+        [string[]]$Values = @()
+    )
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    $result = $Text
+    foreach ($value in @($Values)) {
+        if (-not $value) { continue }
+        # A value shorter than four characters would match unrelated words and
+        # mangle the tail without hiding anything an attacker could use.
+        if ($value.Length -lt 4) { continue }
+        $result = $result.Replace([string]$value, '<masked>')
+    }
+    $result = [regex]::Replace($result, '(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+', '${1}<masked>')
+    $result = [regex]::Replace($result, '(?i)(://[^:/@\s]+:)[^@\s]+(@)', '${1}<masked>${2}')
+    $result = [regex]::Replace($result, "(?i)(?<![A-Za-z_])((?:password|passwd|secret|token|api[_-]?key)[A-Za-z_]*\s*[:=]\s*)(""[^""]*""|'[^']*'|[^\s,;]+)", '${1}<masked>')
+    return $result
+}
+
+function Get-PerplReadinessLogTail {
+    # The tail of the service logs with secrets masked. A readiness refusal that
+    # cannot show why the service failed sends the operator to a log the next start
+    # erases: on the auditor stand 01.01.2027 one clean install of five answered 0
+    # on /health within 120 seconds, and the log of the Api was already overwritten
+    # (D77). An absent log is named rather than hidden: silence would pass for an
+    # empty log.
+    param(
+        [Parameter(Mandatory=$true)][string]$ServiceName,
+        [hashtable]$Logs = @{},
+        [int]$Lines = 20,
+        [string[]]$SecretValues = @()
+    )
+    $entry = $Logs[$ServiceName]
+    if (-not $entry) {
+        return (' Log of ' + $ServiceName + ': the step holds no log path, so this log is not in the refusal.')
+    }
+    $parts = @()
+    foreach ($stream in @('stdout', 'stderr')) {
+        $path = [string]$entry[$stream]
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        if (-not (Test-Path -LiteralPath $path)) {
+            $parts += ($stream + ' log ' + $path + ': absent')
+            continue
+        }
+        $tail = @(Get-Content -LiteralPath $path -Tail $Lines -ErrorAction SilentlyContinue)
+        $text = (@($tail) | ForEach-Object { [string]$_ }) -join ' | '
+        $text = Hide-PerplSecretValues -Text $text -Values $SecretValues
+        if ([string]::IsNullOrWhiteSpace($text)) { $text = 'empty' }
+        $parts += ($stream + ' log ' + $path + ': ' + $text)
+    }
+    return (' Log of ' + $ServiceName + ': ' + ($parts -join '; '))
+}
+
 function Test-PerplServiceOwnsPort {
     # Whether the process listening on the port is the service itself or a process
     # it started, however deep. A foreign process on that port answers health for
@@ -1023,6 +1080,32 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     }
     $result.services_created = $created
 
+    # 6a) Logs for both services. A readiness refusal has to show why the service
+    #     did not come up, and nssm keeps no output unless it is told where: without
+    #     these files the tail of a refusal would always be empty (D77, one clean
+    #     install of five answered 0 on /health and left nothing behind). Rotation
+    #     turns the previous run into .1, so a later start does not erase the log of
+    #     the run that failed.
+    $logDir = Join-Path $root 'logs'
+    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    $logFiles = @{
+        'AgentSecretsApi' = @{ stdout = 'nssm-secrets-api.out.log'; stderr = 'nssm-secrets-api.err.log' }
+        'AgentSecretsOpaque' = @{ stdout = 'nssm-secrets-opaque.out.log'; stderr = 'nssm-secrets-opaque.err.log' }
+    }
+    $serviceLogs = @{}
+    foreach ($n in @('AgentSecretsApi', 'AgentSecretsOpaque')) {
+        $logOut = Join-Path $logDir $logFiles[$n].stdout
+        $logErr = Join-Path $logDir $logFiles[$n].stderr
+        foreach ($pair in @(@('AppStdout', $logOut), @('AppStderr', $logErr), @('AppRotateFiles', '1'))) {
+            & $nssm set $n @($pair) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "nssm set $($pair[0]) for $n returned $LASTEXITCODE" }
+        }
+        $rbOut = Get-PerplNssmValue -NssmPath $nssm -ServiceName $n -Parameter 'AppStdout'
+        if ($rbOut -ne $logOut) { throw "read-back AppStdout for $n`: '$rbOut' instead of '$logOut'" }
+        $serviceLogs[$n] = @{ stdout = $logOut; stderr = $logErr }
+    }
+    $result.service_logs = $serviceLogs
+
     # 6b) Wrapper bin\prefect-vault.cmd from the repository template. On the
     #     live stack every prefect command line goes through it; on FOK it stays
     #     as a diagnostic tool for the operator, and no service depends on it
@@ -1122,6 +1205,9 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     # readiness through that module: started the other way round, the Api waits
     # two minutes for a sidecar that only starts on the next turn of the loop and
     # then refuses. That order is part of the contract, not an accident.
+    # Every refusal below carries the tail of the service log with secrets masked:
+    # the values this step holds never reach the message, not even inside a tail.
+    $logSecrets = @([string]$secretKeyValue, [string]$encryptionKeyValue, [string]$opaqueSidecarToken, [string]$dbPassword)
     foreach ($n in @('AgentSecretsOpaque', 'AgentSecretsApi')) {
         $started[$n] = (Start-PerplService -Name $n -TimeoutSec 180).started
         $argsText = [string]$svc[$n].arguments
@@ -1147,7 +1233,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
                 Start-Sleep -Milliseconds 500
             }
             if ($tablesMissing.Count -gt 0) {
-                throw ('AgentSecretsApi is not ready: database ' + $dbName + ' has no tables ' + ($tablesMissing -join ', ') + ' within 120 seconds. A listening port is not a ready vault.')
+                throw ('AgentSecretsApi is not ready: database ' + $dbName + ' has no tables ' + ($tablesMissing -join ', ') + ' within 120 seconds. A listening port is not a ready vault.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             # A schema with every key table still proves nothing about the
             # service: the Api can hold the database and answer 500 on every
@@ -1162,25 +1248,25 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
             # bearer token, so an Api holding a stale token still sees it true.
             $probe = Wait-PerplApiReady -Port $port -TimeoutSec 120
             if ($probe.health -ne 200) {
-                throw ('AgentSecretsApi is not ready: GET ' + $probe.health_url + ' answered ' + $probe.health + ' instead of 200 within 120 seconds. A schema and a listening port are not a working vault.')
+                throw ('AgentSecretsApi is not ready: GET ' + $probe.health_url + ' answered ' + $probe.health + ' instead of 200 within 120 seconds. A schema and a listening port are not a working vault.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             if (-not $probe.opaque) {
-                throw ('AgentSecretsApi is not ready: GET ' + $probe.capabilities_url + ' does not report opaque true within 120 seconds. The Api answers but cannot reach the OPAQUE sidecar, so enrollment would fail on a vault that looks healthy; check OPAQUE_SIDECAR_URL and OPAQUE_SIDECAR_TOKEN of the application .env and the AgentSecretsOpaque service.')
+                throw ('AgentSecretsApi is not ready: GET ' + $probe.capabilities_url + ' does not report opaque true within 120 seconds. The Api answers but cannot reach the OPAQUE sidecar, so enrollment would fail on a vault that looks healthy; check OPAQUE_SIDECAR_URL and OPAQUE_SIDECAR_TOKEN of the application .env and the AgentSecretsOpaque service.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             # A foreign process on the Api port answers health for itself, so its
             # 200 would be counted as our readiness.
             if (-not (Test-PerplServiceOwnsPort -ServiceName $n -Port $port)) {
-                throw ('AgentSecretsApi is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answers above belong to someone else. A foreign listener that replies 200 makes every check here meaningless and hides a vault that never started.')
+                throw ('AgentSecretsApi is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answers above belong to someone else. A foreign listener that replies 200 makes every check here meaningless and hides a vault that never started.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             # capabilities proves reach, not the token. The token is proven on the
             # module itself: a protocol route with a body it cannot parse answers
             # 400 when the bearer is accepted and 401 when it is not.
             $tokenProbe = Test-PerplOpaqueToken -BaseUrl $opaqueSidecarUrl -Token $opaqueSidecarToken
             if ($tokenProbe.status -eq 401) {
-                throw ('AgentSecretsApi is not ready: the OPAQUE sidecar at ' + $opaqueSidecarUrl + ' rejected the bearer token of the application .env (401 on POST ' + $tokenProbe.url + '), so enrollment fails even though the Api reports the login module healthy. The address and the token must be the pair the AgentSecretsOpaque service runs with; align the .env with the store.')
+                throw ('AgentSecretsApi is not ready: the OPAQUE sidecar at ' + $opaqueSidecarUrl + ' rejected the bearer token of the application .env (401 on POST ' + $tokenProbe.url + '), so enrollment fails even though the Api reports the login module healthy. The address and the token must be the pair the AgentSecretsOpaque service runs with; align the .env with the store.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             if ($tokenProbe.status -ne 400) {
-                throw ('AgentSecretsApi is not ready: POST ' + $tokenProbe.url + ' with a malformed body answered ' + $tokenProbe.status + ' instead of 400, so the token gate is not proven. An unproven gate is not a ready vault.')
+                throw ('AgentSecretsApi is not ready: POST ' + $tokenProbe.url + ' with a malformed body answered ' + $tokenProbe.status + ' instead of 400, so the token gate is not proven. An unproven gate is not a ready vault.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             $ready[$n] = ('schema ' + $requiredTables.Count + ' tables, health 200, opaque ready, token proven')
         } else {
@@ -1196,11 +1282,11 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
                 if ($answered) { break }
                 Start-Sleep -Milliseconds 500
             }
-            if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" }
+            if (-not $answered) { throw "service $n did not answer on 127.0.0.1:$port within 120 seconds after start" + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets) }
             # The same belongs-to check for the login module: a stranger holding
             # its port would make the Api report a module that is not running.
             if (-not (Test-PerplServiceOwnsPort -ServiceName $n -Port $port)) {
-                throw ('service ' + $n + ' is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answer came from someone else. A foreign listener on that port would make the Api report a login module that is not running.')
+                throw ('service ' + $n + ' is not ready: port ' + $port + ' is not held by service ' + $n + ' or a process it started, so the answer came from someone else. A foreign listener on that port would make the Api report a login module that is not running.' + (Get-PerplReadinessLogTail -ServiceName $n -Logs $serviceLogs -SecretValues $logSecrets))
             }
             $ready[$n] = 'tcp'
         }
