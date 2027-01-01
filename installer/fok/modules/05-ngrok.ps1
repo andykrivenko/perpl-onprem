@@ -11,11 +11,16 @@ Invoke-PerplStep -Name 'ngrok' -Body {
     # Загрузка идёт архивом вендора (archive_url), а не бинарником: source_url
     # у ngrok пуст намеренно. Распаковка даёт ngrok.exe, который затем сверяется
     # с парой size_bytes + sha256 установленного бинарника.
+    # Пути загрузки вычисляются здесь, а не внутри $fetch: их должны знать и
+    # откатные записи, которые регистрируются ДО загрузки. Иначе отказ после
+    # Copy-Item (несовпадение с манифестом, сбой распаковки) оставлял бы и
+    # распакованный бинарник, и временный каталог.
+    $zip = Join-Path $env:TEMP 'perpl-ngrok.zip'
+    $unpack = Join-Path $env:TEMP ('perpl-ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
+    $cleanTemp = { param($u, $z) if (Test-Path $u) { Remove-Item $u -Recurse -Force }; if (Test-Path $z) { Remove-Item $z -Force } }
     $fetch = {
         if (-not $e.archive_url) { throw 'ngrok отсутствует на площадке, а архивный источник в манифесте не заполнен' }
-        $zip = Join-Path $env:TEMP 'perpl-ngrok.zip'
         Invoke-PerplDownload -Url $e.archive_url -OutFile $zip -ExpectedSize $e.archive_size_bytes -ExpectedSha256 $e.archive_sha256
-        $unpack = Join-Path $env:TEMP ('perpl-ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
         Expand-Archive -Path $zip -DestinationPath $unpack -Force
         Copy-Item (Join-Path $unpack 'ngrok.exe') $ngrokPath -Force
         Remove-Item $zip -Force -ErrorAction SilentlyContinue
@@ -27,8 +32,11 @@ Invoke-PerplStep -Name 'ngrok' -Body {
     }
     if (-not (Test-Path $ngrokPath)) {
         New-Item -ItemType Directory -Path (Split-Path $ngrokPath) -Force | Out-Null
-        & $fetch
+        # Откат регистрируется до загрузки: & $fetch бросает исключение уже после
+        # Copy-Item, и без записи в стек распакованный ngrok.exe остался бы на месте.
         Register-PerplRollback -Undo { param($p) if (Test-Path $p) { Remove-Item $p -Force } } -UndoArgs @($ngrokPath)
+        Register-PerplRollback -Undo $cleanTemp -UndoArgs @($unpack, $zip)
+        & $fetch
     } else {
         $f = Get-Item $ngrokPath
         $liveHash = Get-PerplFileHash -Path $ngrokPath
@@ -37,8 +45,12 @@ Invoke-PerplStep -Name 'ngrok' -Body {
             $bak = Join-Path (Join-Path $script:Root 'state\backup') ('ngrok-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
             New-Item -ItemType Directory -Path $bak -Force | Out-Null
             Copy-Item $ngrokPath $bak -Force
-            & $fetch
+            # Загрузка перезаписывает прежний бинарник, поэтому возврат из бэкапа
+            # регистрируется до неё: иначе отказ после Copy-Item оставил бы
+            # несовпавший файл и потерял прежний.
             Register-PerplRollback -Undo { param($b, $np) Copy-Item (Join-Path $b 'ngrok.exe') $np -Force } -UndoArgs @($bak, $ngrokPath)
+            Register-PerplRollback -Undo $cleanTemp -UndoArgs @($unpack, $zip)
+            & $fetch
         }
     }
 
