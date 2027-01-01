@@ -131,10 +131,33 @@ def command_snapshot(argv):
     return 0
 
 
+# Сервер Prefect 3.9.8 отвечает 422 на limit больше 200 (дефект D59): запрос с
+# пределом 500 ломал registered, delete и ворота W82-12. Поэтому страницы по
+# 200 и offset до короткой страницы.
+_PAGE_SIZE = 200
+
+
+async def read_deployments_paged(client):
+    """Все развёртывания сервера постранично, с пределом страницы 200."""
+    out = []
+    offset = 0
+    while True:
+        # Первая страница запрашивается так же, как раньше: без offset. Дальше
+        # offset растёт на размер страницы.
+        if offset == 0:
+            page = list(await client.read_deployments(limit=_PAGE_SIZE) or [])
+        else:
+            page = list(await client.read_deployments(limit=_PAGE_SIZE, offset=offset) or [])
+        out.extend(page)
+        if len(page) < _PAGE_SIZE:
+            return out
+        offset += len(page)
+
+
 async def registered_rows():
     get_client = _client_module()
     async with get_client() as client:
-        return await client.read_deployments(limit=500)
+        return await read_deployments_paged(client)
 
 
 def command_registered(argv):
@@ -151,10 +174,31 @@ def command_registered(argv):
     return 0
 
 
+def _is_not_found(e):
+    """Отсутствие пула на сервере, без зависимости от класса исключения Prefect."""
+    return any(cls.__name__ == "ObjectNotFound" for cls in type(e).__mro__)
+
+
 async def pool_state(name):
+    """Состояние пула как JSON. Отсутствие пула — это данные, а не отказ (D58).
+
+    Шаг 08 решает по этому ответу, создавать пул или нет: читать его текстовой
+    таблицей CLI нельзя, при ширине 80 имя обрезается.
+    """
     get_client = _client_module()
     async with get_client() as client:
-        pool = await client.read_work_pool(name)
+        try:
+            pool = await client.read_work_pool(name)
+        except Exception as e:
+            if _is_not_found(e):
+                return {
+                    "name": name,
+                    "exists": False,
+                    "type": "",
+                    "is_paused": False,
+                    "workers": [],
+                }
+            raise
         workers = await client.read_workers_for_work_pool(name)
         out_workers = []
         for w in workers or []:
@@ -165,6 +209,7 @@ async def pool_state(name):
             })
         return {
             "name": str(getattr(pool, "name", name) or name),
+            "exists": True,
             "type": str(getattr(pool, "type", "") or ""),
             "is_paused": bool(getattr(pool, "is_paused", False)),
             "workers": out_workers,
@@ -195,7 +240,7 @@ async def delete_by_names(client, names, except_names=None):
     откат обязан проходить и после того, как регистрация упала на середине.
     """
     keep = [str(n) for n in (except_names or [])]
-    deployments = await client.read_deployments(limit=500)
+    deployments = await read_deployments_paged(client)
     index = {}
     for d in deployments or []:
         index.setdefault(str(getattr(d, "name", "") or ""), d)

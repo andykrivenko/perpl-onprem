@@ -800,7 +800,7 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
                 if (-not $want.ContainsKey($nm)) { $f12 += ('deployment_extra:' + $nm) }
             }
         }
-        if (-not $poolState) { $f12 += ('worker_pool_absent:' + $pool12) }
+        if (-not $poolState -or -not [bool]$poolState.exists) { $f12 += ('worker_pool_absent:' + $pool12) }
         else {
             if ([string]$poolState.type -ne 'process') { $f12 += ('worker_pool_type:' + [string]$poolState.type) }
             if ($poolState.is_paused) { $f12 += 'worker_pool_paused' }

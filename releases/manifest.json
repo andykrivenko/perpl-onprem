@@ -93,8 +93,8 @@
       "pypi_wheel_size_bytes": 41414,
       "pypi_wheel_sha256": "2852C15356310E746E0CA4B8B90D55077B52D6F0E34320B4BBAADBEA5024BAC2",
       "inputs_path": "requirements\\mcp-proxy.txt",
-      "inputs_size_bytes": 24124,
-      "inputs_sha256": "F98FA03E991A4B7B0FCFF435ECDF1309081A3A62565ABF5899EC41BEDB6B622F"
+      "inputs_size_bytes": 24821,
+      "inputs_sha256": "1DB9D6DDD0B4C9C7585A055003E1D502D384A72F98C6EDDF98B715995B11AB27"
     },
     "keychain-auth": {
       "version": "4.1.0",

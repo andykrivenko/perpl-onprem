@@ -11,17 +11,33 @@
 
 function Get-PerplProfileServiceSid {
     # SID of the account a service runs under. Well-known service accounts have
-    # fixed SIDs; any other account name (local or domain) is translated by the
-    # operating system itself, so the profile never guesses.
+    # fixed SIDs. A local account is resolved through the local user database:
+    # Win32_Service reports a local account as '.\name', and NTAccount('.\name')
+    # does not resolve at all while the bare name resolves through Get-LocalUser
+    # (live laptop_2, the same lesson as 06-agentsecrets.ps1). A qualified
+    # name is translated by the operating system itself; a name that does not
+    # translate stops the step and names itself, so the profile neither guesses
+    # nor drops a service silently.
     param([Parameter(Mandatory=$true)][string]$StartName)
     switch ($StartName) {
         'LocalSystem' { return 'S-1-5-18' }
         'NT AUTHORITY\LocalService' { return 'S-1-5-19' }
         'NT AUTHORITY\NetworkService' { return 'S-1-5-20' }
     }
-    $acct = New-Object System.Security.Principal.NTAccount($StartName)
-    $sid = $acct.Translate([System.Security.Principal.SecurityIdentifier])
-    return $sid.Value
+    $bare = $StartName
+    if ($bare.StartsWith('.\')) { $bare = $bare.Substring(2) }
+    if ($bare -notmatch '\\') {
+        $user = Get-LocalUser -Name $bare -ErrorAction SilentlyContinue
+        if (-not $user) { throw "profile: local account $bare of service account $StartName is not found, its SID cannot be read" }
+        return [string]$user.SID.Value
+    }
+    try {
+        $acct = New-Object System.Security.Principal.NTAccount($StartName)
+        $sid = $acct.Translate([System.Security.Principal.SecurityIdentifier])
+        return $sid.Value
+    } catch {
+        throw "profile: SID of service account $StartName is not translated: $($_.Exception.Message)"
+    }
 }
 
 Invoke-PerplStep -Name 'profile' -Body {
@@ -120,7 +136,10 @@ Invoke-PerplStep -Name 'profile' -Body {
     )
 
     # 5) Key paths of the node, derived from the install root only.
-    $paths = [ordered]@{
+    # A plain hashtable, not [ordered]: New-PerplNodeProfile takes the facts as
+    # a hashtable and refuses any other dictionary type (common.psm1), and it
+    # sorts the path keys itself, so the order here would be lost anyway.
+    $paths = @{
         install_root = $root
         releases     = (Join-Path $root 'releases')
         logs         = (Join-Path $root 'logs')

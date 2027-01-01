@@ -92,6 +92,86 @@ function Get-PerplStepStatus {
     return $null
 }
 
+function Get-PerplInterruptedStep {
+    # Шаг, на котором прогон установки оборвался. След оборванного прогона в
+    # журнале — start без последующих ok/fail: процесс убили, откат не дошёл.
+    # Возвращается имя последнего такого шага или $null. Красный шаг сюда не
+    # попадает (у него последний след fail), пропущенный — тоже (skip).
+    # Нужен оркестратору: откат и его стек живут в памяти процесса, поэтому
+    # возобновление после обрыва запрещено машинно (D64).
+    if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $null }
+    $last = [ordered]@{}
+    foreach ($line in [System.IO.File]::ReadLines($script:JournalPath)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try {
+            $o = $line | ConvertFrom-Json
+        } catch { continue }
+        $ev = [string]$o.event
+        if ($ev -ne 'start' -and $ev -ne 'ok' -and $ev -ne 'fail' -and $ev -ne 'skip') { continue }
+        $last[[string]$o.step] = $ev
+    }
+    $interrupted = $null
+    foreach ($step in $last.Keys) {
+        if ($last[$step] -eq 'start') { $interrupted = $step }
+    }
+    return $interrupted
+}
+
+function Get-PerplStackPortHolders {
+    # Службы стека, которые держат порты стека прямо сейчас, в виде 'имя (порт N)'.
+    # Нужно отказу после обрыва (D64): сообщение «порт занят» без имени службы не
+    # говорит оператору, кто именно держит порт и что с этим делать.
+    param([object[]]$Ports = @())
+    $found = @()
+    foreach ($p in @($Ports)) {
+        $port = [int]$p
+        if ($port -lt 1) { continue }
+        if (Test-PerplPortFree -Port $port) { continue }
+        $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+        foreach ($h in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
+            $svcKey = [string](Get-PerplPortHolderService -ProcessId ([int]$h))
+            if ([string]::IsNullOrWhiteSpace($svcKey)) { continue }
+            $found += ($svcKey + ' (порт ' + $port + ')')
+        }
+    }
+    return @($found | Select-Object -Unique)
+}
+
+function Get-PerplRecordedList {
+    # Список, который шаг записал в журнал отдельным info-событием. Возобновление
+    # пропускает уже зелёные шаги, поэтому переменная прогона пуста, а факт обязан
+    # дойти до итогового сообщения (D64): читаем его из журнала.
+    param([Parameter(Mandatory=$true)][string]$Field)
+    if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return @() }
+    $values = @()
+    foreach ($line in [System.IO.File]::ReadLines($script:JournalPath)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try {
+            $o = $line | ConvertFrom-Json
+        } catch { continue }
+        if ([string]$o.event -ne 'info' -or -not $o.data) { continue }
+        if (-not ($o.data.PSObject.Properties.Name -contains $Field)) { continue }
+        $values += @($o.data.$Field)
+    }
+    return @($values | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Get-PerplRecordedEngineModelWithoutKey {
+    # Движок поднят без ключа модели по журналу: шаг движка при возобновлении
+    # пропускается, и итоговое сообщение иначе молчало бы об этом (D64).
+    if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $false }
+    foreach ($line in [System.IO.File]::ReadLines($script:JournalPath)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try {
+            $o = $line | ConvertFrom-Json
+        } catch { continue }
+        if ([string]$o.event -ne 'info' -or -not $o.data) { continue }
+        if (-not ($o.data.PSObject.Properties.Name -contains 'model_alive')) { continue }
+        if ($o.data.model_alive -eq $false) { return $true }
+    }
+    return $false
+}
+
 function Register-PerplRollback {
     # Откат передаётся ЯВНЫМИ аргументами, без семантики замыканий: GetNewClosure
     # копирует переменные области, в которой вызван (здесь — регистратора), а не
@@ -1835,7 +1915,7 @@ function Select-PerplTunnelAddress {
 # аудита P4E 01.01.2027); полноту экспорта стережёт машинный тест
 # tests/test_common_exports.py — он разбирает вызовы, а не список имён.
 Export-ModuleMember -Function `
-    Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
+    Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, Get-PerplInterruptedStep, Get-PerplStackPortHolders, Get-PerplRecordedList, Get-PerplRecordedEngineModelWithoutKey, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
     Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Invoke-PerplUserRightPolicy, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
