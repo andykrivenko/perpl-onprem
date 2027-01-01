@@ -157,8 +157,8 @@ Invoke-PerplStep -Name 'limit' -Body {
         & $nssm set $name @($pair) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "nssm set $($pair[0]) for $name returned $LASTEXITCODE" }
     }
-    $rbOut = (& $nssm get $name AppStdout 2>$null) -join ''
-    if ($rbOut.Trim() -ne $logOut) { throw "read-back AppStdout: '$rbOut' instead of '$logOut'" }
+    $rbOut = Get-PerplNssmValue -NssmPath $nssm -ServiceName $name -Parameter 'AppStdout'
+    if ($rbOut -ne $logOut) { throw "read-back AppStdout: '$rbOut' instead of '$logOut'" }
     $result.stdout = $logOut
     $result.stderr = $logErr
 

@@ -431,12 +431,24 @@ Invoke-PerplStep -Name 'agentsecrets' -Body {
         }
         $null = Invoke-PerplProcess -FilePath $icacls -Arguments ('"' + $dataDir + '" /grant "' + $pgAccount + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
         $null = Invoke-PerplProcess -FilePath $icacls -Arguments ('"' + (Split-Path $logFile) + '" /grant "' + $pgAccount + ':M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        # The granted ACEs are registered for removal as well, and by SID through
+        # .NET: a live 8r5 cleanup showed icacls /remove:g against an already
+        # deleted account returns 1332 and removes nothing, while the .NET purge by
+        # SID works. The rollback runs before the account rollback of module 01
+        # (later registration runs earlier), so the SID is still resolvable; the
+        # data directory ACE dies with the directory, the traversal and
+        # log-directory ACEs do not.
+        $pgSid = ''
+        $pgUser = Get-LocalUser -Name $pgAccount -ErrorAction SilentlyContinue
+        if ($pgUser -and $pgUser.SID) { $pgSid = [string]$pgUser.SID.Value }
+        if ($pgSid) {
+            $aclPaths = @($root, (Join-Path $root 'state'), $dataDir, (Split-Path $logFile))
+            Register-PerplRollback -Undo { param($sid, $paths) foreach ($p in ($paths -split '\|')) { $null = Remove-PerplAclSid -Path $p -Sid $sid } } -UndoArgs @($pgSid, ($aclPaths -join '|'))
+        }
         # Rollback of the data directory is registered before initdb runs, not
         # after it succeeds: a refused or interrupted initdb leaves a half-filled
         # directory behind, and a late registration would never remove it (defect
-        # found reviewing the 8r4 run, 01.01.2027). The directory goes with its
-        # own ACL entry; the traversal and log-directory grants stay, exactly as
-        # the ACEs of 91-acceptance-82 are left in place.
+        # found reviewing the 8r4 run, 01.01.2027).
         Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($dataDir)
         Initialize-PerplPostgresData -PgBin $pgBin -DataDir $dataDir -Account $pgAccount -Password $pgPassword -LogFile $logFile
         if (-not (Test-Path -LiteralPath $versionFile)) { throw "initdb finished but PG_VERSION is absent: $versionFile" }

@@ -114,14 +114,14 @@ function Install-PerplCmdService {
     Register-PerplRollback -Undo { param($np, $sn) & $np remove $sn confirm | Out-Null } -UndoArgs @($NssmPath, $ServiceName)
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { throw "service $ServiceName was not created (read-back is empty)" }
-    $rbDir = (& $NssmPath get $ServiceName AppDirectory 2>$null) -join ''
-    $rbObj = (& $NssmPath get $ServiceName ObjectName 2>$null) -join ''
+    $rbDir = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppDirectory'
+    $rbObj = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'ObjectName'
     $rbStart = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartMode
-    $rbParams = (& $NssmPath get $ServiceName AppParameters 2>$null) -join ''
-    if ($rbDir.Trim() -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' instead of '$AppDirectory'" }
+    $rbParams = Get-PerplNssmValue -NssmPath $NssmPath -ServiceName $ServiceName -Parameter 'AppParameters'
+    if ($rbDir -ne $AppDirectory) { throw "read-back AppDirectory: '$rbDir' instead of '$AppDirectory'" }
     if ($rbObj -notmatch [regex]::Escape($expectObject)) { throw "read-back ObjectName did not match '$expectObject': '$rbObj'" }
     if ($rbStart -ne 'Auto') { throw "read-back StartMode: $rbStart instead of Auto" }
-    if ($rbParams.Trim() -ne $Arguments) { throw "read-back AppParameters: '$rbParams' instead of '$Arguments'" }
+    if ($rbParams -ne $Arguments) { throw "read-back AppParameters: '$rbParams' instead of '$Arguments'" }
     return @{ name = $ServiceName; created = $true; status = $svc.Status.ToString() }
 }
 
