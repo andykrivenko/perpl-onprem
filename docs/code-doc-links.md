@@ -257,6 +257,7 @@
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
+| `installer/fok/modules/01-accounts.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-secedit-sverka-vygruzki.md` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
@@ -610,7 +611,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 38 |
+| `docs/perpl-karta-rabot.md` | 39 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |

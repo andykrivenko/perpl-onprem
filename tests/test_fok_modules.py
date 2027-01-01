@@ -1324,8 +1324,17 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
         self.assertIn("function Set-PerplBatchLogonRight {", t)
         return t.split("function Set-PerplBatchLogonRight {", 1)[1].split("\nInvoke-PerplStep -Name 'accounts'", 1)[0]
 
+    def cycle_block(self) -> str:
+        # Цикл правки политики один на пакет и живёт в common.psm1: свойства цикла —
+        # выгрузка, применение, контрольная выгрузка, откат — проверяются в нём, а
+        # модуль 01 держит только свой ответ и имя права.
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Invoke-PerplUserRightPolicy {", t,
+                      "нет общего цикла правки политики в common.psm1")
+        return t.split("function Invoke-PerplUserRightPolicy {", 1)[1].split("\nfunction ", 1)[0]
+
     def test_right_is_applied_with_secedit_and_checked_by_control_export(self):
-        b = self.block()
+        b = self.cycle_block()
         self.assertIn("/export /cfg", b)
         self.assertIn("/configure /db", b)
         self.assertIn("/areas USER_RIGHTS", b)
@@ -1333,6 +1342,9 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
         self.assertIn("контрольная выгрузка", b)
         self.assertIn("if ($Mode -eq 'add' -and -not $nowPresent) { throw", b)
         self.assertIn("if ($Mode -eq 'remove' -and $nowPresent) { throw", b)
+        # Модуль 01 своего цикла не держит: он зовёт общий помощник со своим именем права.
+        self.assertIn("return Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode $Mode",
+                      module_text("01-accounts.ps1"), "модуль 01 не зовёт общий цикл права")
 
     def test_configure_runs_silently_and_never_asks_to_overwrite(self):
         # Красное окно 31.12.2026: secedit с /overwrite в неинтерактивном задании
@@ -1340,13 +1352,13 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
         # ответа нет, код 3, право не применяется. Проверенный рецепт E2.3 на FOK и
         # W82SIM на laptop_2 шёл с /quiet и без /overwrite: sdb каждый раз новая и
         # пустая, перезаписывать в ней нечего. Тест пинит рецепт по всем вызовам
-        # /configure в модуле, поэтому второй вызов тоже обязан нести /quiet.
-        t = module_text("01-accounts.ps1")
+        # /configure в общем цикле, поэтому второй вызов тоже обязан нести /quiet.
+        t = self.cycle_block()
         calls = [
             line for line in t.splitlines()
             if "Invoke-PerplProcess" in line and "/configure /db" in line
         ]
-        self.assertTrue(calls, "в модуле нет вызова secedit /configure: право не применится")
+        self.assertTrue(calls, "в общем цикле нет вызова secedit /configure: право не применится")
         for line in calls:
             self.assertIn("/areas USER_RIGHTS /quiet", line, (
                 "вызов secedit /configure без /quiet ждёт ответа в неинтерактивном запуске: " + line.strip()
@@ -1354,6 +1366,9 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
             self.assertNotIn("/overwrite", line, (
                 "secedit /configure с /overwrite спрашивает подтверждение перезаписи базы: " + line.strip()
             ))
+        # Свой вызов применения политики у модуля 01 не завёлся: цикл один на пакет.
+        self.assertNotIn("/configure /db", module_text("01-accounts.ps1"),
+                         "у модуля 01 снова свой вызов secedit /configure")
 
     def test_sid_comes_from_the_account_not_from_its_name(self):
         t = module_text("01-accounts.ps1")
@@ -1362,14 +1377,15 @@ class TestBatchLogonRightForProbe(unittest.TestCase):
         self.assertIn("if (-not $svcUser) { throw", t)
 
     def test_grant_is_idempotent_and_rollback_covers_only_a_new_grant(self):
-        b = self.block()
+        b = self.cycle_block()
         self.assertIn("if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'", b)
         # Откат регистрируется внутри самой выдачи, сразу после применения политики и
         # ДО контрольной проверки: красный №3 этапа 4 (FOK 31.12.2026) показал, что
         # throw проверки оставлял выданное право на узле, потому что регистрация
         # стояла после неё и до неё не доходило.
-        undo = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = "
-                "Set-PerplBatchLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }")
+        # Откат зовёт тот же общий цикл: право то же, режим — снятие.
+        undo = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($r, $s) $null = "
+                "Invoke-PerplUserRightPolicy -Right $r -Sid $s -Mode remove } -UndoArgs @($Right, $Sid) }")
         self.assertIn(undo, b)
         self.assertLess(b.index("/configure /db"), b.index(undo), "откат регистрируется после применения политики")
         check = "# Контрольная выгрузка: она и только она решает"
@@ -4047,16 +4063,21 @@ try {
         accounts = (MODULES / "01-accounts.ps1").read_text(encoding="utf-8-sig")
         self.assertNotIn("function ConvertTo-PerplRightSid {", accounts,
                          "копия общей сверки права вернулась в модуль 01")
+        # Сверка записи права по SID теперь одна и живёт в общем цикле правки политики:
+        # у трёх точек её нет, они зовут общий цикл, а сверка записи — в common.psm1.
+        for needle in ("ConvertTo-PerplRightSid -Entry", "-contains $Sid", "/areas USER_RIGHTS"):
+            for path in (MODULES / "01-accounts.ps1", UNINSTALL, MODULES / "91-acceptance-82.ps1"):
+                text = path.read_text(encoding="utf-8-sig")
+                self.assertNotIn(needle, text, "своя сверка записи или свой цикл права вернулись: "
+                                 + path.name + " " + needle)
         for path in (MODULES / "01-accounts.ps1", UNINSTALL, MODULES / "91-acceptance-82.ps1"):
-            text = path.read_text(encoding="utf-8-sig")
-            self.assertNotIn("$needle", text, "сверка по строке вернулась: " + path.name)
-            self.assertIn("ConvertTo-PerplRightSid -Entry", text, "запись не переводится в SID: " + path.name)
-        for path in (UNINSTALL, MODULES / "91-acceptance-82.ps1"):
             text = path.read_text(encoding="utf-8-sig")
             self.assertNotIn("function ConvertTo-PerplRightSid {", text,
                              "копия общей сверки права вернулась: " + path.name)
-            self.assertIn("ConvertTo-PerplRightSid -Entry", text,
-                          "запись не переводится в SID: " + path.name)
+            self.assertIn("Invoke-PerplUserRightPolicy", text,
+                          "точка не зовёт общий цикл права: " + path.name)
+        self.assertGreaterEqual(shared.count("ConvertTo-PerplRightSid -Entry"), 3,
+                                "сверка записи права по SID потерялась из общего цикла")
 
     def test_the_sid_entry_conversion_is_defined_once_in_the_package(self):
         # D45: повторяющийся блок снят в общий помощник. Сверка записи права по SID
@@ -4070,6 +4091,275 @@ try {
         self.assertEqual(defined, ["common.psm1"],
                          "сверка записи права по SID обязана быть определена один раз: "
                          + ", ".join(defined))
+
+
+class TestUserRightPolicyCycleShared(unittest.TestCase):
+    """Цикл правки политики узла через secedit — один общий помощник (D46).
+
+    Цикл «выгрузка политики, правка строки права, применение, контрольная выгрузка»
+    лежал четырьмя реализациями: Set-PerplBatchLogonRight модуля 01,
+    Set-PerplServiceLogonRight в common.psm1, Remove-PerplBatchLogonRight снятия
+    установки и чтение политики в Test-Perpl82BatchLogonRight приёмки 8.2. Копии
+    расходились: снятие не умело дописывать отсутствующую строку права, приёмка
+    считала неудачную выгрузку отсутствием права, снятие возвращало строку вместо
+    хэша. Теперь цикл один — Invoke-PerplUserRightPolicy в common.psm1, — и
+    параметризован именем права и режимом; точки вызова держат только свои ответы.
+    """
+
+    CYCLE = "function Invoke-PerplUserRightPolicy {"
+    # Спецификация точки: файл, начало функции, конец её тела, обязательный вызов
+    # общего помощника. Тело цикла в точке не остаётся: иначе копии разойдутся снова.
+    SITES = (
+        (MODULES / "01-accounts.ps1", "function Set-PerplBatchLogonRight {",
+         "\nInvoke-PerplStep -Name 'accounts'",
+         "Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode $Mode"),
+        (COMMON, "function Set-PerplServiceLogonRight {", "\nfunction Remove-PerplAclSid {",
+         "Invoke-PerplUserRightPolicy -Right 'SeServiceLogonRight' -Sid $Sid -Mode $Mode"),
+        (UNINSTALL, "function Remove-PerplBatchLogonRight {", "\nif (-not $KeepAccounts) {",
+         "Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode remove"),
+        (MODULES / "91-acceptance-82.ps1", "    function Test-Perpl82BatchLogonRight {",
+         "    # Запуск процесса от служебной учётки",
+         "Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode read"),
+    )
+
+    def package_files(self):
+        root = ROOT / "installer" / "fok"
+        return sorted(list(root.rglob("*.ps1")) + list(root.rglob("*.psm1")))
+
+    def site_body(self, path, start, end) -> str:
+        text = path.read_text(encoding="utf-8-sig")
+        self.assertIn(start, text, "в файле нет точки правки права: " + path.name)
+        self.assertIn(end, text, "не найден конец тела точки правки права: " + path.name)
+        return text[text.index(start):text.index(end)]
+
+    def cycle_block(self) -> str:
+        text = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn(self.CYCLE, text, "в common.psm1 нет общего помощника правки политики")
+        return text[text.index(self.CYCLE):].split("\nfunction ", 1)[0]
+
+    def test_the_cycle_is_defined_once_in_the_package(self):
+        files = self.package_files()
+        self.assertGreater(len(files), 10, "не найдены файлы установщика для сверки")
+        defined = [path.name for path in files
+                   if self.CYCLE in path.read_text(encoding="utf-8-sig")]
+        self.assertEqual(defined, ["common.psm1"],
+                         "правка политики через secedit обязана быть определена один раз: "
+                         + ", ".join(defined))
+        # Применение политики осталось одно на пакет: четыре копии цикла означали
+        # четыре вызова secedit /configure и четыре рецепта применения.
+        configured = sum(path.read_text(encoding="utf-8-sig").count("/configure /db")
+                         for path in files)
+        self.assertEqual(configured, 1, "вызовов применения политики должно быть ровно один")
+        exported = sum(path.read_text(encoding="utf-8-sig").count("/export /cfg")
+                       for path in files)
+        self.assertEqual(exported, 2,
+                         "выгрузок политики должно быть ровно две: начальная и контрольная")
+
+    def test_every_site_calls_the_shared_cycle_and_keeps_no_copy(self):
+        for path, start, end, call in self.SITES:
+            body = self.site_body(path, start, end)
+            self.assertIn(call, body,
+                          "точка правки права не зовёт общий помощник: " + path.name)
+            self.assertNotIn("/configure", body,
+                             "в точке осталась своя копия применения политики: " + path.name)
+            self.assertNotIn("/export /cfg", body,
+                             "в точке осталась своя копия выгрузки политики: " + path.name)
+            self.assertNotIn("/areas USER_RIGHTS", body,
+                             "в точке остался свой вызов secedit: " + path.name)
+
+    def test_the_cycle_is_parameterised_by_the_right_name(self):
+        block = self.cycle_block()
+        # Имя права приходит аргументом: иначе четыре права снова потребуют четырёх
+        # копий, и разойдутся они так же, как разошлись сверки записи права.
+        self.assertIn(r"'^\s*' + $Right + '\s*='", block,
+                      "строка права ищется не по переданному имени: " + block[:200])
+        self.assertIn("$Right + ' = '", block, "строка права пишется не по переданному имени")
+        self.assertIn("'право ' + $Right", block, "сообщение об отказе не называет право")
+        self.assertNotIn("'SeBatchLogonRight'", block,
+                         "общий помощник зашит на право модуля 01: это снова копия")
+        self.assertNotIn("'SeServiceLogonRight'", block,
+                         "общий помощник зашит на право службы: это снова копия")
+
+    def test_the_control_export_still_decides_the_outcome(self):
+        block = self.cycle_block()
+        self.assertIn("/areas USER_RIGHTS /quiet", block,
+                      "применение политики без /quiet ждёт ответа в неинтерактивном запуске")
+        self.assertNotIn("/overwrite", block,
+                         "применение политики с /overwrite спрашивает подтверждение перезаписи базы")
+        self.assertIn("# Контрольная выгрузка: она и только она решает", block,
+                      "контрольная выгрузка перестала быть доказательством применения")
+        self.assertIn("не выдано: контрольная выгрузка его не содержит", block)
+        self.assertIn("не снято: контрольная выгрузка его содержит", block)
+        # Порядок тот же, что был в копиях: применение, откат, контрольная выгрузка.
+        self.assertLess(block.index("/configure /db"), block.index("Register-PerplRollback"),
+                        "откат регистрируется до применения политики")
+        self.assertLess(block.index("Register-PerplRollback"),
+                        block.index("# Контрольная выгрузка: она и только она решает"),
+                        "откат регистрируется после контрольной проверки: выданное право её переживёт")
+
+    def test_the_read_mode_answers_before_any_rewrite(self):
+        # Чтение политики приёмкой 8.2 политику не меняет: ответ по состоянию строки
+        # уходит до применения, иначе проверка права переписывала бы политику узла.
+        block = self.cycle_block()
+        self.assertIn("if ($Mode -eq 'read')", block, "у общего помощника нет режима чтения")
+        self.assertLess(block.index("if ($Mode -eq 'read')"), block.index("/configure /db"),
+                        "режим чтения доходит до применения политики: проверка меняла бы политику")
+        # Неудачная выгрузка в режиме чтения — это отсутствие права, а не отказ шага:
+        # так приёмка 8.2 отказывала подготовкой пробы, а не падала на выгрузке.
+        self.assertIn("if ($Mode -eq 'read') { return @{ result = 'absent'; entries = 0 } }", block,
+                      "неудачная выгрузка в режиме чтения валит проверку права")
+
+
+class TestUserRightPolicyCycleLive(unittest.TestCase):
+    """Живой прогон общего помощника правки политики на подставном secedit.
+
+    secedit подменён: выгрузка отдаёт INF-текст политики с двумя правами, применение
+    берёт правку из файла, локальный SAM и регистрация отката подменены. Проверяется
+    то, что копии делали по-разному: правка касается только своего права, чтение не
+    переписывает политику, отсутствующее право не применяется.
+    """
+
+    SID = "S-1-5-21-1212121212-3434343434-5656565656-1060"
+    NAME = "perpl_svc"
+    START = "function ConvertTo-PerplRightSid {"
+    END = "\nfunction Set-PerplServiceLogonRight {"
+
+    HARNESS = """param([string]$Script, [string]$Right, [string]$Sid, [string]$Mode, [string]$Batch, [string]$Service, [string]$Account, [switch]$FailExport)
+$global:Root = Join-Path ([IO.Path]::GetTempPath()) ('perpl-cycle-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path (Join-Path $global:Root 'System32') -Force
+$env:SystemRoot = $global:Root
+$env:TEMP = $global:Root
+$global:AccountSid = $Sid
+$global:AccountName = $Account
+$lines = @('[Privilege Rights]')
+if ($Batch -ne 'MISSING') { $lines += ('SeBatchLogonRight = ' + $Batch) }
+if ($Service -ne 'MISSING') { $lines += ('SeServiceLogonRight = ' + $Service) }
+$global:Policy = ($lines -join "`r`n") + "`r`n"
+$global:Configures = 0
+$global:Rollbacks = 0
+$global:Exports = 0
+function global:Get-LocalUser { param([string]$Name, $ErrorAction)
+    if ($Name -eq $global:AccountName) {
+        return [pscustomobject]@{ Name = $Name; SID = [pscustomobject]@{ Value = $global:AccountSid } } }
+    return $null }
+function global:Register-PerplRollback { param($Undo, $UndoArgs) $global:Rollbacks++ }
+function global:Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec)
+    $path = [regex]::Match([string]$Arguments, '/cfg "([^"]+)"').Groups[1].Value
+    if ([string]$Arguments -like '*/export*') {
+        $global:Exports++
+        if ($FailExport) { return }
+        [IO.File]::WriteAllText($path, $global:Policy, [Text.Encoding]::Unicode)
+        return }
+    if ([string]$Arguments -like '*/configure*') {
+        $global:Configures++
+        $global:Policy = [IO.File]::ReadAllText($path, [Text.Encoding]::Unicode) } }
+. $Script
+try {
+    $r = Invoke-PerplUserRightPolicy -Right $Right -Sid $Sid -Mode $Mode
+    "RESULT=$($r.result)"
+    "ENTRIES=$($r.entries)" } catch { "THROW=$($_.Exception.Message)" }
+"CONFIGURES=$global:Configures"
+"ROLLBACKS=$global:Rollbacks"
+"EXPORTS=$global:Exports"
+"POLICY=" + (($global:Policy -replace "`r`n", "|") -replace "`n", "|")
+"""
+
+    def segment(self) -> str:
+        text = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn(self.START, text, "в common.psm1 нет сверки записи права по SID")
+        self.assertIn(self.END, text)
+        return text[text.index(self.START):text.index(self.END)]
+
+    def run_cycle(self, right: str, mode: str, batch: str, service: str,
+                  fail_export: bool = False) -> str:
+        import shutil
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: правка политики живьём не проверяется")
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-cycle-"))
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        script = tmp / "functions.ps1"
+        script.write_text(self.segment(), encoding="utf-8")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        argv = [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(script),
+                "-Right", right, "-Sid", self.SID, "-Mode", mode,
+                "-Batch", batch, "-Service", service, "-Account", self.NAME]
+        if fail_export:
+            argv.append("-FailExport")
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=120, check=False)
+        return proc.stdout + proc.stderr
+
+    def policy(self, out: str) -> str:
+        self.assertIn("POLICY=", out, out)
+        return out.split("POLICY=")[1].strip()
+
+    def test_granting_one_right_leaves_the_other_right_alone(self):
+        # Копия, зашитая на своё право, чужую строку не трогала; помощник обязан
+        # повторять это по переданному имени права, а не по зашитому.
+        out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME)
+        self.assertIn("RESULT=added", out, out)
+        policy = self.policy(out)
+        self.assertIn("SeBatchLogonRight = *S-1-5-32-544,*" + self.SID, policy, policy)
+        self.assertIn("SeServiceLogonRight = " + self.NAME, policy,
+                      "выдача одного права переписала другое: " + policy)
+        self.assertIn("CONFIGURES=1", out, out)
+
+    def test_the_same_cycle_serves_the_service_right_by_its_name(self):
+        out = self.run_cycle("SeServiceLogonRight", "add", self.NAME, "*S-1-5-32-544")
+        self.assertIn("RESULT=added", out, out)
+        policy = self.policy(out)
+        self.assertIn("SeServiceLogonRight = *S-1-5-32-544,*" + self.SID, policy, policy)
+        self.assertIn("SeBatchLogonRight = " + self.NAME,
+                      "выдача права службы переписала право пакетного задания: " + policy)
+        self.assertIn("ROLLBACKS=1", out, "выданное право не попало в откат: " + out)
+
+    def test_a_right_that_is_already_there_is_left_alone(self):
+        out = self.run_cycle("SeBatchLogonRight", "add", self.NAME, "*S-1-5-32-544")
+        self.assertIn("RESULT=already-present", out,
+                      "имя учётки в политике не узнано по SID: " + out)
+        self.assertIn("CONFIGURES=0", out, out)
+        self.assertIn("ROLLBACKS=0", out, "на стоявшее право зарегистрирован откат: " + out)
+
+    def test_a_missing_line_of_the_right_is_written_into_the_privilege_section(self):
+        # Строки права нет вовсе: она дописывается в раздел [Privilege Rights], иначе
+        # secedit её не прочитает и право не применится.
+        out = self.run_cycle("SeBatchLogonRight", "add", "MISSING", self.NAME)
+        self.assertIn("RESULT=added", out, out)
+        policy = self.policy(out)
+        self.assertIn("[Privilege Rights]|SeBatchLogonRight = *" + self.SID
+                      + "|SeServiceLogonRight = " + self.NAME, policy,
+                      "строка права не встала в раздел прав: " + policy)
+
+    def test_reading_the_policy_never_rewrites_it(self):
+        out = self.run_cycle("SeBatchLogonRight", "read", "*" + self.SID, self.NAME)
+        self.assertIn("RESULT=present", out, out)
+        self.assertIn("CONFIGURES=0", out, "режим чтения переписал политику узла: " + out)
+
+    def test_reading_an_absent_right_is_not_an_error(self):
+        out = self.run_cycle("SeBatchLogonRight", "read", "*S-1-5-32-544", self.NAME)
+        self.assertIn("RESULT=absent", out, out)
+        self.assertNotIn("THROW=", out, "отсутствие права в режиме чтения принято за отказ: " + out)
+
+    def test_an_unreadable_policy_counts_as_absence_for_the_read_mode(self):
+        # Приёмка 8.2 на неудачной выгрузке считала право отсутствующим и не шла
+        # дальше; отказ шага на выгрузке был бы другим поведением.
+        out = self.run_cycle("SeBatchLogonRight", "read", "*" + self.SID, self.NAME,
+                             fail_export=True)
+        self.assertIn("RESULT=absent", out, out)
+        self.assertNotIn("THROW=", out, "неудачная выгрузка в режиме чтения уронила проверку: " + out)
+        self.assertIn("CONFIGURES=0", out, out)
+
+    def test_an_unreadable_policy_stops_the_write_modes(self):
+        out = self.run_cycle("SeBatchLogonRight", "add", "*S-1-5-32-544", self.NAME,
+                             fail_export=True)
+        self.assertIn("THROW=", out, "невыгруженная политика принята за отсутствие права: " + out)
+        self.assertIn("политика не выгружена", out, out)
+        self.assertIn("CONFIGURES=0", out, out)
 
 
 class TestNssmVersionProbe(unittest.TestCase):
@@ -5417,9 +5707,23 @@ class TestServiceLogonRightBySid(unittest.TestCase):
                       "нет выдачи права SeServiceLogonRight в common.psm1")
         return t.split("function Set-PerplServiceLogonRight {", 1)[1].split("\nfunction ", 1)[0]
 
+    def cycle_block(self) -> str:
+        # Цикл правки политики один на пакет: свойства цикла проверяются в общем
+        # помощнике, а выдача права службы держит только своё имя права и ответ.
+        t = COMMON.read_text(encoding="utf-8-sig")
+        self.assertIn("function Invoke-PerplUserRightPolicy {", t,
+                      "нет общего цикла правки политики в common.psm1")
+        return t.split("function Invoke-PerplUserRightPolicy {", 1)[1].split("\nfunction ", 1)[0]
+
     def test_the_right_is_se_service_logon_right(self):
         block = self.right_block()
-        self.assertIn("$right = 'SeServiceLogonRight'", block)
+        self.assertIn("return Invoke-PerplUserRightPolicy -Right 'SeServiceLogonRight' -Sid $Sid -Mode $Mode", block,
+                      "право службы не зовёт общий цикл со своим именем права")
+        cycle = self.cycle_block()
+        self.assertIn("[Parameter(Mandatory=$true)][string]$Right", cycle,
+                      "общий цикл не принимает имя права: право службы не выдать")
+        self.assertIn("$newLine = $Right + ' = '", cycle,
+                      "строка права пишется не тем именем, что передали")
 
     def test_helper_is_exported(self):
         t = COMMON.read_text(encoding="utf-8-sig")
@@ -5427,9 +5731,9 @@ class TestServiceLogonRightBySid(unittest.TestCase):
                       "помощник права не экспортирован: снятию установки он недоступен")
 
     def test_rollback_registers_only_for_the_new_right(self):
-        block = self.right_block()
-        line = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($s) $null = "
-                "Set-PerplServiceLogonRight -Sid $s -Mode remove } -UndoArgs @($Sid) }")
+        block = self.cycle_block()
+        line = ("if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($r, $s) $null = "
+                "Invoke-PerplUserRightPolicy -Right $r -Sid $s -Mode remove } -UndoArgs @($Right, $Sid) }")
         self.assertIn(line, block, "откат не снимает выданное право")
         self.assertLess(block.index("already-present"), block.index(line),
                         "откат регистрируется до проверки «право уже стояло»: чужое право унесёт откат")
@@ -5437,12 +5741,12 @@ class TestServiceLogonRightBySid(unittest.TestCase):
                         "откат регистрируется после контрольной выгрузки: выданное право переживёт падение")
 
     def test_existing_right_is_left_alone(self):
-        block = self.right_block()
+        block = self.cycle_block()
         self.assertIn("if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }",
                       block, "стоявшее право не отличается от выданного нами")
 
     def test_entry_matching_is_by_sid_not_text(self):
-        block = self.right_block()
+        block = self.cycle_block()
         self.assertIn("(ConvertTo-PerplRightSid -Entry $_) -eq $Sid", block,
                       "запись права сверяется строкой: secedit пишет локальную учётку именем")
         self.assertNotIn("$entries -contains", block)
@@ -5645,7 +5949,8 @@ $r = ConvertTo-PerplRightSid -Entry $Entry
                          "вторая копия сверки права вернулась под старым именем")
         accounts = (MODULES / "01-accounts.ps1").read_text(encoding="utf-8-sig")
         self.assertNotIn(self.START, accounts, "копия сверки права вернулась в модуль 01")
-        self.assertIn("ConvertTo-PerplRightSid -Entry", accounts, "модуль 01 не зовёт общую сверку права")
+        self.assertIn("Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode $Mode", accounts,
+                      "модуль 01 не зовёт общий цикл права, а своей сверки записи у него больше нет")
 
     def test_shared_function_is_exported(self):
         shared = COMMON.read_text(encoding="utf-8-sig")

@@ -96,32 +96,16 @@ Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {
     }
 
     # Право «Вход в качестве элемента пакетного задания» у учётки: только чтение
-    # политики узла (выгрузка secedit и разбор строки права), без изменения. Своя
-    # запись узнаётся по SID: secedit пишет SID со звёздочкой, а локальную учётку —
-    # именем, и сверка по строке имя не находила (тот же класс, что красный №3).
-    # Запись переводится в SID общей сверкой ConvertTo-PerplRightSid из common.psm1:
-    # своей копии приёмка не держит.
+    # политики узла, без изменения. Сам разбор политики живёт одним общим помощником
+    # Invoke-PerplUserRightPolicy в common.psm1 в режиме чтения: своей копии приёмка
+    # не держит. Своя запись узнаётся по SID — secedit пишет SID со звёздочкой, а
+    # локальную учётку именем, и сверка по строке имя не находила (тот же класс, что
+    # красный №3). Режим чтения политику не меняет и отвечает до применения.
     # Выгрузка не удалась — права считать отсутствующим, и запуск не идёт.
     function Test-Perpl82BatchLogonRight {
         param([string]$Sid)
-        $inf = Join-Path $env:TEMP ('perpl-batch-check-' + [guid]::NewGuid().ToString('N') + '.inf')
-        try {
-            try { $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\secedit.exe') -Arguments ('/export /cfg "' + $inf + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec 120 } catch { }
-            if (-not (Test-Path $inf)) { return $false }
-            foreach ($line in @(Get-Content -Path $inf -Encoding Unicode)) {
-                if ($line -match '^\s*SeBatchLogonRight\s*=') {
-                    $v = [string](($line -split '=', 2)[1]).Trim()
-                    if (-not $v) { return $false }
-                    foreach ($e in @($v -split ',' | ForEach-Object { $_.Trim() })) {
-                        if ((ConvertTo-PerplRightSid -Entry $e) -eq $Sid) { return $true }
-                    }
-                    return $false
-                }
-            }
-            return $false
-        } finally {
-            Remove-Item -Path $inf -Force -ErrorAction SilentlyContinue
-        }
+        $cycle = Invoke-PerplUserRightPolicy -Right 'SeBatchLogonRight' -Sid $Sid -Mode read -ExportTimeoutSec 120
+        return [bool]($cycle.result -eq 'present')
     }
 
     # Запуск процесса от служебной учётки разовым заданием планировщика. Причина:
