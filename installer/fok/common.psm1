@@ -709,38 +709,104 @@ function Remove-PerplAclSid {
     return @{ path = $Path; state = 'checked'; removed = $removed; left = $left }
 }
 
+function Grant-PerplAclSid {
+    # Выдача прав учётной записи на путь ПО SID через .NET: имя на узле ничего не
+    # доказывает, а SID службы известен.
+    # Источник прав — живой laptop_2, снятие преемника 01.01.2027, только чтение:
+    # Modify для учётки движка на .cache, .config и .local профиля хранилища.
+    # Наследование вниз (OI)(CI) — как в тех записях: прав на корень профиля у
+    # служебной учётки нет и быть не должно, поэтому каталоги создаёт вызывающий до
+    # выдачи прав.
+    # Запись того же SID, уже стоящая на пути, возвращается как present и отката не
+    # получает: чужую настройку узла снятие не унесёт.
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [Parameter(Mandatory=$true)][string]$Account,
+        [string]$Rights = 'Modify'
+    )
+    # SID разрешается здесь: модули знают учётку из конфигурации, а имя на узле ничего
+    # не доказывает. Нераспознанное имя — отказ, а не запись прав неизвестно кому.
+    $Sid = Get-PerplAccountSid -Account $Account
+    if ([string]::IsNullOrWhiteSpace($Sid)) { throw ('SID учётки ' + $Account + ' не разрешился: права на ' + $Path + ' выдать некому') }
+    if (-not (Test-Path -LiteralPath $Path)) { throw ('права ' + $Sid + ': каталога ' + $Path + ' нет, вызывающий обязан создать его до выдачи') }
+    $acl = Get-Acl -LiteralPath $Path
+    foreach ($ace in @($acl.Access)) {
+        try {
+            if ($ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq $Sid) {
+                return @{ path = $Path; sid = $Sid; state = 'present' }
+            }
+        } catch { }
+    }
+    $identity = New-Object System.Security.Principal.SecurityIdentifier($Sid)
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $identity,
+        $Rights,
+        [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Allow
+    )
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $Path -AclObject $acl
+    # Откат регистрируется сразу после записи и до контрольного чтения: выданное право
+    # снимется откатом, даже если проверка ниже упадёт, и на узле не останется ACE
+    # учётки, которую откат удалит.
+    Register-PerplRollback -Undo { param($p, $s) $null = Remove-PerplAclSid -Path $p -Sid $s } -UndoArgs @($Path, $Sid)
+    $granted = $false
+    foreach ($ace in @((Get-Acl -LiteralPath $Path).Access)) {
+        try { if ($ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -eq $Sid) { $granted = $true } } catch { }
+    }
+    if (-not $granted) { throw ('права ' + $Sid + ' на ' + $Path + ' не выданы: контрольное чтение ACL записи этого SID не содержит') }
+    return @{ path = $Path; sid = $Sid; state = 'granted'; rights = $Rights }
+}
+
 function Remove-PerplAccountProfile {
     # Профиль учётки, созданной установщиком, снимается вместе с учёткой при откате.
     # Живой 8r5: откат 01-accounts снимал только учётку, профиль оставался, после
     # initdb куст HKU\<SID> держался загруженным, reg unload возвращал 1, и профиль
-    # pplx_svc того прогона снять не удалось. Порядок внутри: выгрузка кустов профиля
-    # (HKU\<SID> и <SID>_Classes), снятие записи ProfileList, затем каталог профиля:
-    # пока куст загружен, каталог занят, а запись ProfileList заставляет Windows
-    # выбирать суффиксное имя следующему циклу установки — та же причина описана в
-    # uninstall-fok.ps1, где профиль снимается механизмом Win32_UserProfile; здесь
-    # механизм другой намеренно, потому что там профиль уже не загружен, а в откате
-    # куст может держаться и явная выгрузка нужна первой.
-    # Профиль, существовавший до установки, сюда не приходит: решает вызывающий.
+    # pplx_svc того прогона снять не удалось.
+    # Дефекты D11 и D12 замечаний 8r6. Каталог профиля берётся из ProfileImagePath
+    # записи ProfileList по SID, а не собирается как C:\Users\<имя>: живая установка
+    # 8r5 дала суффиксную папку pplx_svc.FOK-AI по прецеденту perpl_probe.FOK-AI.
+    # Факт загрузки куста читается до и после выгрузки, потому что код возврата reg
+    # unload равен 1 и при загруженном кусте (живой 8r5), то есть доказательством не
+    # служит; все исходы идут в журнал. Занятая папка не даёт молча удалить запись
+    # ProfileList: запись остаётся, а остаток фиксируется в журнале явно.
+    # Профиль, существовавший до установки, сюда не приходит: вызывающий удаляет
+    # профиль только в ветке созданной учётки, где SID новый, а запись ProfileList и
+    # каталог созданы установкой, поэтому догадка о профиле не нужна.
     param(
         [Parameter(Mandatory=$true)][string]$Sid,
         [Parameter(Mandatory=$true)][string]$Name
     )
     $reg = Join-Path $env:SystemRoot 'System32\reg.exe'
-    foreach ($hive in @(('HKU\' + $Sid), ('HKU\' + $Sid + '_Classes'))) {
+    $prof = Get-PerplProfilePath -Sid $Sid
+    $busy = $false
+    foreach ($suffix in @('', '_Classes')) {
+        $hive = 'HKU\' + $Sid + $suffix
+        $key = 'HKU:\' + $Sid + $suffix
+        $loadedBefore = Test-Path -LiteralPath $key
         & $reg unload $hive 2>$null | Out-Null
-        # Код 1 — куст не был загружен, это не остаток; прочие коды пишем в журнал.
-        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1 -and $script:JournalPath) {
-            Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; hive = $hive; code = $LASTEXITCODE })
+        $code = $LASTEXITCODE
+        $loadedAfter = Test-Path -LiteralPath $key
+        if ($script:JournalPath) {
+            Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; hive = $hive; loaded_before = [bool]$loadedBefore; code = $code; loaded_after = [bool]$loadedAfter })
         }
+        if ($loadedAfter) { $busy = $true }
+    }
+    if ($busy) {
+        if ($script:JournalPath) {
+            Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; state = 'busy'; profile = $prof; profilelist = 'kept' })
+        }
+        return @{ account = $Name; state = 'busy'; profile = $prof }
     }
     & $reg delete ('HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $Sid) /f 2>$null | Out-Null
-    $prof = Join-Path (Join-Path $env:SystemDrive 'Users') $Name
-    if (Test-Path -LiteralPath $prof) {
+    if ($prof -and (Test-Path -LiteralPath $prof)) {
         Remove-Item -LiteralPath $prof -Recurse -Force -ErrorAction SilentlyContinue
         if ((Test-Path -LiteralPath $prof) -and $script:JournalPath) {
             Write-PerplJournal -Event info -Step 'profile-rollback' -Data ([ordered]@{ account = $Name; profile = $prof; state = 'left' })
         }
     }
+    return @{ account = $Name; state = $(if ($prof) { 'checked' } else { 'no-record' }); profile = $prof }
 }
 
 function Remove-PerplInstalledAccount {
@@ -748,13 +814,15 @@ function Remove-PerplInstalledAccount {
     # Обратный порядок оставляет профиль без владельца — Remove-LocalUser не трогает
     # ни каталог профиля, ни куст HKU\<SID> (живой 8r5). SID берётся у ещё существующей
     # учётки, поэтому ACE учётки снимаются раньше, откатом того шага, который их выдал.
+    # Дефект D11 замечаний 8r6: флага «профиль был до установки» нет. Функцию зовут
+    # только в ветке созданной учётки, где SID новый, а запись ProfileList и каталог
+    # созданы установкой, поэтому профиль снимается по SID всегда.
     param(
-        [Parameter(Mandatory=$true)][string]$Name,
-        [Parameter(Mandatory=$true)][bool]$HadProfile
+        [Parameter(Mandatory=$true)][string]$Name
     )
     $sid = ''
     try { $u = Get-LocalUser -Name $Name -ErrorAction Stop; if ($u -and $u.SID) { $sid = [string]$u.SID.Value } } catch { }
-    if ((-not $HadProfile) -and $sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }
+    if ($sid) { Remove-PerplAccountProfile -Sid $sid -Name $Name }
     Remove-LocalUser -Name $Name -ErrorAction SilentlyContinue
 }
 
@@ -1530,7 +1598,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress

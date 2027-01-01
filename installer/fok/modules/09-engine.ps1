@@ -264,6 +264,27 @@ Invoke-PerplStep -Name 'engine' -Body {
         throw "profile of $vaultAccount is absent in ProfileList: the profile variables of perpl-engine point at it and the engine cache lives there (design section 4 item 10). The vault step creates that profile before this step; a missing record means it did not, and the installer does not guess with C:\Users\<name> (defect D9)"
     }
     $result.profile = $profile
+
+    # 6a) Права учётки движка на профиль хранилища (дефект D10 замечаний 8r6).
+    #     Живой факт шапки модуля: 26.12 движок не стартовал, пока perpl_eng не получил
+    #     права на C:\Users\pplx_svc\.cache. Набор прав минимальный: Modify на .cache,
+    #     .config и .local профиля хранилища.
+    #     Источник прав — живой laptop_2, снятие преемника 01.01.2027, только чтение.
+    #     Полная копия прав laptop_2 отвергнута: Modify на весь AppData\Local и
+    #     AppData\Roaming открывает движку запись в папки keychain-auth, а ReadAndExecute
+    #     на .agentsecrets кодом не обоснован — стор не читается. Новое право добавляется
+    #     живым красным с обоснованием, не заранее.
+    #     Каталоги создаются здесь: прав на корень профиля у учётки движка нет и быть не
+    #     должно, поэтому порядок — создать каталоги, выдать права, стартовать службу.
+    #     Снятие прав идёт откатом выдачи (Remove-PerplAclSid по SID) до снятия профиля.
+    $rights = @()
+    foreach ($rel in @('.cache', '.config', '.local')) {
+        $dir = Join-Path $profile $rel
+        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+        $rights += (Grant-PerplAclSid -Path $dir -Account $acct -Rights 'Modify')
+    }
+    $result.profile_rights = @($rights | ForEach-Object { $_.path + '=' + $_.state })
+
     $vars = @{
         USERPROFILE = $profile
         HOME = $profile
