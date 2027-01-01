@@ -194,7 +194,12 @@ function Get-PerplAccountPassword {
     # разрешена ТОЛЬКО когда ни одна служба не работает под этой учёткой:
     # поднятая служба после ротации пароля не стартует повторно.
     param([Parameter(Mandatory=$true)][string]$Name)
-    if ($script:PerplAccounts.ContainsKey($Name)) { return $script:PerplAccounts[$Name] }
+    # Память прогона и хранилище узла — оба источника известного пароля. Второй
+    # закрывает возобновление после обрыва между шагами 01 и 07: пароль лежит в
+    # хранилище с момента создания, поэтому ротация не нужна и службы под этой
+    # учёткой не теряют вход (дефект D57).
+    $known = Get-PerplKnownAccountPassword -Name $Name
+    if ($known) { return $known }
     $inUse = @(Get-CimInstance Win32_Service -Filter "StartName LIKE '%\\$Name'" -ErrorAction SilentlyContinue)
     if ($inUse.Count -gt 0) {
         $list = ($inUse | Select-Object -ExpandProperty Name) -join ','
@@ -204,8 +209,13 @@ function Get-PerplAccountPassword {
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pw = [Convert]::ToBase64String($bytes)
     $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+    # Порядок обязателен: память, затем хранилище, и только потом смена пароля
+    # (дефект D57, вторичный аудит). Обрыв между сменой пароля и записью в
+    # хранилище терял бы новый пароль навсегда: на узле он уже сменён, а узнать
+    # его неоткуда. Запись идёт единственным писателем, он же кладёт пароль в
+    # память прогона и в хранилище узла.
+    Set-PerplAccountPassword -Name $Name -Password $pw
     Set-LocalUser -Name $Name -Password $sec -ErrorAction Stop
-    $script:PerplAccounts[$Name] = $pw
     return $pw
 }
 
@@ -219,6 +229,13 @@ function Set-PerplAccountPassword {
         [Parameter(Mandatory=$true)][string]$Password
     )
     $script:PerplAccounts[$Name] = $Password
+    # Пароль идёт в хранилище узла сразу при создании (дефект D57): реестр выше
+    # живёт только в памяти процесса, поэтому возобновление после обрыва между
+    # шагами 01 и 07 пароля не находило, шаг 07 молча пропускал учётку, а приёмка
+    # 8.2 читает пароль perpl_svc из хранилища и краснела без причины. Отказ
+    # записи останавливает шаг: пароль, о котором знает только память, после
+    # обрыва не восстановить.
+    $null = Write-PerplAccountSecret -Name $Name -Password $Password
 }
 
 function Get-PerplKnownAccountPassword {
@@ -226,7 +243,104 @@ function Get-PerplKnownAccountPassword {
     # Нужно шагам, которые только переносят известные пароли в хранилище.
     param([Parameter(Mandatory=$true)][string]$Name)
     if ($script:PerplAccounts.ContainsKey($Name)) { return $script:PerplAccounts[$Name] }
+    # Второй источник — хранилище узла: пароль лежит там с момента создания, так
+    # что возобновление берёт его оттуда и не ротирует пароль учётки, под которой
+    # уже работают службы (дефект D57). Отсутствие файла по-прежнему даёт $null:
+    # решает вызывающий шаг, и шаг 07 на этом отказывает.
+    $stored = Read-PerplAccountSecret -Name $Name
+    if ($stored) { return $stored }
     return $null
+}
+
+function Get-PerplAccountSecretMap {
+    # Единственный список служебных учёток и имён их секретов в хранилище узла.
+    # Им пользуются шаг 01 (какие учётки создавать), запись пароля в хранилище при
+    # создании и шаг 07 (что переносить в хранилище). Пока список был свой в каждом
+    # месте, шаг 07 переносил только те пароли, о которых знал, и молча пропускал
+    # perpl_svc, а приёмка 8.2 искала PERPL_SVC_PASSWORD в хранилище и краснела без
+    # причины (дефект D57).
+    return [ordered]@{
+        'perpl_eng' = 'PERPL_ENG_PASSWORD'
+        'perpl_svc' = 'PERPL_SVC_PASSWORD'
+        'pplx_svc'  = 'PPLX_SVC_PASSWORD'
+    }
+}
+
+function Get-PerplAccountSecretName {
+    # Имя секрета учётки в хранилище узла. Учётка вне списка — отказ: её пароль
+    # некуда положить, он остался бы только в памяти процесса, а это ровно дефект
+    # D57; тихого пропуска здесь быть не должно.
+    param([Parameter(Mandatory=$true)][string]$Name)
+    $map = Get-PerplAccountSecretMap
+    if (-not $map.Contains($Name)) {
+        throw ("учётка " + $Name + " не входит в список служебных учёток установщика, поэтому её пароль негде хранить в узле: список задан один раз в Get-PerplAccountSecretMap в common.psm1")
+    }
+    return [string]$map[$Name]
+}
+
+function Get-PerplAccountSecretPath {
+    # Путь секрета в хранилище узла: state\secrets\<NAME>.bin = base64(blob DPAPI
+    # CurrentUser) — ровно тот формат, который пишет шаг 07. Собирается
+    # Path::Combine, а не Join-Path: на не-Windows прогоне путь вида C:\... не
+    # разрешается, и Combine даёт одинаковый ответ и на узле, и в проверках.
+    param([Parameter(Mandatory=$true)][string]$Name)
+    return [System.IO.Path]::Combine($script:Root, 'state', 'secrets', $Name + '.bin')
+}
+
+function ConvertTo-PerplAccountSecretBlob {
+    # Открытый текст -> base64(blob DPAPI CurrentUser), те же байты, что пишет шаг 07.
+    param([Parameter(Mandatory=$true)][string]$Value)
+    Add-Type -AssemblyName System.Security
+    $plain = [System.Text.Encoding]::UTF8.GetBytes($Value)
+    $blob = [System.Security.Cryptography.ProtectedData]::Protect(
+        $plain, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    return [Convert]::ToBase64String($blob)
+}
+
+function ConvertFrom-PerplAccountSecretBlob {
+    # base64 -> открытый текст. Блоб другой учётки не угадывается, а называется:
+    # иначе владелец не поймёт, что пароль внесён под другой учётной записью.
+    param([Parameter(Mandatory=$true)][string]$Base64)
+    Add-Type -AssemblyName System.Security
+    $blob = [Convert]::FromBase64String($Base64)
+    try {
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+    } catch {
+        throw ('пароль учётки в хранилище узла не расшифровывается под текущей учёткой: блоб зашифрован DPAPI CurrentUser, значит он создан другой учётной записью или на другом узле. Запустите установку под той же учёткой, что создала файл, либо снесите установку и поставьте заново')
+    }
+    return [System.Text.Encoding]::UTF8.GetString($plain)
+}
+
+function Read-PerplAccountSecret {
+    # Пароль учётки из хранилища узла; $null, если файла нет. Второй источник
+    # после памяти прогона: возобновление установки после обрыва между шагами 01
+    # и 07 берёт пароль здесь, а не ротацией (дефект D57).
+    param([Parameter(Mandatory=$true)][string]$Name)
+    $secret = Get-PerplAccountSecretName -Name $Name
+    $path = Get-PerplAccountSecretPath -Name $secret
+    if (-not [System.IO.File]::Exists($path)) { return $null }
+    $b64 = ([System.IO.File]::ReadAllText($path)).Trim()
+    if ([string]::IsNullOrWhiteSpace($b64)) { return $null }
+    return ConvertFrom-PerplAccountSecretBlob -Base64 $b64
+}
+
+function Write-PerplAccountSecret {
+    # Пароль учётки в хранилище узла. Запись сверяется обратным чтением: без сверки
+    # запись, которая легла не тем байтом, выглядела бы успехом до приёмки.
+    param(
+        [Parameter(Mandatory=$true)][string]$Name,
+        [Parameter(Mandatory=$true)][string]$Password
+    )
+    $secret = Get-PerplAccountSecretName -Name $Name
+    $path = Get-PerplAccountSecretPath -Name $secret
+    $dir = [System.IO.Path]::GetDirectoryName($path)
+    if (-not [System.IO.Directory]::Exists($dir)) { $null = [System.IO.Directory]::CreateDirectory($dir) }
+    $b64 = ConvertTo-PerplAccountSecretBlob -Value $Password
+    Set-Content -LiteralPath $path -Value $b64 -Encoding ascii -NoNewline
+    $back = Read-PerplAccountSecret -Name $Name
+    if ($back -cne $Password) { throw ("пароль учётки " + $Name + " после записи в хранилище не читается тем же значением: " + $path) }
+    return $path
 }
 
 function Assert-PerplFileReadable {
@@ -1728,4 +1842,4 @@ Export-ModuleMember -Function `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
-    Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner
+    Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap
