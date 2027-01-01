@@ -847,6 +847,16 @@ function ConvertTo-PerplRightSid {
     try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
 }
 
+function Get-PerplToolErrorSuffix {
+    # Причина отказа инструмента дописывается к сообщению только тогда, когда она
+    # есть. Пустой текст ошибки давал в отказе хвост из точки и пробела без причины,
+    # а причина прошлой фазы выдавала себя за причину текущей: у цикла правки политики
+    # три фазы secedit, и переменная была на них одна (находка аудитора, D73).
+    param([AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
+    return ' ' + $Text.Trim()
+}
+
 function Invoke-PerplUserRightPolicy {
     # Цикл правки политики узла через secedit — один на весь пакет: выгрузка политики,
     # правка строки права, применение, ОБЯЗАТЕЛЬНАЯ проверка контрольной выгрузкой.
@@ -877,7 +887,7 @@ function Invoke-PerplUserRightPolicy {
         try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec $ExportTimeoutSec } catch { $toolError = $_.Exception.Message }
         if (-not (Test-Path $src)) {
             if ($Mode -eq 'read') { return @{ result = 'absent'; entries = 0 } }
-            throw ('право ' + $Right + ': политика не выгружена. ' + $toolError)
+            throw ('право ' + $Right + ': политика не выгружена.' + (Get-PerplToolErrorSuffix -Text $toolError))
         }
         $lines = @(Get-Content -Path $src -Encoding Unicode)
         $idx = -1
@@ -921,6 +931,9 @@ function Invoke-PerplUserRightPolicy {
             $lines = $grown.ToArray()
         }
         Set-Content -Path $dst -Value $lines -Encoding Unicode
+        # Своя причина на каждую фазу: иначе ошибка применения выдаёт себя за
+        # причину контрольной выгрузки (находка аудитора, D73).
+        $toolError = ''
         try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/configure /db "' + $db + '" /cfg "' + $dst + '" /areas USER_RIGHTS /quiet') -WorkingDirectory $env:SystemRoot -TimeoutSec 300 } catch { $toolError = $_.Exception.Message }
         # Откат регистрируется сразу после применения политики и ДО контрольной проверки:
         # если проверка ниже упадёт, выданное право всё равно снимется откатом, а не
@@ -931,6 +944,7 @@ function Invoke-PerplUserRightPolicy {
         if ($Mode -eq 'add') { Register-PerplRollback -Undo { param($r, $s) $null = Invoke-PerplUserRightPolicy -Right $r -Sid $s -Mode remove } -UndoArgs @($Right, $Sid) }
         # Контрольная выгрузка: она и только она решает, применилась ли политика.
         Remove-Item -Path $src -Force -ErrorAction SilentlyContinue
+        $toolError = ''
         try { $null = Invoke-PerplProcess -FilePath $secedit -Arguments ('/export /cfg "' + $src + '" /areas USER_RIGHTS') -WorkingDirectory $env:SystemRoot -TimeoutSec $ExportTimeoutSec } catch { $toolError = $_.Exception.Message }
         $check = @()
         if (Test-Path $src) {
@@ -943,8 +957,8 @@ function Invoke-PerplUserRightPolicy {
             }
         }
         $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
-        if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $Right + ' не выдано: контрольная выгрузка его не содержит. ' + $toolError) }
-        if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $Right + ' не снято: контрольная выгрузка его содержит. ' + $toolError) }
+        if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $Right + ' не выдано: контрольная выгрузка его не содержит.' + (Get-PerplToolErrorSuffix -Text $toolError)) }
+        if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $Right + ' не снято: контрольная выгрузка его содержит.' + (Get-PerplToolErrorSuffix -Text $toolError)) }
         return @{ result = $(if ($Mode -eq 'add') { 'added' } else { 'removed' }); entries = $check.Count }
     } finally {
         foreach ($f in @($src, $dst, $db)) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
