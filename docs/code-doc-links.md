@@ -13,7 +13,7 @@
 
 Модулей в карте модулей: 204. Со связью: 151. Без связи, под исключением: 53.
 
-Документов в реестре: 77. Продуктовых: 48. Служебных: 29.
+Документов в реестре: 78. Продуктовых: 49. Служебных: 29.
 
 ## Правила связей
 
@@ -257,6 +257,7 @@
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/modules/01-accounts.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
+| `installer/fok/modules/01-accounts.ps1` | `docs/perpl-secedit-sverka-vygruzki.md` | полный путь |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/02-python.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
@@ -335,6 +336,7 @@
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
+| `installer/fok/modules/91-acceptance-82.ps1` | `docs/perpl-secedit-sverka-vygruzki.md` | полный путь |
 | `installer/fok/run-bootstrap.cmd` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/run-bootstrap.cmd` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/stack-lock.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
@@ -352,6 +354,7 @@
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-progon-shag20-dva-tsikla-perestanovki.md` | уникальное имя файла |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-razbor-shag19-negativnye-ispytaniya.md` | полный путь |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-razbor-shag20-udalenie-i-perestanovka.md` | полный путь |
+| `installer/fok/uninstall-fok.ps1` | `docs/perpl-secedit-sverka-vygruzki.md` | полный путь |
 | `installer/manifest.py` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/manifest.py` | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | полный путь |
 | `installer/secrets.py` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
@@ -627,6 +630,7 @@
 | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | 7 |
 | `docs/perpl-razbor-token-v-remote-url.md` | 5 |
 | `docs/perpl-razvorachivanie-servera.md` | 5 |
+| `docs/perpl-secedit-sverka-vygruzki.md` | 3 |
 | `docs/perpl-stend-povedencheskih-proverok-18a.md` | 20 |
 | `docs/perpl-storozha-laptop2-ustroystvo.md` | 4 |
 | `docs/perpl-vorota-testov-kataloga.md` | 5 |

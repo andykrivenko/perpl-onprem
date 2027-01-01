@@ -1,6 +1,6 @@
 {
-  "registry_version": "2.25.196",
-  "generated": "2027-01-01T09:18:30Z",
+  "registry_version": "2.25.197",
+  "generated": "2027-01-01T10:06:41Z",
   "catalog": "C:/Perpl_onprem/docs",
   "index": "perpl-docs-index.md",
   "changelog": "perpl-docs-changelog.md",
@@ -10,11 +10,11 @@
       "id": "code-doc-links",
       "file": "code-doc-links.md",
       "title": "Карта связей кода и документов: модуль к документу и документ к модулю",
-      "version": "1.0.19",
+      "version": "1.0.20",
       "registered": "2026-12-30",
       "revised": "2027-01-01",
-      "size": 73676,
-      "sha256": "0DEF166A12490514EA13E64CE07D02F0E3BF81D814ABA6937D33FDA7E3266A52",
+      "size": 74053,
+      "sha256": "76A9C034EFDCD7025820331A88D9B8F52C066556EC6F1711164DA19F109717AA",
       "owner": "andykrivenko",
       "access": "all",
       "retention": null,
@@ -1174,6 +1174,21 @@
         "accepted_by": "архитектор стека",
         "evidence": "Исключение теста test_judge_accepts_true_report_and_rejects_false принято: применимость в воротах отсутствует, причина — внешний судья и ключ к нему, владелец — архитектор стека, срок пересмотра 2027-02-01."
       }
+    },
+    {
+      "id": "perpl-secedit-sverka-vygruzki",
+      "file": "perpl-secedit-sverka-vygruzki.md",
+      "title": "Сверка выгрузки политики secedit: феномен перезаписи файла и правило сравнения",
+      "version": "1.0.0",
+      "registered": "2027-01-01",
+      "revised": "2027-01-01",
+      "size": 7737,
+      "sha256": "6C4F42AA213F01B3C32A9E5245E0D9888E1EDA38004F47F70BEE937FEB7F69D4",
+      "owner": "andykrivenko",
+      "access": "all",
+      "retention": null,
+      "links": [],
+      "acceptance": null
     }
   ]
 }
