@@ -299,6 +299,7 @@
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | уникальное имя файла |
+| `installer/fok/modules/09-engine.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `installer/fok/modules/09-limit.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | явная запись |
@@ -508,6 +509,7 @@
 | `tools/watchdog-fok.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | полный путь |
 | `tools/watchdog-fok.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `tools/watchdog-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
+| `tools/watchdog-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `tools/watchdog.ps1` | `docs/perpl-paket-4200-auth-plan.md` | полный путь |
 | `tools/window-dryrun.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
@@ -596,7 +598,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 26 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 28 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |
 | `docs/perpl-paket-revyu-shag23.md` | 5 |
