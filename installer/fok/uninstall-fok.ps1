@@ -261,7 +261,7 @@ if (-not $KeepAccounts) {
     if (-not $accountsOk) {
         Write-Warning 'шаг accounts в журнале не зелёный — учётки установщиком не создавались, не удаляю'
     } else {
-        foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
+        foreach ($n in @((Get-PerplAccountSecretMap).Keys)) {
             if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) {
                 # Решение архитектора 30.12.2026: без -ForceAccounts учётка pplx_svc
                 # и её профиль с хранилищем остаются намеренно. Это не остаток и не
@@ -371,7 +371,7 @@ if ($mpLeft.Count -gt 0) { $problems += ('исключение Defender оста
 # Профиль переживает снятие учётки и остаётся за удалённым SID, поэтому остаток
 # обязан звучать независимо от того, чем закончилось удаление учётки.
 $profilesLeft = @()
-foreach ($n in @('perpl_eng', 'perpl_svc', 'pplx_svc')) {
+foreach ($n in @((Get-PerplAccountSecretMap).Keys)) {
     # Намеренный остаток pplx_svc без -ForceAccounts остатком не считается: иначе код 0
     # недостижим на любой машине с живым профилем хранилища. Прочие профили — остаток.
     if (($n -eq 'pplx_svc') -and (-not $ForceAccounts)) { continue }

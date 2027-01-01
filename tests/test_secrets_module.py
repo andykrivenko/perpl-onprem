@@ -25,9 +25,11 @@ def test_storage_layout_matches_python_store():
     # base64 от DPAPI-блока в state\secrets\<имя>.bin — та же раскладка, что в secrets.py
     assert "state\\secrets" in text
     assert ".bin" in text
-    assert "ProtectedData" in text and "DataProtectionScope" in text
-    assert "[Convert]::ToBase64String" in text
-    assert "[Convert]::FromBase64String" in text
+    # DPAPI-код один, в common.psm1: модуль зовёт общие помощники и не держит своего
+    assert "ConvertTo-PerplAccountSecretBlob -Value" in text
+    assert "ConvertFrom-PerplAccountSecretBlob -Base64" in text
+    assert "ProtectedData" not in text, "своего DPAPI-кода в модуле нет: он один в common.psm1"
+    assert "DataProtectionScope" not in text, "область DPAPI задаётся в common.psm1, не в модуле"
     assert "-Encoding ascii" in text
 
 
