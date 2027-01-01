@@ -240,11 +240,48 @@ function Test-PerplOpaqueToken {
     return @{ status = $probe.status; url = $url; body = $probe.body }
 }
 
+function Test-PerplProcessDescendsFrom {
+    # Whether the process descends from the ancestor, however deep the chain is.
+    # A service starts a chain, not a child: nssm.exe starts uvicorn.exe, that one
+    # starts python.exe from the environment, that one starts the base python.exe,
+    # and only the last process holds the port. On the live node the chain was
+    # python[9760] <- python[9720] <- uvicorn[9548] <- nssm[6200], measured by the
+    # auditor 01.01.2027 on the live services, and a one-step check refused a
+    # working Api.
+    # The walk has a depth limit and refuses a loop: neither may keep it walking.
+    # A parent created after its child is another process that took a reused PID,
+    # so the chain breaks there instead of joining two unrelated processes.
+    param(
+        [Parameter(Mandatory=$true)][int]$ProcessId,
+        [Parameter(Mandatory=$true)][int]$AncestorPid,
+        [int]$MaxDepth = 8
+    )
+    $current = $ProcessId
+    $seen = @{}
+    for ($depth = 0; $depth -lt $MaxDepth; $depth++) {
+        if ($current -le 0) { return $false }
+        if ($seen.ContainsKey($current)) { return $false }
+        $seen[$current] = $true
+        $process = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $current) -ErrorAction SilentlyContinue
+        if (-not $process) { return $false }
+        $parentPid = [int]$process.ParentProcessId
+        if ($parentPid -le 0) { return $false }
+        if ($parentPid -eq $AncestorPid) { return $true }
+        $parent = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $parentPid) -ErrorAction SilentlyContinue
+        if (-not $parent) { return $false }
+        if ($process.CreationDate -and $parent.CreationDate) {
+            if ([datetime]$parent.CreationDate -gt [datetime]$process.CreationDate) { return $false }
+        }
+        $current = $parentPid
+    }
+    return $false
+}
+
 function Test-PerplServiceOwnsPort {
-    # Whether the process listening on the port is the service itself or a child
-    # it started. A foreign process on that port answers health for itself, and
-    # its 200 would be counted as our readiness: the service could then never
-    # start and the step would still report a working vault.
+    # Whether the process listening on the port is the service itself or a process
+    # it started, however deep. A foreign process on that port answers health for
+    # itself, and its 200 would be counted as our readiness: the service could then
+    # never start and the step would still report a working vault.
     param(
         [Parameter(Mandatory=$true)][string]$ServiceName,
         [Parameter(Mandatory=$true)][int]$Port
@@ -258,8 +295,7 @@ function Test-PerplServiceOwnsPort {
         $ownerPid = [int]$listener.OwningProcess
         if ($ownerPid -eq $servicePid) { return $true }
         if ($ownerPid -le 0) { continue }
-        $owner = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $ownerPid) -ErrorAction SilentlyContinue
-        if ($owner -and [int]$owner.ParentProcessId -eq $servicePid) { return $true }
+        if (Test-PerplProcessDescendsFrom -ProcessId $ownerPid -AncestorPid $servicePid) { return $true }
     }
     return $false
 }
