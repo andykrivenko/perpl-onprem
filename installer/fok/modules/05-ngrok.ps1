@@ -54,6 +54,25 @@ Invoke-PerplStep -Name 'ngrok' -Body {
         }
     }
 
+    # Подпись установленного бинарника — постоянная часть продукта, а не разовая
+    # проверка в окне: в 8r4 вторая проверка подписи на установленном 3.39.11 не
+    # состоялась, потому что канал к узлу на время установки снят и откат вернул
+    # прежний файл раньше возврата канала. Решение по варианту А: проверка живёт в
+    # модуле и переживает откат через журнал. Издатель сверяется по субъекту
+    # сертификата, а не по эвристике пути. Отпечаток подписи ngrok, снятый живьём
+    # в 8r3 и 8r4: C1C9BFD40F4A6DBE7CA9023602390685E4CDCE4D.
+    $sig = Get-AuthenticodeSignature -LiteralPath $ngrokPath
+    $sigSubject = ''
+    $sigThumb = ''
+    if ($sig.SignerCertificate) {
+        $sigSubject = [string]$sig.SignerCertificate.Subject
+        $sigThumb = [string]$sig.SignerCertificate.Thumbprint
+    }
+    Write-PerplJournal -Event info -Step 'ngrok' -Data @{ signature_status = [string]$sig.Status; signer_subject = $sigSubject; signer_thumbprint = $sigThumb }
+    if ($sig.Status -ne 'Valid' -or $sigSubject -notlike '*ngrok, Inc.*') {
+        throw ('подпись ngrok.exe не подтверждена: статус ' + [string]$sig.Status + ', издатель ' + $sigSubject + ', отпечаток ' + $sigThumb)
+    }
+
     # Живая проверка: ngrok отвечает версией (ненулевой код Invoke-PerplProcess бросает сам).
     $r = Invoke-PerplProcess -FilePath $ngrokPath -Arguments 'version' -WorkingDirectory (Split-Path $ngrokPath) -TimeoutSec 60
 
