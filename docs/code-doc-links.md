@@ -13,7 +13,7 @@
 
 Модулей в карте модулей: 204. Со связью: 151. Без связи, под исключением: 53.
 
-Документов в реестре: 76. Продуктовых: 47. Служебных: 29.
+Документов в реестре: 77. Продуктовых: 48. Служебных: 29.
 
 ## Правила связей
 
@@ -84,6 +84,7 @@
 | `catalog/cred-scan/README.md` | `docs/perpl-razbor-10-propuschennyh-testov.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | каталог задачи |
 | `catalog/cred-scan/README.md` | `docs/perpl-razbor-token-v-remote-url.md` | каталог задачи |
+| `catalog/cred-scan/README.md` | `docs/perpl-vorota-testov-kataloga.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-etap7-5-process.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
@@ -96,6 +97,7 @@
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-razbor-10-propuschennyh-testov.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-razbor-token-v-remote-url.md` | каталог задачи |
+| `catalog/cred-scan/cred_scan_ci.py` | `docs/perpl-vorota-testov-kataloga.md` | полный путь |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-etap7-5-process.md` | каталог задачи |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
@@ -108,6 +110,7 @@
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-razbor-10-propuschennyh-testov.md` | полный путь |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | полный путь |
 | `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-razbor-token-v-remote-url.md` | каталог задачи |
+| `catalog/cred-scan/cred_scan_scanners.py` | `docs/perpl-vorota-testov-kataloga.md` | полный путь |
 | `catalog/cred-scan/flow.py` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-etap7-5-process.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
@@ -120,6 +123,7 @@
 | `catalog/cred-scan/flow.py` | `docs/perpl-razbor-10-propuschennyh-testov.md` | каталог задачи |
 | `catalog/cred-scan/flow.py` | `docs/perpl-razbor-shag21-skener-sekretov-v-vorotah-ci.md` | полный путь |
 | `catalog/cred-scan/flow.py` | `docs/perpl-razbor-token-v-remote-url.md` | каталог задачи |
+| `catalog/cred-scan/flow.py` | `docs/perpl-vorota-testov-kataloga.md` | каталог задачи |
 | `catalog/perpl-asbackup-wire/flow.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
 | `catalog/perpl-asdoctor/flow.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
 | `catalog/perpl-asdoctor/flow.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
@@ -444,6 +448,7 @@
 | `tools/mcp-limit.js` | `docs/perpl-razbor-16-7.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-razvorachivanie-servera.md` | полный путь |
 | `tools/mcp-limit.js` | `docs/perpl-stend-povedencheskih-proverok-18a.md` | полный путь |
+| `tools/mcp-limit.js` | `docs/perpl-vorota-testov-kataloga.md` | полный путь |
 | `tools/narrow-rights.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `tools/params-levels.js` | `docs/perpl-etap7-2-sessiya-i-urovni.md` | полный путь |
 | `tools/params-levels.js` | `docs/perpl-karta-rabot.md` | полный путь |
@@ -624,6 +629,7 @@
 | `docs/perpl-razvorachivanie-servera.md` | 5 |
 | `docs/perpl-stend-povedencheskih-proverok-18a.md` | 20 |
 | `docs/perpl-storozha-laptop2-ustroystvo.md` | 4 |
+| `docs/perpl-vorota-testov-kataloga.md` | 5 |
 | `docs/perpl-zhurnal-polya-i-srok.md` | 2 |
 
 ## Служебные документы
