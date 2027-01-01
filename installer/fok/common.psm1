@@ -206,12 +206,46 @@ function Get-PerplKnownAccountPassword {
     return $null
 }
 
+function Assert-PerplFileReadable {
+    # Проверка «файл на месте и читается» до и сразу после опасного шага:
+    # антивирус снимает скачанный файл прямо во время сверки, и без проверки
+    # отказ выглядит падением по свойству Hash вместо понятной причины.
+    param(
+        [Parameter(Mandatory=$true)][string]$Path,
+        [string]$Stage = ''
+    )
+    $where = $Path
+    if (-not [string]::IsNullOrWhiteSpace($Stage)) { $where = "$Path ($Stage)" }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "файл исчез или заблокирован антивирусом: $where"
+    }
+    try {
+        $probe = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $probe.Close()
+    } catch {
+        throw "файл исчез или заблокирован антивирусом: $where : $($_.Exception.Message)"
+    }
+}
+
 function Get-PerplFileHash {
     param(
         [Parameter(Mandatory=$true)][string]$Path,
         [ValidateSet('SHA256')][string]$Algorithm = 'SHA256'
     )
-    $h = Get-FileHash -Path $Path -Algorithm $Algorithm
+    Assert-PerplFileReadable -Path $Path -Stage 'перед вычислением хэша'
+    $h = $null
+    try {
+        $h = Get-FileHash -Path $Path -Algorithm $Algorithm -ErrorAction Stop
+    } catch {
+        throw "файл исчез или заблокирован антивирусом: $Path (во время вычисления хэша) : $($_.Exception.Message)"
+    }
+    if ($null -eq $h -or [string]::IsNullOrWhiteSpace([string]$h.Hash)) {
+        # Пустой результат при исчезнувшем файле — тот же первичный красный с
+        # причиной и путём, а не падение по свойству Hash.
+        Assert-PerplFileReadable -Path $Path -Stage 'после вычисления хэша, хэш не получен'
+        throw "хэш не получен: $Path"
+    }
+    Assert-PerplFileReadable -Path $Path -Stage 'после вычисления хэша'
     return $h.Hash
 }
 
@@ -255,12 +289,14 @@ function Invoke-PerplDownload {
         if (Test-Path $tmp) { Remove-Item $tmp -Force }
         throw "скачивание не удалось: $Url : $($_.Exception.Message)"
     }
+    Assert-PerplFileReadable -Path $tmp -Stage 'после скачивания'
     $actualSize = (Get-Item $tmp).Length
     if ($ExpectedSize -ge 0 -and $actualSize -ne $ExpectedSize) {
         Remove-Item $tmp -Force
         throw "размер не совпал: ожидалось $ExpectedSize, получено $actualSize ($Url)"
     }
     if ($ExpectedSha256) {
+        Assert-PerplFileReadable -Path $tmp -Stage 'перед сверкой sha256'
         $actual = (Get-PerplFileHash -Path $tmp)
         if ($actual -ne $ExpectedSha256.ToUpper()) {
             Remove-Item $tmp -Force

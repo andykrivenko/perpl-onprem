@@ -4295,3 +4295,91 @@ Write-Host ('CLEAR_JOURNAL=' + ($global:Journal -join ' ; '))
         self.assertIn("CLEAR_RESULT=True|CALLS=4", out, "остаток не снят или снят не тем путём: " + out)
         self.assertIn("CLEAR_JOURNAL=info|python.registry-leftover|registration-without-python-exe|bundle", out,
                       "случай остатка не записан отдельной строкой с причиной: " + out)
+
+
+class TestAntivirusRemovalDuringHashLive(unittest.TestCase):
+    """Класс отказа «файл исчез или заблокирован антивирусом» (живой случай на FOK).
+
+    Defender снял %TEMP%\\perpl-ngrok.zip.part во время Get-FileHash, и установщик
+    показал вторичный красный «Не удается найти свойство "Hash"» на common.psm1:214
+    вместо причины. Проверяется новое поведение: исчезнувший файл до вычисления
+    хэша и после него даёт первичный красный с причиной и путём, а не падение по
+    свойству.
+    """
+
+    HARNESS = """$ErrorActionPreference = 'Stop'
+Import-Module '__COMMON__' -Force
+$gone = Join-Path ([System.IO.Path]::GetTempPath()) ('perpl-av-' + [guid]::NewGuid().ToString('N') + '.bin')
+Set-Content -Path $gone -Value 'probe' -NoNewline
+Remove-Item $gone -Force
+try { $null = Get-PerplFileHash -Path $gone } catch { Write-Host ('CASE1=' + $_.Exception.Message + '|PATH=' + $gone) }
+$gone2 = Join-Path ([System.IO.Path]::GetTempPath()) ('perpl-av-' + [guid]::NewGuid().ToString('N') + '.bin')
+Set-Content -Path $gone2 -Value 'probe' -NoNewline
+Remove-Item $gone2 -Force
+$mod = Get-Module | Where-Object { $_.Path -eq '__COMMON__' } | Select-Object -First 1
+try { & $mod { param($p) Assert-PerplFileReadable -Path $p -Stage 'после вычисления хэша' } $gone2 } catch { Write-Host ('CASE2=' + $_.Exception.Message + '|PATH=' + $gone2) }
+$ok = Join-Path ([System.IO.Path]::GetTempPath()) ('perpl-av-' + [guid]::NewGuid().ToString('N') + '.bin')
+Set-Content -Path $ok -Value 'probe' -NoNewline
+Write-Host ('CASE3=' + (Get-PerplFileHash -Path $ok))
+Remove-Item $ok -Force
+"""
+
+    def run_ps(self) -> str:
+        """Крутит живой сценарий на настоящем common.psm1, возвращает stdout."""
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живой класс отказа антивируса не проверяется")
+        script = self.HARNESS.replace("__COMMON__", str(COMMON).replace("'", "''"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.ps1"
+            path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+                check=False,
+            )
+        if proc.returncode != 0:
+            self.fail(f"pwsh вернул {proc.returncode}: {proc.stderr.strip()[:500]}")
+        return proc.stdout
+
+    def test_missing_file_gives_primary_red_with_reason_and_path(self):
+        out = self.run_ps()
+        for case in ("CASE1=", "CASE2="):
+            lines = [line for line in out.splitlines() if line.startswith(case)]
+            self.assertEqual(len(lines), 1, f"{case} не снят: {out}")
+            value, path = lines[0][len(case):].split("|PATH=")
+            self.assertIn("файл исчез или заблокирован антивирусом", value,
+                          f"{case} без причины отказа: {value}")
+            self.assertIn(path, value, f"{case} без пути файла: {value}")
+            self.assertNotIn("Hash", value, f"{case} падает по свойству вместо причины: {value}")
+        hashes = [line[len("CASE3="):] for line in out.splitlines() if line.startswith("CASE3=")]
+        self.assertEqual(len(hashes), 1, f"живой хэш существующего файла не снят: {out}")
+        self.assertRegex(hashes[0], r"^[0-9A-Fa-f]{64}$", f"хэш существующего файла испорчен: {hashes[0]}")
+
+    def test_checks_stand_before_and_after_the_hash_call(self):
+        t = COMMON.read_text(encoding="utf-8-sig")
+        dl = t[t.index("function Invoke-PerplDownload"):]
+        self.assertIn("Assert-PerplFileReadable -Path $tmp -Stage 'после скачивания'", dl,
+                      "после скачивания нет проверки файла")
+        self.assertLess(dl.index("после скачивания"), dl.index("$actualSize = (Get-Item $tmp).Length"),
+                        "размер читается раньше проверки файла")
+        self.assertIn("Assert-PerplFileReadable -Path $tmp -Stage 'перед сверкой sha256'", dl,
+                      "перед сверкой sha256 нет проверки файла")
+        self.assertLess(dl.index("перед сверкой sha256"), dl.index("Get-PerplFileHash -Path $tmp"),
+                        "хэш считается раньше проверки файла")
+        h = t[t.index("function Get-PerplFileHash"):t.index("function Invoke-PerplDownload")]
+        self.assertIn("Get-FileHash -Path $Path -Algorithm $Algorithm -ErrorAction Stop", h,
+                      "ошибка Get-FileHash не перехватывается")
+        self.assertLess(h.index("перед вычислением хэша"), h.index("Get-FileHash"),
+                        "проверка не стоит перед вычислением хэша")
+        self.assertIn("Assert-PerplFileReadable -Path $Path -Stage 'после вычисления хэша, хэш не получен'", h,
+                      "пустой хэш не проверяется на исчезнувший файл")
+        self.assertIn("Assert-PerplFileReadable -Path $Path -Stage 'после вычисления хэша'\n    return $h.Hash", h,
+                      "после вычисления хэша нет проверки файла перед возвратом")
