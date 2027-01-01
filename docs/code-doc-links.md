@@ -315,7 +315,7 @@
 | `installer/fok/modules/09-limit.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | явная запись |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
-| `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/modules/10-watchdogs.ps1` | `docs/perpl-storozha-laptop2-ustroystvo.md` | полный путь |
 | `installer/fok/modules/11-tunnel.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
