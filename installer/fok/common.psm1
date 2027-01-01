@@ -525,7 +525,7 @@ function Install-PerplNssmService {
 
 function Get-PerplAccountSid {
     # SID учётной записи службы по имени: сначала локальная SAM (учётки стека локальные),
-    # затем перевод NTAccount — как имя разрешает ConvertTo-PerplRightSid модуля 01, только
+    # затем перевод NTAccount — как имя разрешает ConvertTo-PerplRightSid, только
     # в обратную сторону. Имя принимается и как '.\name', и голым, и с именем машины:
     # nssm получает '.\name', а в выгрузке политики то же имя стоит без префикса.
     # Пустая строка — имя не разрешилось; решает вызывающий.
@@ -563,18 +563,26 @@ function Get-PerplProfilePath {
     return [Environment]::ExpandEnvironmentVariables($raw)
 }
 
-function ConvertTo-PerplRightEntrySid {
+function ConvertTo-PerplRightSid {
     # Запись права из выгрузки secedit переводится в SID: SID со звёздочкой (*S-1-5-18)
     # отдаётся без звёздочки, имя разрешается локальной SAM, затем переводом NTAccount.
-    # Это копия ConvertTo-PerplRightSid модуля 01, и копия намеренная: импортированному
-    # common функции модуля 01 не видны, а помощник права обязан работать сам по себе.
-    # Пустая строка — запись не разрешилась; чужое право тогда не наше.
+    # Причина: имя secedit пишет для ЛОКАЛЬНОЙ учётки (живой FOK 31.12.2026:
+    # «SeBatchLogonRight = perpl_probe,*S-1-5-32-544»), поэтому сверка права по строке
+    # имени его не находила и валила установку с «право не выдано». Сравнение только по SID.
+    # Реализация одна на весь установщик: раньше та же логика лежала двумя копиями —
+    # ConvertTo-PerplRightSid модуля 01 и ConvertTo-PerplRightEntrySid здесь, и копии
+    # разошлись: модуль 01 проверял форму SID, а помощник срезал звёздочку у любой строки.
+    # Живёт реализация в common, потому что слой common ниже модулей: модуль 01 зовёт её
+    # как общую, а обратное невозможно — импортированному common функции модулей не видны.
+    # Неразрешимая запись остаётся несопоставленной — чужое право не наше.
     param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Entry)
-    $text = $Entry.Trim()
-    if (-not $text) { return '' }
-    if ($text.StartsWith('*')) { return $text.Substring(1) }
+    $text = ([string]$Entry).Trim()
+    if (-not $text) { return $null }
+    if ($text -match '^\*?S-1-[\d-]+$') { return ($text -replace '^\*', '') }
+    # Локальный SAM первым: на доменном узле NTAccount один увёл бы к доменной учётке
+    # с тем же именем, а secedit пишет в политику узла локальную.
     try { $local = Get-LocalUser -Name $text -ErrorAction Stop; if ($local -and $local.SID) { return [string]$local.SID.Value } } catch { }
-    try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return '' }
+    try { return [string]([System.Security.Principal.NTAccount]::new($text).Translate([System.Security.Principal.SecurityIdentifier]).Value) } catch { return $null }
 }
 
 function Set-PerplServiceLogonRight {
@@ -618,14 +626,14 @@ function Set-PerplServiceLogonRight {
         # Своя запись узнаётся по SID, а не по строке: secedit пишет SID со звёздочкой
         # (*S-1-5-18), а локальную учётку — именем (pplx_svc). Сверка по строке такого
         # права на узле не находит, и снятие ушло бы с ответом «absent», оставив запись.
-        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid }).Count -gt 0)
+        $present = [bool](@($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
         # Идемпотентность: право уже стоит — не трогаем, откат на него не регистрируется.
         if ($Mode -eq 'add' -and $present) { return @{ result = 'already-present'; entries = $entries.Count } }
         if ($Mode -eq 'remove' -and -not $present) { return @{ result = 'absent'; entries = $entries.Count } }
         if ($Mode -eq 'remove') {
             # Снятие убирает запись в любом виде — и имя, и *SID: иначе вторая запись того
             # же права переживёт снятие, и контрольная выгрузка снова его найдёт.
-            $entries = @($entries | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -ne $Sid })
+            $entries = @($entries | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -ne $Sid })
         } else {
             $entries += ('*' + $Sid)
         }
@@ -665,7 +673,7 @@ function Set-PerplServiceLogonRight {
                 }
             }
         }
-        $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightEntrySid -Entry $_) -eq $Sid }).Count -gt 0)
+        $nowPresent = [bool](@($check | Where-Object { (ConvertTo-PerplRightSid -Entry $_) -eq $Sid }).Count -gt 0)
         if ($Mode -eq 'add' -and -not $nowPresent) { throw ('право ' + $right + ' не выдано: контрольная выгрузка его не содержит. ' + $toolError) }
         if ($Mode -eq 'remove' -and $nowPresent) { throw ('право ' + $right + ' не снято: контрольная выгрузка его содержит. ' + $toolError) }
         return @{ result = $(if ($Mode -eq 'add') { 'added' } else { 'removed' }); entries = $check.Count }
@@ -1602,7 +1610,7 @@ Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
-    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
+    Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Start-PerplService, Stop-PerplService, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
     Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress
