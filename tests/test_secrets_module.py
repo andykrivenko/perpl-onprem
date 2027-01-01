@@ -1246,6 +1246,61 @@ def test_the_bare_token_form_and_escaped_json_are_masked():
     assert text.count("<masked>") == len(shapes), "замаскировано не всё: " + text
 
 
+def test_the_backup_directory_is_created_with_a_cut_access_list():
+    # perpl-db-backup кладёт ключ шифрования рядом с дампом (D74), а папку
+    # создаёт сама на первом прогоне — под корнем она наследует широкую
+    # читаемость, и ключ с дампом читает любой местный пользователь, хотя .env
+    # закрыт (находка аудитора, D82). Шаг 07 создаёт папку сам и срезает
+    # наследование: системе и администраторам полностью, учётке, которая гоняет
+    # потоки, — изменение. Отказ icacls обязан останавливать шаг, а созданный
+    # каталог обязан уходить откатом.
+    block = _block(SECRETS_FILE, "$backupDir = Join-Path $root 'state\\backups'",
+                   "acl = 'system+administrators-full+worker-account-modify'") + "\n}\n"
+    for state, code, expect_throw in (("absent", 0, False), ("present", 0, False), ("absent", 5, True)):
+        work = "/tmp/perpl-bak-" + state + "-" + str(code)
+        prepare = ""
+        if state == "present":
+            prepare = ("New-Item -ItemType Directory -Path (Join-Path $root 'state\\backups') -Force | Out-Null\n")
+        script = ("$root = " + _ps_string(work) + "\n"
+                  "$workerAccount = 'pplx_test_worker'\n"
+                  "$result = @{}\n"
+                  "$global:Grants = @(); $global:Undos = @()\n"
+                  "$LASTEXITCODE = " + str(code) + "\n"
+                  "function icacls { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) $global:Grants += ($Rest -join ' ') }\n"
+                  "function Register-PerplRollback { param($Undo, $UndoArgs) $global:Undos += ($UndoArgs -join '|') }\n"
+                  + prepare +
+                  "try {\n" + block + "\n'OK=' + $result.backup_dir.state + '|' + $result.backup_dir.path + '|' + $result.backup_dir.acl\n"
+                  "} catch { 'THROW=' + $_.Exception.Message }\n"
+                  "'GRANTS=' + ($global:Grants -join ';')\n"
+                  "'UNDOS=' + ($global:Undos -join ';')\n"
+                  "'EXISTS=' + (Test-Path -LiteralPath (Join-Path $root 'state\\backups'))\n"
+                  "Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue\n")
+        out = _run_ps(script)
+        if expect_throw:
+            assert "THROW=" in out and "icacls of the backup directory returned " + str(code) in out, \
+                "отказ icacls не остановил шаг: " + out[-800:]
+            continue
+        ok = [ln[len("OK="):] for ln in out.splitlines() if ln.startswith("OK=")]
+        assert len(ok) == 1, "блок прав на папку бэкапа не отработал: " + out[-800:]
+        fields = ok[0].split("|")
+        expected = "created" if state == "absent" else "existing"
+        assert fields[0] == expected, "состояние папки бэкапа не то, что ожидалось: " + ok[0]
+        assert fields[1].endswith("state/backups") or fields[1].endswith("state\\backups"), \
+            "папка бэкапа не та: " + ok[0]
+        grants = [ln[len("GRANTS="):] for ln in out.splitlines() if ln.startswith("GRANTS=")]
+        assert len(grants) == 1, "выдача прав не отработала: " + out[-800:]
+        for part in ("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F",
+                     "*S-1-5-32-544:(OI)(CI)F", "pplx_test_worker:(OI)(CI)M"):
+            assert part in grants[0], "в выдаче прав нет " + part + ": " + grants[0]
+        undos = [ln[len("UNDOS="):] for ln in out.splitlines() if ln.startswith("UNDOS=")]
+        assert len(undos) == 1, "откат не отработал: " + out[-800:]
+        if state == "absent":
+            assert work in undos[0], "созданный каталог не зарегистрирован откатом: " + undos[0]
+        else:
+            assert undos[0] == "", "существующий каталог попал в откат: " + undos[0]
+        assert "EXISTS=True" in out, "папки бэкапа нет после шага: " + out[-800:]
+
+
 def test_the_log_directory_rights_are_granted_to_the_service_account():
     # Журнал заводит служба под своей учёткой, а не установщик: право на папку
     # журналов выдаётся явно и снимается откатом, а не остаётся на наследовании

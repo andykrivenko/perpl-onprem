@@ -2568,16 +2568,19 @@ class TestUninstallCoversInstallerFootprint(unittest.TestCase):
         "releases\\as-server-src", "releases\\as-venv", "releases\\mcp-proxy-venv",
         "releases\\opencode", "releases\\opencode-mcp", "releases\\pgsql",
         "state\\secrets", "state\\pgsql-data", "state\\perpl-profil-uzla.json",
+        "state\\backups",
         "logs", "requirements",
     ]
 
-    def test_list_has_twenty_five_paths_and_the_eleven_added(self):
+    def test_list_has_twenty_six_paths_and_the_twelve_added(self):
         # Правка класса (i) по слову архитектора 30.12.2026: снятие установки
         # убирает и prefect.yaml из корня, потому что его кладёт шаг каталога, а
         # не оператор. Путей стало двадцать пять; смысл проверки не изменился —
         # список по-прежнему обязан содержать всё, что создаёт установщик.
+        # D82 добавила state\backups: каталог копий базы хранилища создаёт шаг
+        # 07, значит снятие обязано его убирать. Путей двадцать шесть.
         dirs = uninstall_dirs()
-        self.assertEqual(len(dirs), 25, dirs)
+        self.assertEqual(len(dirs), 26, dirs)
         for rel in self.ADDED:
             self.assertIn(rel, dirs)
         self.assertIn("prefect.yaml", dirs)
@@ -6838,6 +6841,7 @@ class TestModuleReadOrder(unittest.TestCase):
             r"releases\nssm\nssm.exe": "04-nssm.ps1",
             r"releases\pgsql\bin\psql.exe": "06-agentsecrets.ps1",
             r"releases\python\python.exe": "02-python.ps1",
+            r"state\backups": "self",
             r"state\secrets": "self",
         },
         "12-catalog.ps1": {

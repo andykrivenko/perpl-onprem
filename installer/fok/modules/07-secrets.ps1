@@ -1017,6 +1017,40 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         acl = 'system+administrators+api-account-read+worker-account-read'
     }
 
+    # 5a2) Backup directory of the vault database. The catalog flow perpl-db-backup
+    #      writes the dump of this database there and, next to the dump, the
+    #      ENCRYPTION_KEY under <dump>.encryption_key (D74), while the application
+    #      .env above is closed to everyone but two services. The flow creates the
+    #      directory itself on its first run, and a directory created under the
+    #      root inherits the access list of the root: any local user could read the
+    #      key and the dump although the .env is closed (auditor finding, D82).
+    #      The installer creates the directory here and cuts inheritance, so the
+    #      flow finds it in place and its own creation does nothing. SYSTEM and the
+    #      administrators keep full control because a restore is run by an
+    #      administrator from these files; the account that runs flows gets modify.
+    #      Entries given here are inherited by everything written under the
+    #      directory afterwards. Files that already exist keep the entries they
+    #      have: narrowing a node's old files is not this step's business, and this
+    #      step does not rewrite them.
+    $backupDir = Join-Path $root 'state\backups'
+    $backupDirState = 'existing'
+    if (-not (Test-Path -LiteralPath $backupDir)) {
+        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        # The directory is this installer's artifact, so the rollback takes it away
+        # with whatever the backup flow has put there: the rollback removes the
+        # vault database the dump was taken from as well, and a dump without its
+        # database explains nothing.
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($backupDir)
+        $backupDirState = 'created'
+    }
+    & icacls $backupDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ($workerAccount + ':(OI)(CI)M') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls of the backup directory returned $LASTEXITCODE" }
+    $result.backup_dir = @{
+        state = $backupDirState
+        path = $backupDir
+        acl = 'system+administrators-full+worker-account-modify'
+    }
+
     # 5b) Schema of the Api database. Django owns the schema and ships its
     #     migrations with the sources, so they are applied here, right after the
     #     database exists and before the Api service is created: a service that
