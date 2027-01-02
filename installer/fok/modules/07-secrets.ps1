@@ -362,6 +362,29 @@ function Get-PerplReadinessLogTail {
         # end of an earlier line stayed open (auditor finding, D89).
         $text = (@(@($tail) | ForEach-Object { Hide-PerplSecretValues -Text ([string]$_) -Values $SecretValues }) -join ' | ')
         if ([string]::IsNullOrWhiteSpace($text)) { $text = 'empty' }
+        # The root exception travels with the tail even when it is older than the
+        # tail itself: a chained traceback prints the cause first and the top
+        # exception last, so twenty lines of the live FOK refusal of 02.01.2027
+        # kept the ValueError about the log handler and dropped the
+        # PermissionError that explains it. The first exception summary line of
+        # the file is that cause; the line is masked like every other line.
+        $rootLine = ''
+        $reader = $null
+        try {
+            $reader = [System.IO.File]::OpenText($path)
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -match '^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Warning|Exit|Interrupt):\s') { $rootLine = $line; break }
+            }
+        } catch {
+        } finally {
+            if ($reader) { $reader.Dispose() }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($rootLine)) {
+            $maskedRoot = Hide-PerplSecretValues -Text $rootLine -Values $SecretValues
+            if (-not $text.Contains($maskedRoot)) {
+                $text = $text + ' | root exception: ' + $maskedRoot
+            }
+        }
         $parts += ($stream + ' log ' + $path + ': ' + $text)
     }
     return (' Log of ' + $ServiceName + ': ' + ($parts -join '; '))
@@ -1085,6 +1108,39 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     }
     if (-not (Test-Path -LiteralPath $apiPy)) {
         throw "Api interpreter is absent: $apiPy. Step 4 builds releases\as-venv; this is a step order fault, not a reason to skip migrations."
+    }
+    # 5b-0) Log directory of the vendor sources, opened to the Api account before
+    #       the first touch. The Django settings create logs\ and a
+    #       RotatingFileHandler inside it while the settings load, so the migrate
+    #       below, run by the elevated installer, creates logs\django.log owned by
+    #       the administrator. The service then starts as its own account and
+    #       cannot write that file: live FOK 02.01.2027, AgentSecretsApi failed
+    #       with PermissionError [Errno 13] on releases\as-server-src\
+    #       agentsecrets-server-main\logs\django.log, restarted six times and
+    #       answered nothing on /health for 120 s. The right is granted on the
+    #       directory with inheritance down, before any file exists, so every
+    #       file the administrator creates inside it inherits Modify and the
+    #       service account writes it; a file left from an earlier run is covered
+    #       too, an inheritable entry added to a directory reaches the children
+    #       that already exist. Migrate stays under the installer on purpose: its
+    #       connection parameters travel only in the child environment, and a
+    #       one-shot task under the service account would carry the database
+    #       password into the task definition, while the initdb precedent of
+    #       module 06 passes paths only.
+    $apiLogDir = Join-Path $apiSrc 'logs'
+    $apiLogAccount = [string]$svc['AgentSecretsApi'].account
+    if ([string]::IsNullOrWhiteSpace($apiLogAccount)) {
+        throw 'installer config has no account for AgentSecretsApi: the log directory of the vendor sources cannot be opened to the account that writes it'
+    }
+    if (-not (Test-Path -LiteralPath $apiLogDir)) {
+        New-Item -ItemType Directory -Path $apiLogDir -Force | Out-Null
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($apiLogDir)
+    }
+    $apiLogRight = Grant-PerplAclSid -Path $apiLogDir -Account $apiLogAccount -Rights 'Modify'
+    $result.api_source_logs = @{
+        path = $apiLogDir
+        account = $apiLogAccount
+        acl = $apiLogRight.state
     }
     $migrateEnv = @{
         'POSTGRES_HOST' = '127.0.0.1'

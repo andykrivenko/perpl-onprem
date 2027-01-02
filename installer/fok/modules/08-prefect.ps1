@@ -293,14 +293,26 @@ Invoke-PerplStep -Name 'prefect' -Body {
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $created = @{}
+    # The log directory is created by the elevated installer, and such a
+    # directory hands write access to nobody by itself; nssm opens its stdout and
+    # stderr files there under the account of the service at start. Without the
+    # right the service starts with no log or does not start at all, and the
+    # refusal the operator reads points at a file nobody can write (D93, the same
+    # class as the Api log of step 07). LocalSystem needs no grant: the system
+    # account is already covered by the inherited entries of the drive.
+    $logAcl = @{}
     foreach ($n in $names) {
         $acct = [string]$svc[$n].account
         if ([string]::IsNullOrWhiteSpace($acct)) { throw "installer config has no account for $n" }
+        if (@('LocalSystem', 'SYSTEM', 'NT AUTHORITY\SYSTEM') -notcontains $acct) {
+            $logAcl[$n] = (Grant-PerplAclSid -Path $logDir -Account $acct -Rights 'Modify').state
+        }
         $short = $n -replace '^perpl-', ''
         $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $n -Arguments ([string]$svc[$n].arguments) -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir ('nssm-' + $short + '.out.log')) -StderrLog (Join-Path $logDir ('nssm-' + $short + '.err.log'))
         $created[$n] = [bool]$r.created
     }
     $result.services_created = $created
+    $result.log_dir_acl = $logAcl
 
     # 5) Environment: literals, required vault markers and optional ones. The
     #    services exist only now, so this module is the one that resolves their

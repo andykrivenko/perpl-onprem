@@ -220,6 +220,14 @@ Invoke-PerplStep -Name 'engine' -Body {
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    # Каталог логов создаёт установщик от администратора, и сам по себе он прав на
+    # запись никому не даёт, а nssm открывает в нём свои файлы stdout и stderr от
+    # имени службы при старте: без права служба поднимается без лога или не
+    # поднимается вовсе (D93, тот же класс, что лог Api на шаге 07). LocalSystem
+    # права не требует — системная учётка уже покрыта наследованием диска.
+    if (@('LocalSystem', 'SYSTEM', 'NT AUTHORITY\SYSTEM') -notcontains $acct) {
+        $result.log_dir_acl = (Grant-PerplAclSid -Path $logDir -Account $acct -Rights 'Modify').state
+    }
     $arguments = '/c ' + $wrapper
     $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $name -Arguments $arguments -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir 'nssm-engine.out.log') -StderrLog (Join-Path $logDir 'nssm-engine.err.log')
     $result.service_created = [bool]$r.created

@@ -156,6 +156,14 @@ Invoke-PerplStep -Name 'limit' -Body {
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    # The log directory is created by the elevated installer and hands write
+    # access to nobody by itself, while nssm opens its stdout and stderr files
+    # there under the service account at start: without the right the service
+    # starts with no log or does not start at all (D93, the same class as the Api
+    # log of step 07). LocalSystem needs no grant.
+    if (@('LocalSystem', 'SYSTEM', 'NT AUTHORITY\SYSTEM') -notcontains $acct) {
+        $result.log_dir_acl = (Grant-PerplAclSid -Path $logDir -Account $acct -Rights 'Modify').state
+    }
     $pw = Get-PerplAccountPassword -Name $acct
     $r = Install-PerplNssmService -NssmPath $nssm -ServiceName $name -Program $nodeExe -Arguments ('"' + $limitScript + '"') -AppDirectory $root -AppExit 'Restart' -ObjectName (('.\' + $acct)) -ObjectPassword $pw
     $result.service_created = [bool]$r.created

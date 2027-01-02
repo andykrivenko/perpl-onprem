@@ -169,6 +169,14 @@ Invoke-PerplStep -Name 'bridge' -Body {
     $nssm = Get-PerplNssm -NssmPath (Join-Path $root 'releases\nssm\nssm.exe')
     $logDir = Join-Path $root 'logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+    # The log directory is created by the elevated installer and hands write
+    # access to nobody by itself, while nssm opens its stdout and stderr files
+    # there under the service account at start: without the right the service
+    # starts with no log or does not start at all (D93, the same class as the Api
+    # log of step 07). LocalSystem needs no grant.
+    if (@('LocalSystem', 'SYSTEM', 'NT AUTHORITY\SYSTEM') -notcontains $acct) {
+        $result.log_dir_acl = (Grant-PerplAclSid -Path $logDir -Account $acct -Rights 'Modify').state
+    }
     $arguments = '/c ' + $wrapper
     $r = Install-PerplCmdService -NssmPath $nssm -ServiceName $name -Arguments $arguments -AppDirectory $root -Account $acct -StdoutLog (Join-Path $logDir 'nssm-bridge.out.log') -StderrLog (Join-Path $logDir 'nssm-bridge.err.log')
     $result.service_created = [bool]$r.created

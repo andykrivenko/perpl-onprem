@@ -309,6 +309,7 @@
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | уникальное имя файла |
+| `installer/fok/modules/09-bridge.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-pasport-reliza.json` | полный путь |
 | `installer/fok/modules/09-bridge.ps1` | `docs/perpl-razbor-dolg-pasporta-shag17.md` | полный путь |
 | `installer/fok/modules/09-engine.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
@@ -620,7 +621,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 43 |
+| `docs/perpl-karta-rabot.md` | 44 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |
