@@ -106,6 +106,7 @@ $backupFiles = 0
 $backupBytes = 0
 $backupSkip = @()
 $backupKept = $false
+$backupPartial = $false
 if (-not $KeepState) {
     $sources = @('state\secrets', 'state\pgsql-data')
     $present = @($sources | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
@@ -120,6 +121,18 @@ if (-not $KeepState) {
         $backupRoot = Join-Path $Root $backupRel
         try {
             $null = New-Item -ItemType Directory -Path $backupRoot -Force -ErrorAction Stop
+            # Права ставим сразу после создания каталога и до первого Copy-Item:
+            # файлы, созданные копированием, наследуют закрытые права, и отказ
+            # копирования уже не оставляет читаемых секретов (D86).
+            # Наследование снято, права с (OI)(CI): без наследования файлы внутри
+            # копии получают пустой список доступа (D85).
+            & icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                # Каталог ещё пуст: данных в нём нет, поэтому пустой uninstall-*
+                # убираем, чтобы отчёт не показывал копию, которой нет (D86).
+                Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
+                throw "icacls копии данных вернул $LASTEXITCODE"
+            }
             foreach ($rel in $present) {
                 $leaf = Split-Path -Leaf $rel
                 $src = Join-Path $Root $rel
@@ -132,22 +145,32 @@ if (-not $KeepState) {
                     throw ("копия $rel неполная: файлов в источнике $srcCount, в копии $dstCount")
                 }
             }
-            # Копия секретов не должна читаться посторонними: права донора плюс
-            # только система и администраторы, наследование снято.
-            # Права с наследованием: без (OI)(CI) файлы внутри копии получают пустой
-            # список доступа, и копию нельзя прочитать, не вернув права (D85).
-            & icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "icacls копии данных вернул $LASTEXITCODE" }
             $backupFiles = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue).Count
             $backupBytes = [int64]((Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
         } catch {
-            # Без копии данные не уничтожаются: источники остаются на диске и
+            # Без полной копии данные не уничтожаются: источники остаются на диске и
             # попадают в проверку чистоты как остатки.
-            Write-Warning "копия данных перед удалением не сделана: $($_.Exception.Message) — каталоги хранилища и базы не удаляю"
-            $backupRoot = $null
-            $backupRel = $null
-            $backupFiles = 0
-            $backupBytes = 0
+            # Частичную копию не скрываем: она лежит в state\backup, который снятие
+            # сохраняет намеренно, поэтому её путь и число файлов обязаны звучать и
+            # в предупреждении, и в итоге (D86).
+            $partialFiles = 0
+            $partialBytes = [int64]0
+            if ($backupRoot -and (Test-Path -LiteralPath $backupRoot)) {
+                $partialFiles = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+                $partialBytes = [int64]((Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
+            }
+            if ($partialFiles -gt 0) {
+                $backupPartial = $true
+                $backupFiles = $partialFiles
+                $backupBytes = $partialBytes
+                Write-Warning "копия данных перед удалением неполная: $($_.Exception.Message) — каталоги хранилища и базы не удаляю; частичная копия осталась: $backupRel, файлов $partialFiles"
+            } else {
+                Write-Warning "копия данных перед удалением не сделана: $($_.Exception.Message) — каталоги хранилища и базы не удаляю"
+                $backupRoot = $null
+                $backupRel = $null
+                $backupFiles = 0
+                $backupBytes = 0
+            }
             $backupSkip = $present
             $exitCode = 2
         }
@@ -415,12 +438,17 @@ Write-Host ('profiles_left=' + $profilesLeft.Count)
 Write-Host ('backup=' + $(if ($backupRoot) { $backupRoot } else { '' }))
 Write-Host ('backup_files=' + $backupFiles)
 Write-Host ('backup_bytes=' + $backupBytes)
-if ($backupRoot) {
+if ($backupRoot -and -not $backupPartial) {
     # Копия данных — намеренный остаток: она и есть страховка снятия. Внутри
     # DPAPI-блобы той учётной записи, под которой шла установка: читать копию
     # можно только из-под неё же.
     Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (state\secrets и state\pgsql-data)')
     Write-Host 'копия содержит DPAPI-блобы учётной записи установки: чтение требует той же учётной записи'
+}
+if ($backupPartial) {
+    # Частичная копия страховкой не является: говорим прямо, иначе оператор
+    # принял бы её за копию данных (D86).
+    Write-Host ('частичная копия данных: ' + $backupRel + ', файлов ' + $backupFiles + ' — как страховка не годится, источники не удалялись')
 }
 if ($backupKept) {
     Write-Host 'каталог state\backup сохранён целиком: снятие в нём ничего не удаляет'

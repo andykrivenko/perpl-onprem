@@ -44,6 +44,21 @@ def test_backup_access_is_limited_to_system_and_administrators():
     assert "icacls копии данных вернул" in t
 
 
+def test_backup_acl_precedes_the_copy_and_partial_copy_is_reported():
+    t = text()
+    acl_at = t.index("& icacls $backupRoot /inheritance:r")
+    copy_at = t.index("Copy-Item -LiteralPath $src -Destination $dst -Recurse")
+    assert acl_at < copy_at, "права копии ставятся до первого Copy-Item (D86)"
+    acl_block = t[acl_at:t.index("foreach ($rel in $present)", acl_at)]
+    assert "Remove-Item -LiteralPath $backupRoot" in acl_block, (
+        "пустой каталог после отказа icacls убирается, чтобы отчёт не показывал копию"
+    )
+    assert "частичная копия осталась: $backupRel, файлов $partialFiles" in t
+    assert "$backupPartial = $true" in t
+    assert "if ($backupRoot -and -not $backupPartial)" in t
+    assert "частичная копия данных: " in t
+
+
 def test_source_is_not_deleted_when_the_copy_failed():
     t = text()
     assert "$backupSkip = $present" in t
