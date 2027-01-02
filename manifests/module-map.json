@@ -363,6 +363,16 @@
       "purpose": "Документ профиля узла."
     },
     {
+      "path": "installer/fok/modules/88-vault-project.ps1",
+      "role": "установка",
+      "purpose": "Привязка проекта хранилища ключей узла."
+    },
+    {
+      "path": "installer/fok/modules/89-vault-seed.ps1",
+      "role": "установка",
+      "purpose": "Перенос ключей узла в хранилище AgentSecrets."
+    },
+    {
       "path": "installer/fok/modules/90-acceptance.ps1",
       "role": "установка",
       "purpose": "Приёмка установки FOK."
