@@ -1246,6 +1246,37 @@ def test_the_bare_token_form_and_escaped_json_are_masked():
     assert text.count("<masked>") == len(shapes), "замаскировано не всё: " + text
 
 
+def test_the_prose_of_a_refusal_survives_the_space_form_mask():
+    # Форма «имя, пробел, значение» маскировала обычные слова: отказ «password
+    # authentication failed for user "agentsecrets"» превращался в «password
+    # <masked> failed ...», а «ENCRYPTION_KEY environment variable is missing» —
+    # в «ENCRYPTION_KEY <masked> variable is missing». Утечки не было, но причина
+    # отказа, ради которой маскировка и делалась, становилась нечитаемой (D88).
+    # Значение из одних букв в середине строки — это проза, а не секрет; значение
+    # из одних букв в конце строки — это эхо конфигурации, и оно маскируется,
+    # как раньше (случай D81 «token VALUE»), но от двенадцати знаков: слово
+    # прозы короче, поэтому «no password supplied» и «key material» читаются.
+    text_lines = [
+        'password authentication failed for user "agentsecrets"',
+        "ENCRYPTION_KEY environment variable is missing",
+        "fatal: no password supplied",
+        "could not load key material",
+        "token barespaceeight",
+    ]
+    script = (_func_block("Hide-PerplSecretValues") + "\n"
+              + "$text = @'\n" + "\n".join(text_lines) + "\n'@\n"
+              + "$masked = Hide-PerplSecretValues -Text $text\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for kept in text_lines[:4]:
+        assert kept in text, "маскировка съела прозу отказа " + kept + ": " + text
+    assert "barespaceeight" not in text, "значение в конце строки осталось открытым: " + text
+    assert text.count("<masked>") == 1, "замаскировано лишнее: " + text
+
+
 def test_the_backup_directory_is_created_with_a_cut_access_list():
     # perpl-db-backup кладёт ключ шифрования рядом с дампом (D74), а папку
     # создаёт сама на первом прогоне — под корнем она наследует широкую
