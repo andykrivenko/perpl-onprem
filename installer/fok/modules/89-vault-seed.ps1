@@ -8,7 +8,10 @@
 # key is derived from the owner's password, so the installer cannot create it and
 # cannot work around it (decision of 30.12.2026, closed as unreachable). The step
 # therefore defers while no session exists and does the move on the repeated
-# install after the owner's signup (Set-PerplStepDeferred).
+# install after the owner's signup (Set-PerplStepDeferred). Only a confirmed
+# empty session defers: an unknown answer is a red stop (D96). Read access to
+# the vault home for the flow account is granted by step vault-project, which
+# runs before this step.
 # What it will not do:
 #   - overwrite a value the vault already holds, except the passwords of the
 #     service accounts, which step 01 recreates on every run: a fresh rotation
@@ -74,9 +77,19 @@ Invoke-PerplStep -Name 'vault-seed' -NoRollback -Body {
     $sessionText = ([string]$status.stdout + "`n" + [string]$status.stderr)
     $session = Get-PerplVaultSessionState -StatusText $sessionText
     $result.session = $session
-    if ($session -ne 'session') {
+    if ($session -eq 'absent') {
         Set-PerplStepDeferred -Reason 'no-session'
         return
+    }
+    if ($session -ne 'session') {
+        # An answer that is neither a session nor an empty one is a defect, not a
+        # missing login (D96): an unreadable config.json or a changed status text
+        # used to be deferred for ever, and the window read that as "no-session".
+        # The status text itself is not printed: it may carry the owner's email.
+        # Read access to the vault home is granted by step vault-project.
+        throw ('vault seed: agentsecrets status answered neither a session nor an empty one ' +
+            '(no "Logged in as:" with a value and no "Logged in: No"), so the session state is unknown. ' +
+            'Deferring here would hide an unreadable config.json or a changed CLI output')
     }
 
     # 5) The project link. secrets set resolves the project from

@@ -1409,6 +1409,50 @@ function Get-PerplVaultRunContext {
     }
 }
 
+function Set-PerplVaultHomeAccess {
+    # Права учётной записи потока на домашний каталог хранилища (D96).
+    # Причина: шаги 88 и 89 и проба ключа W82-11 запускают CLI от учётной записи
+    # потока с домом в профиле служебной учётки хранилища. Сессия хранилища и
+    # config.json лежат в <профиль>\.agentsecrets, а прав на этот каталог у учётки
+    # потока не было: status читал config.json и получал отказ, вывод не совпадал ни
+    # с одной меткой, и шаг откладывался как «сессии нет» — отсутствие прав
+    # выглядело как отсутствие входа (стоп-факт исполнителя по П63, проверен на
+    # 1d17f31). Источник набора прав — исходники CLI, а не догадка: status читает
+    # ~/.agentsecrets/config.json и токены из хранилища ОС через keychain-auth;
+    # в storage-mode 1 значения секретов пишутся только в хранилище ОС, и делает это
+    # служебный демон, а не процесс учётки потока (pkg/keyring делегирует все
+    # операции демону, файлового хранилища в v3 нет). Поэтому Modify учётке потока не
+    # нужен: единственные записи, которые CLI пытается сделать в профиль от её имени
+    # (кэш проверки обновлений, телеметрия, перенос token.json), объявлены в
+    # исходниках как best effort и ошибку не возвращают, а config.json при входе
+    # переписывает команда входа из-под оператора, не учётка потока.
+    # Наследование вниз (OI)(CI) обязательно: config.json создаётся заново при входе,
+    # и право на каталог должно достаться новому файлу, иначе status снова ослепнет.
+    # Существующие записи (SYSTEM, администраторы, сама служебная учётка) не
+    # снимаются: Grant-PerplAclSid добавляет одну запись SID учётки потока.
+    param(
+        [Parameter(Mandatory=$true)][string]$Profile,
+        [Parameter(Mandatory=$true)][string]$Account
+    )
+    if ([string]::IsNullOrWhiteSpace($Profile)) { throw 'vault home access: профиль хранилища пуст' }
+    if ([string]::IsNullOrWhiteSpace($Account)) { throw 'vault home access: учётка потока пуста' }
+    $dir = Join-Path $Profile '.agentsecrets'
+    $state = 'existing'
+    if (-not (Test-Path -LiteralPath $dir)) {
+        $null = New-Item -ItemType Directory -Path $dir -Force
+        $state = 'created'
+    }
+    $grant = Grant-PerplAclSid -Path $dir -Account $Account -Rights 'ReadAndExecute'
+    return @{
+        state = $state
+        path = $dir
+        sid = [string]$grant.sid
+        acl = [string]$grant.state
+        rights = 'ReadAndExecute'
+        inheritance = 'container+object'
+    }
+}
+
 function Get-PerplVaultSessionState {
     # Tells from the text of `agentsecrets status` whether a vault session exists
     # (D92). The vault steps wait for the owner's login, so they must be able to
@@ -2181,7 +2225,7 @@ Export-ModuleMember -Function `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Set-PerplStepDeferred, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
     Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Invoke-PerplUserRightPolicy, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
-    Invoke-PerplProcess, Invoke-PerplVaultCli, Get-PerplVaultSessionState, Get-PerplVaultRunContext, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
+    Invoke-PerplProcess, Invoke-PerplVaultCli, Get-PerplVaultSessionState, Get-PerplVaultRunContext, Set-PerplVaultHomeAccess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
     Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap, ConvertTo-PerplAccountSecretBlob, ConvertFrom-PerplAccountSecretBlob, Test-PerplUnfinishedRun

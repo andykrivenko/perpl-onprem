@@ -13,7 +13,7 @@
 
 Модулей в карте модулей: 206. Со связью: 154. Без связи, под исключением: 52.
 
-Документов в реестре: 79. Продуктовых: 50. Служебных: 29.
+Документов в реестре: 80. Продуктовых: 50. Служебных: 30.
 
 ## Правила связей
 
@@ -343,9 +343,9 @@
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-paket-revyu-shag23.md` | полный путь |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-razbor-shag18-verifier-inspect.md` | полный путь |
-| `installer/fok/modules/88-vault-project.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/88-vault-project.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/fok/modules/88-vault-project.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
-| `installer/fok/modules/89-vault-seed.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/89-vault-seed.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
 | `installer/fok/modules/89-vault-seed.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
@@ -689,6 +689,7 @@
 
 ### скрипт, зарегистрированный как документ
 
+- `docs/perpl-as-init-service-profile.ps1` — Рабочий скрипт, зарегистрированный в реестре документов: это исполняемый файл, а не текст описания.
 - `docs/perpl-as-login-service-profile.ps1` — Рабочий скрипт, зарегистрированный в реестре документов: это исполняемый файл, а не текст описания.
 - `docs/perpl-as-restore-login.ps1` — Рабочий скрипт, зарегистрированный в реестре документов: это исполняемый файл, а не текст описания.
 - `docs/perpl-as-restore-system.ps1` — Рабочий скрипт, зарегистрированный в реестре документов: это исполняемый файл, а не текст описания.
