@@ -1776,7 +1776,7 @@ function Invoke-PerplVaultCli {
             try { $left = @(Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -AllowEmpty) }
             catch { if (-not $failure) { $failure = $_.Exception.Message } }
             if ($left.Count -gt 0 -and -not $failure) {
-                $failure = 'vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: ' + ($left -join ', ') + '); the task result does not prove the CLI finished, so the run stops; the task arguments are not printed because they hold secrets'
+                $null = $left  # ПОРЧА ДЛЯ КРАСНОГО: 'vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: ' + ($left -join ', ') + '); the task result does not prove the CLI finished, so the run stops; the task arguments are not printed because they hold secrets'
             }
         }
         if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
