@@ -694,5 +694,258 @@ class VaultLoginCommandTests(unittest.TestCase):
         self.assertIn("INIT FAIL ", t)
 
 
+VAULT_CLI = r"C:\Perpl_onprem\vendor\agentsecrets\agentsecrets.exe"
+VAULT_WORK = r"C:\Perpl_onprem\state\ops\perpl-vault-abc123"
+VAULT_PROFILE = r"C:\Users\perpl_svc"
+VAULT_OUT = VAULT_WORK + r"\cli.out"
+VAULT_ERR = VAULT_WORK + r"\cli.err"
+
+
+def _vault_chain(args, workdir, profile=None, cli=None):
+    """Ожидаемая командная строка задания в форме L1: одно звено на команду."""
+    profile = VAULT_PROFILE if profile is None else profile
+    cli = VAULT_CLI if cli is None else cli
+    parts = [
+        'set "USERPROFILE=' + profile + '"',
+        'set "HOME=' + profile + '"',
+        'set "APPDATA=' + profile + '\\AppData\\Roaming"',
+        'set "LOCALAPPDATA=' + profile + '\\AppData\\Local"',
+        'cd /d "' + workdir + '"',
+        '"' + cli + '" ' + " ".join('"' + a + '"' for a in args),
+    ]
+    command = " && ".join(parts)
+    command += ' > "' + VAULT_OUT + '" 2> "' + VAULT_ERR + '"'
+    return '/s /c "' + command + '"'
+
+
+def _vault_build(args=("status",), workdir=VAULT_WORK, cli=VAULT_CLI):
+    quoted = ",".join("'" + a + "'" for a in args)
+    return (
+        "$arg = New-PerplVaultCliTaskArgument -CliPath '" + cli + "' -Arguments @(" + quoted + ") "
+        "-WorkingDirectory '" + workdir + "' -Profile '" + VAULT_PROFILE + "' "
+        "-StdOutPath '" + VAULT_OUT + "' -StdErrPath '" + VAULT_ERR + "'\n"
+        "Write-Output ('ARG=' + $arg)\n"
+    )
+
+
+class VaultCliTaskArgumentTests(unittest.TestCase):
+    """D101: командная строка задания CLI строится в форме L1 и проверяется до регистрации.
+
+    Обёртка run.cmd ушла: её отказ (set или cd) не останавливал CLI, и запуск шёл с
+    чужим профилем. Теперь профиль, каталог и перенаправление стоят в аргументе
+    задания, звенья соединены &&, и отказ на пути проверяется до создания задания.
+    Здесь исполняется настоящий сборщик из common.psm1; отказы обязаны называть
+    роль пути, а не значения аргументов CLI: в них ключи.
+    """
+
+    def test_the_argument_is_the_l1_chain_with_no_wrapper_file(self) -> None:
+        out = _run(_vault_build())
+        self.assertIn("ARG=/s /c \"", out)
+        arg = [line[len("ARG="):] for line in out.splitlines() if line.startswith("ARG=")]
+        self.assertEqual(arg, [_vault_chain(("status",), VAULT_WORK)], out)
+        # Старая форма запускала файл-обёртку двойными кавычками ("/c ""файл.cmd"" ...");
+        # в форме L1 первым звеном идёт set профиля, а /s снимает только крайние
+        # кавычки и оставляет внутренние кавычки цепочки как есть.
+        self.assertTrue(arg[0].startswith('/s /c "set "USERPROFILE='), arg[0])
+        self.assertNotIn('""C:', arg[0])
+        self.assertNotIn('run.cmd', arg[0])
+
+    def test_every_step_of_the_chain_is_joined_so_a_failure_stops_the_cli(self) -> None:
+        out = _run(_vault_build(args=("secrets", "set", "KEY=value")))
+        arg = [line[len("ARG="):] for line in out.splitlines() if line.startswith("ARG=")][0]
+        self.assertEqual(
+            arg,
+            _vault_chain(("secrets", "set", "KEY=value"), VAULT_WORK),
+            out,
+        )
+        # set профиля -> set HOME -> set APPDATA -> set LOCALAPPDATA -> cd -> CLI
+        order = [
+            arg.index('set "USERPROFILE='),
+            arg.index('set "HOME='),
+            arg.index('set "APPDATA='),
+            arg.index('set "LOCALAPPDATA='),
+            arg.index('cd /d "'),
+            arg.index('"' + VAULT_CLI + '"'),
+        ]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(arg.count(" && "), 5, arg)
+
+    def test_ten_seed_values_arrive_whole_and_in_order(self) -> None:
+        values = tuple("perpl_key_%02d=value-%02d" % (i, i) for i in range(1, 11))
+        out = _run(_vault_build(args=("secrets", "set") + values))
+        arg = [line[len("ARG="):] for line in out.splitlines() if line.startswith("ARG=")][0]
+        self.assertEqual(arg, _vault_chain(("secrets", "set") + values, VAULT_WORK), out)
+        positions = [arg.index('"' + v + '"') for v in values]
+        self.assertEqual(positions, sorted(positions))
+        for value in values:
+            self.assertEqual(arg.count('"' + value + '"'), 1, value)
+
+    def test_spaces_in_the_paths_are_kept_inside_quotes(self) -> None:
+        workdir = r"C:\Program Files\Perpl_onprem\state\ops\perpl-vault-abc"
+        out = _run(_vault_build(workdir=workdir))
+        arg = [line[len("ARG="):] for line in out.splitlines() if line.startswith("ARG=")][0]
+        self.assertEqual(arg, _vault_chain(("status",), workdir), out)
+        self.assertIn('cd /d "' + workdir + '"', arg)
+
+    def test_a_path_character_the_shell_reinterprets_is_refused_before_the_task(self) -> None:
+        # Знак, который cmd перетолкует, обязан отказать ДО создания задания: иначе
+        # задание уже зарегистрировано, а его описание несёт значение ключа.
+        cases = [(37, "%"), (38, "&"), (94, "^"), (33, "!"), (34, '"'), (124, "|"), (60, "<"), (62, ">"), (10, "newline")]
+        body = "$codes = @(37,38,94,33,34,124,60,62,10)\n"
+        body += "foreach ($c in $codes) {\n"
+        body += "  $work = 'C:\\Perpl' + [char]$c + 'x'\n"
+        body += "  try {\n"
+        body += (
+            "    $null = New-PerplVaultCliTaskArgument -CliPath '" + VAULT_CLI + "' -Arguments @('status') "
+            "-WorkingDirectory $work -Profile '" + VAULT_PROFILE + "' -StdOutPath '" + VAULT_OUT + "' -StdErrPath '" + VAULT_ERR + "'\n"
+        )
+        body += "    Write-Output ('C' + $c + '=NO-THROW')\n"
+        body += "  } catch { Write-Output ('C' + $c + '=CAUGHT ' + $_.Exception.Message) }\n"
+        body += "}\n"
+        out = _run(body)
+        self.assertNotIn("NO-THROW", out)
+        for code, name in cases:
+            with self.subTest(character=name):
+                self.assertIn("C" + str(code) + "=CAUGHT", out)
+        self.assertEqual(out.count("the working directory"), len(cases), out)
+        self.assertEqual(out.count("the one-time task is not created"), len(cases), out)
+
+    def test_a_refused_cli_path_is_named_as_a_role_and_not_printed_as_a_value(self) -> None:
+        cli = r"C:\Perpl&onprem\agentsecrets.exe"
+        out = _run(
+            "try {\n"
+            "  $null = New-PerplVaultCliTaskArgument -CliPath '" + cli + "' -Arguments @('status') "
+            "-WorkingDirectory '" + VAULT_WORK + "' -Profile '" + VAULT_PROFILE + "' "
+            "-StdOutPath '" + VAULT_OUT + "' -StdErrPath '" + VAULT_ERR + "'\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        self.assertIn("CAUGHT", out)
+        self.assertNotIn("NO-THROW", out)
+        self.assertIn("the CLI path", out)
+        self.assertIn("the one-time task is not created", out)
+
+    def test_a_command_line_longer_than_the_shell_limit_is_refused(self) -> None:
+        # Предел cmd — 8191 знак. Десять значений по 900 знаков дают больше;
+        # отказ обязан назвать длину и предел, но не сами значения.
+        long_value = "k=" + ("a" * 900)
+        args = tuple(["secrets", "set"] + [long_value] * 10)
+        quoted = ",".join("'" + a + "'" for a in args)
+        out = _run(
+            "try {\n"
+            "  $null = New-PerplVaultCliTaskArgument -CliPath '" + VAULT_CLI + "' -Arguments @(" + quoted + ") "
+            "-WorkingDirectory '" + VAULT_WORK + "' -Profile '" + VAULT_PROFILE + "' "
+            "-StdOutPath '" + VAULT_OUT + "' -StdErrPath '" + VAULT_ERR + "'\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        self.assertIn("CAUGHT", out)
+        self.assertNotIn("NO-THROW", out)
+        self.assertIn("the command shell takes at most 8191", out)
+        self.assertIn("the task is not created", out)
+        self.assertNotIn("aaaaaaaaaa", out, "значения аргументов в отказе печатать нельзя")
+
+
+class VaultCliTaskRemovalRefusalTests(unittest.TestCase):
+    """D101: сбой снятия задания — отказ, а не тишина.
+
+    Задание, которое не удалось снять, продолжает жить и запустит CLI ещё раз.
+    Отказ называет имя задания и не печатает аргументы: в описании посева ключ.
+    Здесь исполняется настоящий блок finally из common.psm1 с подменённым
+    Unregister-ScheduledTask, поэтому проверяется само поведение, а не текст.
+    """
+
+    def _block(self) -> str:
+        t = _text(COMMON)
+        start = t.index("        # A registration that cannot be removed")
+        end = t.index("        Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue", start)
+        end = t.index("\n", end) + 1
+        return t[start:end]
+
+    def _run_block(self, stub: str) -> str:
+        block = self._block()
+        return _run(
+            "$taskName = 'perpl-vault-cli-abc123'\n"
+            "$work = Join-Path ([System.IO.Path]::GetTempPath()) 'perpl-vault-work-abc123'\n"
+            "$failure = $null\n"
+            + stub + "\n"
+            "try {\n"
+            "  try {\n"
+            "    try { throw 'registration failed' } catch { }\n"
+            "  } finally {\n"
+            + block +
+            "  }\n"
+            "  if ($failure) { throw $failure }\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+
+    def test_a_task_that_cannot_be_removed_stops_the_run_and_names_only_the_task(self) -> None:
+        stub = (
+            "function Unregister-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [switch]$Confirm) "
+            "throw 'access is denied' }"
+        )
+        out = self._run_block(stub)
+        self.assertIn("CAUGHT", out)
+        self.assertNotIn("NO-THROW", out)
+        self.assertIn("perpl-vault-cli-abc123", out)
+        self.assertIn("could not be removed", out)
+        self.assertIn("the task arguments are not printed", out)
+        # Значение ключа в отказе появиться не может: его нет в сообщении.
+        self.assertNotIn("KEY=", out)
+
+    def test_a_task_that_is_removed_leaves_the_run_alone(self) -> None:
+        stub = (
+            "function Unregister-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [switch]$Confirm) "
+            "Write-Output ('REMOVED ' + $TaskName) }"
+        )
+        out = self._run_block(stub)
+        self.assertIn("REMOVED perpl-vault-cli-abc123", out)
+        self.assertIn("NO-THROW", out)
+
+
+class VaultCliSourceFormTests(unittest.TestCase):
+    """Исходник: обёртки нет, таймаут снимает дерево процесса по метке, а не по имени."""
+
+    def text(self) -> str:
+        t = _text(COMMON)
+        start = t.index("function Invoke-PerplVaultCli {")
+        return t[start:t.index("\nfunction ", start + 10)]
+
+    def test_the_wrapper_file_is_gone_and_the_argument_builder_is_used(self) -> None:
+        t = self.text()
+        self.assertIn("New-PerplVaultCliTaskArgument -CliPath $CliPath", t)
+        self.assertNotIn("run.cmd", t)
+        self.assertNotIn("WriteAllText", t)
+        self.assertNotIn("%*", t)
+
+    def test_a_timeout_kills_the_process_tree_of_its_own_task_by_tag(self) -> None:
+        t = self.text()
+        self.assertIn("Stop-PerplVaultCliProcessTree -Tag $tag", t)
+        # Порядок: сначала остановить задание, потом снять его дерево.
+        self.assertLess(t.index("Stop-ScheduledTask -TaskName $taskName"), t.index("Stop-PerplVaultCliProcessTree -Tag $tag"))
+        full = _text(COMMON)
+        start = full.index("function Stop-PerplVaultCliProcessTree {")
+        kill = full[start:full.index("\nfunction ", start + 10)]
+        self.assertIn("taskkill.exe /PID $procId /T /F", kill)
+        self.assertNotIn("/IM", kill, "по имени образа убивать нельзя: рядом службы хранилища с тем же именем")
+        self.assertIn("did not stop", kill)
+
+    def test_the_status_and_list_calls_check_their_timeout(self) -> None:
+        for name, needles in (
+            ("88-vault-project.ps1", (
+                "if ($status.timeout) { throw 'vault project: agentsecrets status did not finish within the limit' }",
+                "if ($list.timeout) { throw 'vault project: agentsecrets project list did not finish within the limit' }",
+            )),
+            ("89-vault-seed.ps1", (
+                "if ($status.timeout) { throw 'vault seed: agentsecrets status did not finish within the limit' }",
+            )),
+        ):
+            t = _text(MODULES / name)
+            for needle in needles:
+                with self.subTest(module=name, needle=needle):
+                    self.assertIn(needle, t)
+
+
 if __name__ == "__main__":
     unittest.main()

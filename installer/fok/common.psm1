@@ -1476,6 +1476,104 @@ function Get-PerplVaultSessionState {
     return 'unknown'
 }
 
+function New-PerplVaultCliTaskArgument {
+    # Аргумент cmd.exe для разового задания CLI хранилища в форме L1 (D101):
+    # переменные профиля, рабочий каталог и перенаправление вывода стоят прямо в
+    # аргументе, файла-обёртки run.cmd больше нет. Причина смены формы: обёртка
+    # была отдельным файлом, и её отказ (set или cd) не останавливал CLI, а
+    # оставлял запуск с чужим профилем; цепочка && останавливает, потому что
+    # каждое звено — отдельная команда.
+    # Отказы стоят ДО создания задания: путь с символом, который cmd
+    # перетолкует (%, &, ^, !, кавычка, |, <, >) или с управляющим знаком, и
+    # строка длиннее предела командной строки cmd в 8191 знак. Значения
+    # аргументов CLI здесь не печатаются: они несут секреты.
+    param(
+        [Parameter(Mandatory=$true)][string]$CliPath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory,
+        [Parameter(Mandatory=$true)][string]$Profile,
+        [string]$StdOutPath,
+        [string]$StdErrPath
+    )
+    # Предел командной строки cmd.exe — 8191 знак; длиннее cmd не примет, а
+    # отказ после регистрации оставил бы задание с ключом в описании.
+    $cmdLimit = 8191
+    $forbidden = '[\x00-\x1f%&^!"|<>]'
+    $paths = @(
+        @('the CLI path', $CliPath),
+        @('the working directory', $WorkingDirectory),
+        @('the vault profile', $Profile),
+        @('the stdout file', $StdOutPath),
+        @('the stderr file', $StdErrPath)
+    )
+    foreach ($pair in $paths) {
+        $value = [string]$pair[1]
+        if ([string]::IsNullOrEmpty($value)) { continue }
+        if ($value -match $forbidden) {
+            throw ('vault cli: ' + [string]$pair[0] + ' carries a character the command shell would reinterpret, so the one-time task is not created: ' + $value)
+        }
+    }
+    $chain = @(
+        ('set "USERPROFILE=' + $Profile + '"'),
+        ('set "HOME=' + $Profile + '"'),
+        ('set "APPDATA=' + $Profile + '\AppData\Roaming"'),
+        ('set "LOCALAPPDATA=' + $Profile + '\AppData\Local"'),
+        ('cd /d "' + $WorkingDirectory + '"')
+    )
+    $call = '"' + $CliPath + '"'
+    if (@($Arguments).Count -gt 0) {
+        $quoted = @()
+        foreach ($a in @($Arguments)) { $quoted += ('"' + [string]$a + '"') }
+        $call += ' ' + ($quoted -join ' ')
+    }
+    $chain += $call
+    $command = $chain -join ' && '
+    if (-not [string]::IsNullOrEmpty($StdOutPath)) { $command += ' > "' + $StdOutPath + '"' }
+    if (-not [string]::IsNullOrEmpty($StdErrPath)) { $command += ' 2> "' + $StdErrPath + '"' }
+    # /s снимает ровно первую и последнюю кавычку и оставляет остальное как есть:
+    # без него cmd перетолковывает внутренние кавычки цепочки set.
+    $argument = '/s /c "' + $command + '"'
+    if ($argument.Length -gt $cmdLimit) {
+        throw ('vault cli: the command line of the one-time task is ' + $argument.Length + ' characters, the command shell takes at most ' + $cmdLimit + ', so the task is not created; the values are not printed because vault arguments hold secrets')
+    }
+    return $argument
+}
+
+function Stop-PerplVaultCliProcessTree {
+    # Завершение дерева ПРОЦЕССОВ своего задания CLI, а не только задания (D101):
+    # Stop-ScheduledTask останавливает задание, а запущенный cmd.exe с CLI
+    # продолжает жить. Дерево ищется по метке прогона в командной строке —
+    # уникальный тег входит в пути вывода задания, — и снимается taskkill
+    # /PID /T /F по каждому узлу. По имени образа убивать нельзя: рядом работают
+    # службы хранилища с тем же именем, и они упали бы вместе с CLI.
+    # После снятия проверяется, что ни один процесс дерева не жив; остаток —
+    # отказ, иначе задание с ключом в аргументах осталось бы работать молча.
+    param([Parameter(Mandatory=$true)][string]$Tag)
+    $marker = 'perpl-vault-' + $Tag
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $roots = @($all | Where-Object { $_.CommandLine -and ([string]$_.CommandLine).Contains($marker) } |
+        ForEach-Object { [int]$_.ProcessId })
+    $tree = @()
+    $frontier = @($roots)
+    while ($frontier.Count -gt 0) {
+        $next = @()
+        foreach ($one in $frontier) {
+            if ($tree -contains $one) { continue }
+            $tree += $one
+            $next += @($all | Where-Object { [int]$_.ParentProcessId -eq $one } | ForEach-Object { [int]$_.ProcessId })
+        }
+        $frontier = @($next)
+    }
+    foreach ($procId in $tree) {
+        & taskkill.exe /PID $procId /T /F 2>$null | Out-Null
+    }
+    $alive = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($alive.Count -gt 0) {
+        throw ('vault cli: the process tree of the one-time task did not stop (pids: ' + ($alive -join ', ') + ')')
+    }
+    return $tree
+}
+
 function Invoke-PerplVaultCli {
     # Runs the vault CLI as the account that runs flows, with the vault profile as
     # that process home and a working directory under the install root (D92).
@@ -1489,8 +1587,11 @@ function Invoke-PerplVaultCli {
     # its password uses exactly that right, so the run goes through a scheduled
     # task. The task form (cmd.exe with output redirection in the action, two
     # second poll, unregister in finally) is the same form the W82-11 probe of the
-    # window acceptance uses; the wrapper file carries no secret, only the profile
-    # variables, and the secret arguments come through the task action.
+    # window acceptance uses. The action carries the whole command in L1 form
+    # (D101): profile variables, working directory and redirection stand in the
+    # argument itself, joined by && so a failed set or cd stops the CLI instead of
+    # running it with a foreign profile, and there is no wrapper file whose
+    # failure could go unnoticed.
     # Arguments are validated against a shell-safe alphabet on purpose: cmd.exe
     # expands percent signs and treats quotes and ampersands as its own syntax,
     # so a value with such a character would change the command instead of being
@@ -1525,11 +1626,16 @@ function Invoke-PerplVaultCli {
     $taskName = 'perpl-vault-cli-' + $tag
     $outFile = Join-Path $work 'cli.out'
     $errFile = Join-Path $work 'cli.err'
-    $scriptFile = Join-Path $work 'run.cmd'
     $stdout = ''
     $stderr = ''
     $code = -1
     $timeout = $false
+    $failure = $null
+    # The task argument is built and checked BEFORE the task exists: a path with
+    # a character cmd.exe would reinterpret, or a line longer than the command
+    # shell limit, has to refuse while nothing is registered. The refusal never
+    # prints the values, only the path role, because vault arguments hold secrets.
+    $argument = New-PerplVaultCliTaskArgument -CliPath $CliPath -Arguments $Arguments -WorkingDirectory $WorkingDirectory -Profile $Profile -StdOutPath $outFile -StdErrPath $errFile
     $l1Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
     try {
         $null = New-Item -ItemType Directory -Path $work -Force
@@ -1540,22 +1646,6 @@ function Invoke-PerplVaultCli {
             $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $p + '" /grant "' + $Account + ':(X)"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
         }
         $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $work + '" /grant "' + $Account + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
-        $lines = @(
-            '@echo off',
-            ('set "USERPROFILE=' + $Profile + '"'),
-            ('set "HOME=' + $Profile + '"'),
-            ('set "APPDATA=' + $Profile + '\AppData\Roaming"'),
-            ('set "LOCALAPPDATA=' + $Profile + '\AppData\Local"'),
-            ('cd /d "' + $WorkingDirectory + '"'),
-            ('"' + $CliPath + '" %*')
-        )
-        # The wrapper is written without a byte order mark and with CRLF: cmd.exe
-        # reads a batch file line by line and a lone line feed ends up inside the
-        # command. ASCII only, like the rest of the package code.
-        [System.IO.File]::WriteAllText($scriptFile, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
-        $quoted = @()
-        foreach ($a in @($Arguments)) { $quoted += ('"' + [string]$a + '"') }
-        $argument = '/c ""' + $scriptFile + '" ' + ($quoted -join ' ') + ' > "' + $outFile + '" 2> "' + $errFile + '""'
         $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument
         $cred = New-Object System.Management.Automation.PSCredential($Account, $Password)
         $plain = $cred.GetNetworkCredential().Password
@@ -1574,14 +1664,27 @@ function Invoke-PerplVaultCli {
         }
         if ($timeout) {
             try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
+            # Stopping the task does not stop the process it started: cmd.exe and
+            # the CLI keep running with the secret in their arguments. The tree is
+            # killed by run tag, never by image name, because storage services of
+            # the same image run next to it.
+            try { $null = Stop-PerplVaultCliProcessTree -Tag $tag } catch { if (-not $failure) { $failure = $_.Exception.Message } }
             $code = -1
         }
         if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
         if (Test-Path $errFile) { $stderr = [string](Get-Content -Path $errFile -Raw -Encoding Default) }
     } finally {
-        try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        # A registration that cannot be removed is a refusal, not a silence: the
+        # leftover task would run the CLI again. The message names the task and
+        # never its arguments, because the seed description holds a key value.
+        try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop } catch {
+            if (-not $failure) {
+                $failure = 'vault cli: the one-time task ' + $taskName + ' could not be removed, so the run stops; the task arguments are not printed because they hold secrets'
+            }
+        }
         Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if ($failure) { throw $failure }
     return @{ code = $code; stdout = $stdout; stderr = $stderr; timeout = $timeout }
 }
 
@@ -2225,7 +2328,7 @@ Export-ModuleMember -Function `
     Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Set-PerplStepDeferred, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
     Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Invoke-PerplUserRightPolicy, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
-    Invoke-PerplProcess, Invoke-PerplVaultCli, Get-PerplVaultSessionState, Get-PerplVaultRunContext, Set-PerplVaultHomeAccess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
+    Invoke-PerplProcess, Invoke-PerplVaultCli, New-PerplVaultCliTaskArgument, Stop-PerplVaultCliProcessTree, Get-PerplVaultSessionState, Get-PerplVaultRunContext, Set-PerplVaultHomeAccess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
     Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap, ConvertTo-PerplAccountSecretBlob, ConvertFrom-PerplAccountSecretBlob, Test-PerplUnfinishedRun

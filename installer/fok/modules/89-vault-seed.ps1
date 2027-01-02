@@ -74,6 +74,8 @@ Invoke-PerplStep -Name 'vault-seed' -NoRollback -Body {
     # 4) Session first: without it every secrets command refuses, and the window
     #    expects exactly that on its first run.
     $status = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('status') -WorkingDirectory $working -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account) -Password $secure -TimeoutSec 120
+    # A status that did not finish is a defect, not a missing login (D101).
+    if ($status.timeout) { throw 'vault seed: agentsecrets status did not finish within the limit' }
     $sessionText = ([string]$status.stdout + "`n" + [string]$status.stderr)
     $session = Get-PerplVaultSessionState -StatusText $sessionText
     $result.session = $session
