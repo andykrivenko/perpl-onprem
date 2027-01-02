@@ -592,17 +592,17 @@ def test_both_slots_are_marked_before_the_merge() -> None:
     assert "Слот до слияния, незаполненный: числа пакета П50" not in package, (
         "слот П50 заполнен числами пересборки, пометки о незаполненности быть не должно"
     )
-    assert "Слот П52 заполнен по описи нового пакета" in package, (
+    assert "Слот П64 заполнен по описи нового пакета" in package, (
         "слот чисел П50 и отпечатка нового uninstall-fok.ps1 обязан нести числа пересборки"
     )
     for fact in (
-        "fok-installer-20270101102157.zip",
-        "20590824",
-        "4281BFAD09A867DEFBF0B9B0F1A1C7F6D6B4C7D5B3A8A3B81814CB9842D6D2CD",
-        "76cb626466b1abca716966a04a067c44fd44b540",
-        "2027-01-01T07:22:32Z",
-        "31138 байт",
-        "247C9B8F125F6D419BB0C66682A9923780C182EE0BF31AB9AFA94F1525E967F1",
+        "fok-installer-20270102172549.zip",
+        "20654685",
+        "70A5F930CA39E4ACF235DEA90490F110C1E984BF810F9C92BD84BE73577BBC4B",
+        "33a7b462f56c4f5d5590e7b77574a0f42815f6cb",
+        "2027-01-02T14:26:27Z",
+        "57011 байт",
+        "F1D7C77D023D5F024CFD2949722B8D3505AFEAA0AC0710CEB28E0162F3F81D5F",
     ):
         assert fact in package, "в слоте П50 потерян факт пересборки: " + fact
     assert "слияние этой ветки держит только слово владельца" in package, (
