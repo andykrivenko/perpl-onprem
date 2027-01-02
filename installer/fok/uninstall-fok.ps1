@@ -54,6 +54,64 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'нужен запуск от администратора'
 }
+# 0. Остаток прерванного снятия: state\install~ — соседнее имя, в которое
+#    удаление переименовывает каталог (D97). Судим по ФАЙЛУ журнала, а не по
+#    наличию каталога: Initialize-PerplInstaller создаёт state\install всегда, а
+#    проверка журнала ниже останавливает снятие до раздела 6, и без
+#    восстановления повтор после обрыва не нашёл бы журнал. Исходы:
+#    R1 — журнал у соседа, в state\install его нет: вернуть журнал и убрать соседа;
+#    R2 — журнал на месте и сосед есть: если журнал есть и у соседа, ничего не
+#    выбирать (код 2, оба пути), иначе убрать соседа и идти обычным путём;
+#    R3 — журнала нет нигде, сосед есть: прежнее снятие дошло до удаления журнала,
+#    то есть почти закончилось: убрать соседа и выйти с кодом 0.
+#    Любой сбой — предупреждение с фактическим путём журнала, код 2, больше
+#    ничего не удаляется.
+$installState = Join-Path $Root 'state\install'
+$installAside = Join-Path $Root 'state\install~'
+if (Test-Path -LiteralPath $installAside) {
+    $journalPath = Join-Path $JournalDir 'install-journal.jsonl'
+    $journalAside = Join-Path $installAside (Split-Path -Leaf $journalPath)
+    $mainHas = Test-Path -LiteralPath $journalPath
+    $asideHas = Test-Path -LiteralPath $journalAside
+    if ($mainHas -and $asideHas) {
+        Write-Warning ('журнал установки найден в двух местах: ' + $journalPath + ' и ' + $journalAside + ' — какой из них верен, решает человек, ничего не удалено')
+        exit 2
+    }
+    if ($mainHas) {
+        try {
+            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
+            exit 2
+        }
+    } elseif ($asideHas) {
+        try {
+            if (-not (Test-Path -LiteralPath $installState)) {
+                $null = New-Item -ItemType Directory -Path $installState -Force -ErrorAction Stop
+            }
+            Move-Item -LiteralPath $journalAside -Destination $journalPath -ErrorAction Stop
+        } catch {
+            Write-Warning ('журнал установки: ' + $_.Exception.Message + '; файл остался по пути ' + $journalAside)
+            exit 2
+        }
+        try {
+            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
+            exit 2
+        }
+    } else {
+        try {
+            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
+            exit 2
+        }
+        Write-Host 'прежнее снятие оборвалось после удаления журнала: остаток state\install~ убран, снимать больше нечего'
+        exit 0
+    }
+}
+
 $journal = Join-Path $JournalDir 'install-journal.jsonl'
 if (-not (Test-Path $journal)) { throw "журнал установки не найден: $journal — откат возможен только после установки этим установщиком" }
 $nssmExe = Join-Path $Root 'releases\nssm\nssm.exe'
@@ -498,24 +556,81 @@ if ($problems.Count -gt 0) { $exitCode = 2 }
 #    вручную. Поэтому шаг 2 каталог state\install не трогает, а судьба журнала
 #    решается по коду возврата: 0 — каталог удаляется, 2 — остаётся намеренно.
 #    Остатком каталог не считается ни в одном из исходов (D95).
+#    Удаление начинается с переименования каталога целиком (D97): занятость
+#    любого файла внутри или самого каталога обнаруживается на переименовании,
+#    до первого удаления, и журнал тогда не двигается вовсе. Рекурсивное
+#    удаление каталога сразу уносило журнал по пути, а занятый файл обрывал
+#    удаление уже после гибели журнала, и итог всё равно сообщал, что журнал
+#    оставлен намеренно. Остаток прерванного снятия разбирается в начале
+#    снятия, до проверки журнала, поэтому здесь соседа быть не может.
 $journalKept = $false
 if (-not $KeepState) {
     $installState = Join-Path $Root 'state\install'
-    if (Test-Path -LiteralPath $installState) {
-        if ($exitCode -eq 0) {
-            try {
-                Remove-Item -LiteralPath $installState -Recurse -Force -ErrorAction Stop
-            } catch {
-                # Журнал остался против решения: повтор снятия возможен, но
-                # снятие обязано ответить кодом, а не зелёным итогом.
-                Write-Warning "каталог state\install: $($_.Exception.Message)"
-                $exitCode = 2
-                $journalKept = $true
-            }
-        } else {
-            $journalKept = $true
+    $installAside = Join-Path $Root 'state\install~'
+    $workState = $null
+    if ($exitCode -eq 0 -and (Test-Path -LiteralPath $installState)) {
+        try {
+            Rename-Item -LiteralPath $installState -NewName 'install~' -ErrorAction Stop
+            $workState = $installAside
+        } catch {
+            # Каталог не тронут: журнал на месте, повтор снятия возможен.
+            Write-Warning "каталог state\install: $($_.Exception.Message)"
+            $exitCode = 2
         }
     }
+    if ($workState) {
+        $journalInWork = Join-Path $workState (Split-Path -Leaf $journal)
+        $restRemoved = $true
+        foreach ($child in @(Get-ChildItem -LiteralPath $workState -Force)) {
+            if ([System.IO.Path]::GetFullPath($child.FullName) -eq [System.IO.Path]::GetFullPath($journalInWork)) { continue }
+            try {
+                Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction Stop
+            } catch {
+                Write-Warning "каталог state\install: $($_.Exception.Message)"
+                $exitCode = 2
+                $restRemoved = $false
+                break
+            }
+        }
+        if ($restRemoved -and (Test-Path -LiteralPath $journalInWork)) {
+            # Журнал — последним: до него удаление обязано пройти целиком.
+            try {
+                Remove-Item -LiteralPath $journalInWork -Force -ErrorAction Stop
+            } catch {
+                Write-Warning "журнал установки: $($_.Exception.Message)"
+                $exitCode = 2
+            }
+        }
+        if ($restRemoved -and -not (Test-Path -LiteralPath $journalInWork)) {
+            try {
+                Remove-Item -LiteralPath $workState -Force -ErrorAction Stop
+            } catch {
+                Write-Warning "каталог state\install: $($_.Exception.Message)"
+                $exitCode = 2
+            }
+        }
+        # Код 2: журнал возвращается на своё место, иначе повторное снятие
+        # откажет «журнал установки не найден» (D91, D95).
+        if ($exitCode -ne 0 -and (Test-Path -LiteralPath $journalInWork) -and
+                ([System.IO.Path]::GetFullPath($journalInWork) -ne [System.IO.Path]::GetFullPath($journal))) {
+            try {
+                if (-not (Test-Path -LiteralPath $installState)) {
+                    $null = New-Item -ItemType Directory -Path $installState -Force -ErrorAction Stop
+                }
+                Move-Item -LiteralPath $journalInWork -Destination $journal -ErrorAction Stop
+            } catch {
+                Write-Warning ('журнал установки: ' + $_.Exception.Message + '; файл остался по пути ' + $journalInWork)
+                $exitCode = 2
+            }
+        }
+        if ($exitCode -ne 0 -and (Test-Path -LiteralPath $installAside) -and
+                [System.IO.Path]::GetFullPath($workState) -ne [System.IO.Path]::GetFullPath($installState)) {
+            Write-Warning ('каталог state\install~ остался с неудалённым содержимым: ' + $workState)
+        }
+    }
+    # Признак «журнал оставлен» ставится по файлу на диске, а не по ходу ветки:
+    # итог обязан говорить о том, что есть, и молчать об удалённом.
+    $journalKept = Test-Path -LiteralPath $journal
 }
 
 Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')

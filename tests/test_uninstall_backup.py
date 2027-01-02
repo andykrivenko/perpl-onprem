@@ -630,3 +630,297 @@ def test_the_report_names_the_kept_journal_and_secrets():
     t = text()
     assert "каталог state\\install оставлен намеренно: журнал нужен повторному снятию" in t
     assert "каталог state\\secrets оставлен на месте: база не остановлена, секреты ей нужны" in t
+
+
+INSTALL = ROOT / "installer" / "fok" / "install-fok.ps1"
+SAID = "каталог state\\install оставлен намеренно: журнал нужен повторному снятию"
+
+
+def _install_text() -> str:
+    return INSTALL.read_text(encoding="utf-8-sig")
+
+
+def _run_ps_rc(script: str):
+    """Живой прогон с кодом возврата: блоки снятия выходят через exit."""
+    import subprocess
+    import tempfile
+    pwsh = _pwsh_path()
+    if pwsh is None:
+        import pytest
+        pytest.skip("pwsh не найден: поведение снятия живьём не проверяется")
+    with tempfile.TemporaryDirectory() as td:
+        path = pathlib.Path(td) / "proof.ps1"
+        path.write_text(script, encoding="utf-8")
+        out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                             capture_output=True, text=True, timeout=180)
+    return (out.stdout or "") + (out.stderr or ""), out.returncode
+
+
+def _section6_run(rename_lock: str = "", late_lock: str = "", return_fails: bool = False) -> dict:
+    # Живой прогон раздела 6 и итоговой строки о журнале на временном корне
+    # (D97). Занятость задаётся подменой команд: настоящая блокировка файла
+    # требует Windows, а отказ — обычное исключение с текстом системы.
+    # rename_lock — занятость внутри каталога или самого каталога: на Windows она
+    # обнаруживается переименованием, поэтому подмена роняет Rename-Item.
+    # late_lock — файл, занятый уже после переименования: подмена роняет его
+    # удаление. return_fails — отказ возврата журнала из соседнего каталога.
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    inst = os.path.join(d, "state", "install")
+    os.makedirs(inst)
+    for name in ("install-journal.jsonl", "a-first.log", "z-last.log"):
+        with open(os.path.join(inst, name), "w", encoding="utf-8") as f:
+            f.write("JOURNAL-ONE" if name == "install-journal.jsonl" else "x")
+    t = text()
+    section = t[t.index("# 6. Журнал"):t.index("Write-Host ('Откат завершён'")]
+    report = _braced_block(UNINSTALL, "if ($journalKept) {")
+    script = ("$Root = " + _ps_string(d) + "\n"
+              "$KeepState = $false\n"
+              "$exitCode = 0\n"
+              "$journal = Join-Path $Root 'state\\install\\install-journal.jsonl'\n")
+    if rename_lock:
+        script += ("function Rename-Item {\n"
+                   "    [CmdletBinding()]\n"
+                   "    param([Parameter(Mandatory=$true)][string]$LiteralPath, [string]$NewName)\n"
+                   "    throw [System.IO.IOException]::new('файл занят другим процессом')\n"
+                   "}\n")
+    if late_lock:
+        script += ("function Remove-Item {\n"
+                   "    [CmdletBinding()]\n"
+                   "    param([Parameter(Mandatory=$true)][string]$LiteralPath,"
+                   " [switch]$Recurse, [switch]$Force)\n"
+                   "    if ((Split-Path -Leaf $LiteralPath) -eq " + _ps_string(late_lock) + ") {\n"
+                   "        throw [System.IO.IOException]::new('файл занят другим процессом')\n"
+                   "    }\n"
+                   "    Microsoft.PowerShell.Management\\Remove-Item -LiteralPath $LiteralPath"
+                   " -Recurse:$Recurse -Force:$Force -ErrorAction Stop\n"
+                   "}\n")
+    if return_fails:
+        script += ("function Move-Item {\n"
+                   "    [CmdletBinding()]\n"
+                   "    param([Parameter(Mandatory=$true)][string]$LiteralPath, [string]$Destination)\n"
+                   "    throw [System.IO.IOException]::new('файл занят другим процессом')\n"
+                   "}\n")
+    script += (section + "\n" + report + "\n"
+               + "$main = Join-Path $Root 'state\\install\\install-journal.jsonl'\n"
+               + "$aside = Join-Path $Root 'state\\install~\\install-journal.jsonl'\n"
+               + "'JOURNAL=' + (Test-Path -LiteralPath $main)\n"
+               + "'JOURNAL_ASIDE=' + (Test-Path -LiteralPath $aside)\n"
+               + "'CONTENT=' + $(if (Test-Path -LiteralPath $main) { Get-Content -LiteralPath $main -Raw }"
+               + " elseif (Test-Path -LiteralPath $aside) { Get-Content -LiteralPath $aside -Raw } else { '' })\n"
+               + "'INSTALL=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\install'))\n"
+               + "'ASIDE=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\install~'))\n"
+               + "'KEPT=' + $journalKept\n"
+               + "'EXIT=' + $exitCode\n")
+    out = _run_ps(script)
+    got = {"OUT": out}
+    for key in ("JOURNAL", "JOURNAL_ASIDE", "INSTALL", "ASIDE", "KEPT", "EXIT"):
+        vals = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(vals) == 1, "раздел 6 не отработал: " + out[-800:]
+        got[key] = vals[0]
+    content = [ln[len("CONTENT="):] for ln in out.splitlines() if ln.startswith("CONTENT=")]
+    got["CONTENT"] = content[0].strip() if content else ""
+    return got
+
+
+def test_a_clean_removal_deletes_the_journal_and_leaves_nothing_beside():
+    # Переименование и три приёма не мешают чистому снятию: журнал уходит
+    # последним, каталог тоже, соседнего каталога не остаётся, итог о
+    # сохранённом журнале молчит (D97).
+    got = _section6_run()
+    assert got["JOURNAL"] == "False", "при полном снятии журнал обязан уйти: " + str(got)
+    assert got["INSTALL"] == "False", "каталог state\\install остался: " + str(got)
+    assert got["ASIDE"] == "False", "соседний каталог остался при чистом снятии: " + str(got)
+    assert got["KEPT"] == "False", "признак сохранения журнала при чистом снятии: " + str(got)
+    assert got["EXIT"] == "0", "чистое снятие ответило кодом: " + str(got)
+    assert SAID not in got["OUT"], "итог говорит о сохранении удалённого журнала: " + got["OUT"][-800:]
+
+
+def test_a_locked_journal_stops_the_removal_before_any_deletion():
+    # Журнал открыт без доступа на удаление: переименование каталога на Windows
+    # отказывает, до первого удаления дело не доходит, журнал остаётся на месте
+    # с тем же содержимым, и итог говорит правду (D97).
+    got = _section6_run(rename_lock="install-journal.jsonl")
+    assert got["JOURNAL"] == "True", "журнал исчез при занятом журнале: " + str(got)
+    assert got["CONTENT"] == "JOURNAL-ONE", "содержимое журнала изменилось: " + str(got)
+    assert got["ASIDE"] == "False", "каталог переименован при занятом журнале: " + str(got)
+    assert got["EXIT"] == "2", "отказ переименования прошёл зелёным: " + str(got)
+    assert SAID in got["OUT"], "итог молчит о фактически сохранённом журнале: " + got["OUT"][-800:]
+
+
+def test_a_locked_directory_stops_the_removal_before_any_deletion():
+    # Сам каталог занят как текущий у процесса: на Windows отказывает то же
+    # переименование, и ни один файл не удаляется (D97).
+    got = _section6_run(rename_lock="state\\install")
+    assert got["JOURNAL"] == "True", "журнал исчез при занятом каталоге: " + str(got)
+    assert got["CONTENT"] == "JOURNAL-ONE", "содержимое журнала изменилось: " + str(got)
+    assert got["ASIDE"] == "False", "каталог переименован при занятом каталоге: " + str(got)
+    assert got["EXIT"] == "2", "отказ переименования прошёл зелёным: " + str(got)
+
+
+def test_a_locked_neighbour_stops_the_removal_before_any_deletion():
+    # Соседний файл занят: по имени до журнала или после — отказ приходит на
+    # переименовании, журнал не двигается (D97).
+    got = _section6_run(rename_lock="z-last.log")
+    assert got["JOURNAL"] == "True", "журнал исчез при занятом соседе: " + str(got)
+    assert got["CONTENT"] == "JOURNAL-ONE", "содержимое журнала изменилось: " + str(got)
+    assert got["EXIT"] == "2", "отказ переименования прошёл зелёным: " + str(got)
+    assert SAID in got["OUT"], "итог молчит о фактически сохранённом журнале: " + got["OUT"][-800:]
+
+
+def test_a_deletion_failure_returns_the_journal_to_its_place():
+    # Сбой удаления уже после переименования: журнал возвращается в state\install,
+    # иначе повторное снятие откажет «журнал установки не найден» (D91, D95, D97).
+    got = _section6_run(late_lock="z-last.log")
+    assert got["JOURNAL"] == "True", "журнал не возвращён после сбоя удаления: " + str(got)
+    assert got["CONTENT"] == "JOURNAL-ONE", "содержимое журнала изменилось: " + str(got)
+    assert got["EXIT"] == "2", "сбой удаления прошёл зелёным: " + str(got)
+    assert SAID in got["OUT"], "итог молчит о фактически сохранённом журнале: " + got["OUT"][-800:]
+    assert "каталог state\\install~ остался с неудалённым содержимым" in got["OUT"], (
+        "остаток соседнего каталога не назван: " + got["OUT"][-800:])
+
+
+def test_a_failed_return_names_the_actual_path_and_stays_silent():
+    # Возврат не удался: журнал остался у соседа, и итог обязан назвать
+    # фактический путь, а строку о state\install не печатать (D97).
+    got = _section6_run(late_lock="z-last.log", return_fails=True)
+    assert got["JOURNAL"] == "False", "журнал оказался на месте вопреки отказу возврата: " + str(got)
+    assert got["JOURNAL_ASIDE"] == "True", "журнал не остался у соседа: " + str(got)
+    assert got["CONTENT"] == "JOURNAL-ONE", "содержимое журнала изменилось: " + str(got)
+    assert got["EXIT"] == "2", "отказ возврата прошёл зелёным: " + str(got)
+    assert "install~" in got["OUT"] and "файл остался по пути" in got["OUT"], (
+        "фактический путь журнала не назван: " + got["OUT"][-800:])
+    assert SAID not in got["OUT"], "итог говорит о каталоге, которого нет: " + got["OUT"][-800:]
+
+
+def _recovery_run(main_journal: bool, aside: bool, aside_journal: bool) -> dict:
+    # Живой прогон восстановления в начале снятия (D97 ревизия 2): судим по
+    # файлу журнала, а не по наличию каталога.
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    inst = os.path.join(d, "state", "install")
+    asidep = os.path.join(d, "state", "install~")
+    os.makedirs(inst)
+    if main_journal:
+        with open(os.path.join(inst, "install-journal.jsonl"), "w", encoding="utf-8") as f:
+            f.write("MAIN")
+    if aside:
+        os.makedirs(asidep)
+        with open(os.path.join(asidep, "a-first.log"), "w", encoding="utf-8") as f:
+            f.write("x")
+        if aside_journal:
+            with open(os.path.join(asidep, "install-journal.jsonl"), "w", encoding="utf-8") as f:
+                f.write("ASIDE")
+    t = text()
+    block = t[t.index("# 0. Остаток прерванного снятия"):
+              t.index("$journal = Join-Path $JournalDir 'install-journal.jsonl'")]
+    script = ("$Root = " + _ps_string(d) + "\n"
+              "$JournalDir = Join-Path $Root 'state\\install'\n"
+              + block + "\n'CONTINUED'\n")
+    out, rc = _run_ps_rc(script)
+    return {"OUT": out, "RC": rc, "INST": inst, "ASIDE": asidep}
+
+
+def test_an_interrupted_removal_is_recovered_before_the_journal_check():
+    # R1: журнал у соседа, в state\install его нет. Повтор снятия обязан вернуть
+    # журнал и убрать соседа, иначе проверка журнала остановит его до раздела 6
+    # и журнал останется недостижимым (D97 ревизия 2).
+    import os
+    got = _recovery_run(main_journal=False, aside=True, aside_journal=True)
+    assert "CONTINUED" in got["OUT"], "снятие не пошло обычным путём: " + got["OUT"][-800:]
+    assert got["RC"] == 0, "восстановление ответило кодом: " + str(got["RC"]) + " " + got["OUT"][-400:]
+    journal = os.path.join(got["INST"], "install-journal.jsonl")
+    assert os.path.exists(journal), "журнал не возвращён в state\\install"
+    with open(journal, encoding="utf-8") as f:
+        assert f.read() == "ASIDE", "содержимое журнала изменилось при возврате"
+    assert not os.path.exists(got["ASIDE"]), "соседний каталог остался после восстановления"
+
+
+def test_a_journal_in_two_places_stops_the_removal():
+    # R2: журнал есть и на месте, и у соседа — выбирать нельзя, оба пути в тексте,
+    # ничего не удалено (D97 ревизия 2).
+    import os
+    got = _recovery_run(main_journal=True, aside=True, aside_journal=True)
+    assert got["RC"] == 2, "два журнала не остановили снятие: " + str(got["RC"])
+    assert "CONTINUED" not in got["OUT"], "снятие пошло дальше при двух журналах"
+    assert "найден в двух местах" in got["OUT"], "оба пути не названы: " + got["OUT"][-800:]
+    assert os.path.exists(os.path.join(got["INST"], "install-journal.jsonl")), "журнал на месте удалён"
+    assert os.path.exists(os.path.join(got["ASIDE"], "install-journal.jsonl")), "журнал у соседа удалён"
+
+
+def test_an_aside_without_a_journal_is_cleared_and_the_removal_goes_on():
+    # R2, вторая половина: журнал на месте, у соседа его нет — сосед удаляется,
+    # снятие идёт обычным путём (D97 ревизия 2).
+    import os
+    got = _recovery_run(main_journal=True, aside=True, aside_journal=False)
+    assert got["RC"] == 0, "снятие не продолжилось: " + str(got["RC"]) + " " + got["OUT"][-400:]
+    assert "CONTINUED" in got["OUT"], "снятие не пошло обычным путём"
+    assert not os.path.exists(got["ASIDE"]), "соседний каталог остался"
+    assert os.path.exists(os.path.join(got["INST"], "install-journal.jsonl")), "журнал на месте пропал"
+
+
+def test_an_aside_without_any_journal_finishes_the_removal():
+    # R3: журнала нет нигде, сосед есть — прежнее снятие дошло до удаления
+    # журнала, то есть почти закончилось: сосед убирается, код 0, дальше не идём
+    # (D97 ревизия 2).
+    import os
+    got = _recovery_run(main_journal=False, aside=True, aside_journal=False)
+    assert got["RC"] == 0, "почти законченное снятие ответило кодом: " + str(got["RC"])
+    assert "CONTINUED" not in got["OUT"], "снятие пошло дальше, хотя снимать нечего"
+    assert not os.path.exists(got["ASIDE"]), "соседний каталог остался"
+    assert "снимать больше нечего" in got["OUT"], "исход не назван: " + got["OUT"][-800:]
+
+
+def test_the_installer_refuses_when_a_removal_is_unfinished():
+    # Остаток прерванного снятия останавливает установку: иначе она пойдёт поверх
+    # остатков и о незаконченном снятии не узнает (D97 ревизия 2).
+    import os
+    import tempfile
+    src = _install_text()
+    start = src.index("$asideLeft = Join-Path $Root 'state\\install~'")
+    lines = src[start:].splitlines()
+    block = [lines[0]]
+    for line in lines[1:]:
+        block.append(line)
+        if line == "}":
+            break
+    assert block[1].startswith("if (Test-Path -LiteralPath $asideLeft)"), block[:2]
+    stub = ("function Fail-BeforeStart {\n"
+            "    param([Parameter(Mandatory=$true)][string]$Reason, [int]$Code = 2)\n"
+            "    Write-Host ('REFUSED: ' + $Reason)\n"
+            "    exit $Code\n"
+            "}\n")
+    results = {}
+    for has_aside in (True, False):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "state"))
+        if has_aside:
+            os.makedirs(os.path.join(d, "state", "install~"))
+        script = ("$Root = " + _ps_string(d) + "\n" + stub + "\n".join(block) + "\n'CONTINUED'\n")
+        results[has_aside] = _run_ps_rc(script)
+    out, rc = results[True]
+    assert rc == 2, "установка не отказала при остатке снятия: " + str(rc) + " " + out[-400:]
+    assert "обнаружено незавершённое снятие, сначала завершите uninstall" in out, (
+        "отказ не назван: " + out[-800:])
+    assert "CONTINUED" not in out, "установка пошла дальше при остатке снятия"
+    out2, rc2 = results[False]
+    assert rc2 == 0 and "CONTINUED" in out2, "установка отказала без остатка снятия: " + out2[-400:]
+
+
+def test_the_journal_is_deleted_after_everything_else():
+    # Порядок в исходнике: каталог сначала переименовывается, журнал удаляется
+    # отдельным вызовом после остального содержимого, и рекурсивного удаления
+    # каталога целиком больше нет — именно оно уносило журнал по пути (D97).
+    t = text()
+    assert "Remove-Item -LiteralPath $installState -Recurse" not in t, (
+        "рекурсивное удаление каталога целиком вернулось")
+    rename_at = t.index("Rename-Item -LiteralPath $installState -NewName 'install~'")
+    loop_at = t.index("foreach ($child in @(Get-ChildItem -LiteralPath $workState -Force))")
+    journal_at = t.index("Remove-Item -LiteralPath $journalInWork -Force -ErrorAction Stop")
+    assert rename_at < loop_at < journal_at, "порядок переименования, удаления и журнала нарушен"
+    assert t.index("$journalKept = Test-Path -LiteralPath $journal") > journal_at, (
+        "признак сохранения журнала ставится не по файлу на диске")
+    assert t.index("# 0. Остаток прерванного снятия") < t.index("if (-not (Test-Path $journal)) { throw"), (
+        "восстановление стоит после проверки журнала")
