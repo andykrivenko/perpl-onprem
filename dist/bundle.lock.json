@@ -1,10 +1,10 @@
 ﻿{
-    "bundle_file":  "fok-installer-20270102092421.zip",
-    "ts":  "2027-01-02T06:25:08.9054169Z",
-    "source_commit":  "4d2d137a7db58f4c4d9a8ff2ea143b20bfdf9ab2",
+    "bundle_file":  "fok-installer-20270102143618.zip",
+    "ts":  "2027-01-02T11:36:53.7343359Z",
+    "source_commit":  "42cc034236357594d43c887ae69bebb64bb5f3a7",
     "worktree_clean":  true,
-    "size_bytes":  20626273,
-    "sha256":  "95F5BCD4C241C67696951B0BC8CA8350DBC214BC82128FE49CE3795BD1FD4926",
+    "size_bytes":  20649244,
+    "sha256":  "3B9F925FFBE240476145AFAA593D4E6B479189D06C49096A18670EAA4DD3C16B",
     "manifest_locked":  true,
     "agentsecrets_svc_status":  "included",
     "agentsecrets_svc_source":  "C:\\Users\\pplx_svc\\.agentsecrets\\bin",
@@ -40,9 +40,9 @@
     "as_server_src_upstream_project":  "agentsecrets-server",
     "as_server_src_upstream_commit":  "",
     "as_server_src_upstream_note":  "git-метаданных в снимке нет: upstream-коммит не зафиксирован, снимок снят с живого узла",
-    "as_server_src_enumerated":  714,
+    "as_server_src_enumerated":  715,
     "as_server_src_shipped":  571,
-    "as_server_src_excluded":  143,
+    "as_server_src_excluded":  144,
     "as_server_src_files":  [
                                 {
                                     "name":  "agentsecrets-server-main\\.dockerignore",
@@ -3043,6 +3043,7 @@
                                   "agentsecrets-server-main\\core\\__pycache__\\asgi.cpython-313.pyc",
                                   "agentsecrets-server-main\\core\\__pycache__\\urls.cpython-313.pyc",
                                   "agentsecrets-server-main\\core\\__pycache__\\__init__.cpython-313.pyc",
-                                  "agentsecrets-server-main\\logs\\django.log"
+                                  "agentsecrets-server-main\\logs\\django.log",
+                                  "agentsecrets-server-main\\logs\\django.log.1"
                               ]
 }
