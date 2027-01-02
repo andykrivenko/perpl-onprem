@@ -2746,6 +2746,91 @@ $out | ForEach-Object { $_.ToString() }
         self.assertEqual(t.count("foreach ($tn in $installerTasks)"), 2)
 
 
+class TestUninstallSecondPassLive(unittest.TestCase):
+    """Двухпроходное снятие: занятость на первом проходе, код 0 на повторе.
+
+    Первый проход упирается в занятый файл: на Windows занятость внутри
+    state\\install обнаруживается переименованием каталога целиком, поэтому
+    подмена роняет Rename-Item. Журнал обязан остаться на месте — без него
+    повторное снятие отказывает «журнал установки не найден». Занятость снята:
+    второй проход по тому же корню обязан дойти до кода 0 и убрать и журнал, и
+    каталог. До этой проверки второй проход не проверял ни один тест (D97, D100).
+
+    Пути с обратным слэшем на POSIX разрешаются как обычные каталоги, поэтому
+    журнал кладётся в state/install того же корня, что указан сценарию.
+    """
+
+    HARNESS = """param([string]$Script,[string]$Root,[string]$JournalDir,[switch]$LockedRename)
+function global:Get-Service { param([string]$Name, $ErrorAction)
+    return $(if ($Name) { $null } else { @() }) }
+function global:Get-LocalUser { param([string]$Name, $ErrorAction) return $null }
+function global:Remove-LocalUser { param([string]$Name) }
+function global:Get-ScheduledTask { param([string]$TaskName, $ErrorAction) return $null }
+function global:Unregister-ScheduledTask { param([string]$TaskName, [switch]$Confirm, $ErrorAction) }
+if ($LockedRename) {
+    function global:Rename-Item {
+        [CmdletBinding()]
+        param([Parameter(Mandatory=$true)][string]$LiteralPath, [string]$NewName)
+        throw [System.IO.IOException]::new('the file is locked by another process')
+    }
+}
+$out = & $Script -Root $Root -JournalDir $JournalDir *>&1
+$out | ForEach-Object { $_.ToString() }
+"EXIT=$LASTEXITCODE"
+"""
+
+    def prepare(self) -> tuple[Path, Path, Path]:
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp(prefix="perpl-uninstall-twopass-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        root = tmp / "root"
+        root.mkdir()
+        for name in ("catalog", "logs"):
+            (root / name).mkdir()
+        journal_dir = root / "state" / "install"
+        journal_dir.mkdir(parents=True)
+        journal = journal_dir / "install-journal.jsonl"
+        journal.write_text('{"step":"accounts","event":"ok"}\n', encoding="utf-8")
+        harness = tmp / "harness.ps1"
+        harness.write_text(self.HARNESS, encoding="ascii")
+        return root, journal, harness
+
+    def run_pass(self, root: Path, harness: Path, locked: bool) -> str:
+        import subprocess
+
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: двухпроходное снятие не проверяется живьём")
+        argv = [pwsh, "-NoProfile", "-File", str(harness), "-Script", str(UNINSTALL),
+                "-Root", str(root), "-JournalDir", str(root / "state" / "install")]
+        if locked:
+            argv.append("-LockedRename")
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=180)
+        return proc.stdout + proc.stderr
+
+    def test_a_locked_journal_on_the_first_pass_lets_the_second_pass_reach_code_zero(self):
+        root, journal, harness = self.prepare()
+        first = self.run_pass(root, harness, locked=True)
+        kept = journal.exists()
+        content = journal.read_text(encoding="utf-8") if kept else ""
+        second = self.run_pass(root, harness, locked=False)
+        self.assertIn("EXIT=2", first, "первый проход не ответил кодом 2: " + first[-800:])
+        self.assertTrue(kept, "журнал исчез на первом проходе: повторное снятие откажет. "
+                        + first[-800:] + " | второй проход: " + second[-800:])
+        self.assertIn('{"step":"accounts","event":"ok"}', content,
+                      "содержимое журнала изменилось на первом проходе: " + content[:400])
+        self.assertIn("EXIT=0", second, "повтор после снятия занятости не дошёл до кода 0: "
+                      + second[-800:])
+        self.assertIn("Откат завершён чисто", second, second[-800:])
+        self.assertFalse(journal.exists(), "журнал остался после чистого повтора: " + second[-800:])
+        self.assertFalse((root / "state" / "install").exists(),
+                         "каталог state\\install остался после чистого повтора")
+        self.assertFalse((root / "state" / "install~").exists(),
+                         "соседний каталог state\\install~ остался после чистого повтора")
+
+
 class TestBootstrapExitCode(unittest.TestCase):
     """Находка аудита Р2: загрузчик терял код выхода установщика.
 
