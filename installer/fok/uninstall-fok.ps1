@@ -77,7 +77,14 @@ $services = @(
 foreach ($s in $services) {
     try {
         if (-not (Get-Service -Name $s -ErrorAction SilentlyContinue)) { continue }
-        $null = Stop-PerplService -Name $s -TimeoutSec 60
+        # Postgres останавливается помощником снятия, как в откате (D43): под
+        # записью его каталог не копируется и не удаляется, и жёсткая остановка
+        # с ожиданием Stopped — условие того, что копия снимается с живой базы (D90).
+        if ($s -eq 'AgentSecretsPostgres') {
+            $null = Stop-PerplServiceForRemoval -Name $s -TimeoutSec 60
+        } else {
+            $null = Stop-PerplService -Name $s -TimeoutSec 60
+        }
         if (Test-Path $nssmExe) {
             & $nssmExe remove $s confirm | Out-Null
         } else {
@@ -91,6 +98,18 @@ foreach ($s in $services) {
         Write-Warning "служба ${s}: $($_.Exception.Message)"
         $exitCode = 2
     }
+}
+
+# 1а. Postgres обязан быть остановлен до копии и удаления его каталога: копия,
+#     снятая под записью, копией не является, а удаление каталога живой базы
+#     оставляет процесс без данных. Не остановилась служба — её каталог не
+#     копируется и не удаляется, и снятие отвечает кодом (D90).
+$pgLeft = $false
+$pgService = Get-Service -Name 'AgentSecretsPostgres' -ErrorAction SilentlyContinue
+if ($pgService -and $pgService.Status -ne 'Stopped') {
+    $pgLeft = $true
+    Write-Warning "служба AgentSecretsPostgres не остановлена (статус: $($pgService.Status)) — каталог state\pgsql-data не копирую и не удаляю"
+    $exitCode = 2
 }
 
 # 1b. Копия данных перед удалением (находка аудита, раздел 12.1 пункт 2):
@@ -107,8 +126,13 @@ $backupBytes = 0
 $backupSkip = @()
 $backupKept = $false
 $backupPartial = $false
+$dataCopyOk = $false
 if (-not $KeepState) {
     $sources = @('state\secrets', 'state\pgsql-data')
+    if ($pgLeft) {
+        # Каталог живой базы в копию не идёт: под записью копия недоказуема (D90).
+        $sources = @('state\secrets')
+    }
     $present = @($sources | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
     if ($present.Count -gt 0) {
         $stamp = Get-Date -Format 'yyyyMMddTHHmmss'
@@ -147,6 +171,8 @@ if (-not $KeepState) {
             }
             $backupFiles = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue).Count
             $backupBytes = [int64]((Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
+            # Копия полна только тогда, когда каталог живой базы не пропущен (D90).
+            $dataCopyOk = (-not $pgLeft)
         } catch {
             # Без полной копии данные не уничтожаются: источники остаются на диске и
             # попадают в проверку чистоты как остатки.
@@ -177,6 +203,11 @@ if (-not $KeepState) {
     }
 }
 
+# 1в. Каталог живой базы не удаляется: копии нет, а удаление каталога под записью
+#     оставило бы процесс без данных. Остаток попадёт в проверку чистоты, и снятие
+#     ответит кодом (D90).
+if ($pgLeft) { $backupSkip = @(@($backupSkip) + @('state\pgsql-data')) }
+
 # 2. Каталоги окна 8.1 — фиксированный список. ngrok на площадке стоял до
 #    установки (модуль 05 проверял, а не ставил) — НЕ трогаем.
 if (-not $KeepState) {
@@ -204,6 +235,14 @@ if (-not $KeepState) {
         if (-not (Test-Path $p)) { continue }
         if ($backupSkip -contains $rel) {
             # Источник остаётся: копия не получилась. Попадает в проверку чистоты.
+            $dirsRemoved += $rel
+            continue
+        }
+        if (($rel -eq 'state\backups') -and (-not $dataCopyOk)) {
+            # Копия данных не сделана или неполна: прежние дампы в state\backups —
+            # единственное сохранённое, и снятие их не трогает. Каталог остаётся,
+            # попадает в проверку чистоты, и снятие отвечает кодом (D90).
+            Write-Warning 'каталог state\backups не удаляю: копия данных перед удалением не сделана'
             $dirsRemoved += $rel
             continue
         }
@@ -442,7 +481,10 @@ if ($backupRoot -and -not $backupPartial) {
     # Копия данных — намеренный остаток: она и есть страховка снятия. Внутри
     # DPAPI-блобы той учётной записи, под которой шла установка: читать копию
     # можно только из-под неё же.
-    Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (state\secrets и state\pgsql-data)')
+    # Что именно скопировано, зависит от живой базы: под записью каталог базы в
+    # копию не идёт, и отчёт не имеет права называть его скопированным (D90).
+    $copiedData = $(if ($pgLeft) { 'state\secrets' } else { 'state\secrets и state\pgsql-data' })
+    Write-Host ('копия данных оставлена намеренно: ' + $backupRel + ' (' + $copiedData + ')')
     Write-Host 'копия содержит DPAPI-блобы учётной записи установки: чтение требует той же учётной записи'
 }
 if ($backupPartial) {
@@ -452,6 +494,10 @@ if ($backupPartial) {
 }
 if ($backupKept) {
     Write-Host 'каталог state\backup сохранён целиком: снятие в нём ничего не удаляет'
+}
+if ($pgLeft) {
+    # Отказ назван в итоге, а не только предупреждением выше (D90).
+    Write-Host 'каталог state\pgsql-data не копировался и не удалялся: служба AgentSecretsPostgres не остановлена'
 }
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
