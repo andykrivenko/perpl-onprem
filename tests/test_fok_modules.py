@@ -7364,3 +7364,101 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
         out = proc.stdout + proc.stderr
         self.assertNotIn("NO-THROW", out, "пустое дерево выдано за успешное снятие: " + out)
         self.assertIn("its stop is not confirmed", out, "пустое дерево не дало отказа: " + out)
+
+class TestVaultCliTaskPreemptionLive(unittest.TestCase):
+    """D105: задание закончилось раньше нашего таймаута, а CLI остался жив.
+
+    Дефект А D102, подтверждённый живой пробой третьей стороны: снятие дерева
+    стояло только в ветке нашего таймаута, поэтому прерывание задания
+    планировщиком оставляло CLI со значениями ключей в аргументах работать молча.
+    Здесь проверяется поведение после ЛЮБОГО завершения задания: потомки
+    сохранённого корня находятся, снимаются, и прогон отказывает.
+
+    Планировщик подменён: у учётной записи прогона в CI нет пароля, поэтому
+    регистрация, старт и отчёт о задании заданы функциями стенда. Всё остальное
+    настоящее — cmd.exe с цепочкой set/cd, метка прогона в путях перенаправления,
+    запоминание PID корня, поиск потомков по ParentProcessId и taskkill. Подмена
+    только регистрирует факт: задание закончилось с кодом 267014 до нашего
+    таймаута, а процесс CLI жив.
+    """
+
+    def test_a_task_finished_by_the_scheduler_with_a_live_cli_is_stopped_and_refused(self) -> None:
+        import subprocess
+        import tempfile
+
+        pwsh = _pwsh()
+        if os.name != "nt":
+            self.skipTest("проверка идёт только на Windows: нужны настоящие cmd.exe и taskkill")
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка прерывания задания не идёт")
+        base = Path(tempfile.mkdtemp(prefix="perpl-vault-preempt-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "Import-Module '" + str(COMMON) + "' -Force\n"
+            "$base = '" + str(base) + "'\n"
+            "$root = Join-Path $base 'root'\n"
+            "New-Item -ItemType Directory -Path $root -Force | Out-Null\n"
+            "$work = Join-Path $base 'work'\n"
+            "New-Item -ItemType Directory -Path $work -Force | Out-Null\n"
+            "$profile = Join-Path $base 'profile'\n"
+            "New-Item -ItemType Directory -Path $profile -Force | Out-Null\n"
+            "$cli = Join-Path $base 'cli.cmd'\n"
+            "[System.IO.File]::WriteAllText($cli, \"@echo off`r`nping -n 30 127.0.0.1 > nul`r`n\", [System.Text.Encoding]::ASCII)\n"
+            "$script:tag = ''\n"
+            "$script:argument = ''\n"
+            "$script:startedAt = $null\n"
+            "$script:killed = $false\n"
+            "function Register-ScheduledTask { [CmdletBinding()] param($TaskName, $Action, $Settings, $User, $Password, [switch]$Force)\n"
+            "    $script:tag = ($TaskName -replace '^perpl-vault-cli-', '')\n"
+            "    $script:argument = $Action.Argument\n"
+            "    $script:startedAt = Get-Date\n"
+            "    Write-Output ('REGISTERED ' + $TaskName)\n"
+            "    return [pscustomobject]@{ TaskName = $TaskName } }\n"
+            "function Start-ScheduledTask { [CmdletBinding()] param($TaskName)\n"
+            "    $psi = New-Object System.Diagnostics.ProcessStartInfo\n"
+            "    $psi.FileName = (Join-Path $env:SystemRoot 'System32\\cmd.exe')\n"
+            "    $psi.Arguments = $script:argument\n"
+            "    $psi.UseShellExecute = $false\n"
+            "    $null = [System.Diagnostics.Process]::Start($psi)\n"
+            "    Write-Output 'STARTED' }\n"
+            "function Get-ScheduledTask { [CmdletBinding()] param($TaskName)\n"
+            "    if ($script:killed) { return [pscustomobject]@{ State = 'Ready' } }\n"
+            "    return [pscustomobject]@{ State = 'Running' } }\n"
+            "function Get-ScheduledTaskInfo { [CmdletBinding()] param($TaskName)\n"
+            "    if (((Get-Date) - $script:startedAt).TotalSeconds -lt 4) { return [pscustomobject]@{ LastRunTime = $script:startedAt; LastTaskResult = 267009 } }\n"
+            "    if (-not $script:killed) {\n"
+            "        $marker = 'perpl-vault-' + $script:tag\n"
+            "        foreach ($p in @(Get-CimInstance Win32_Process)) {\n"
+            "            if ($p.CommandLine -and ([string]$p.CommandLine).Contains($marker)) { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue }\n"
+            "        }\n"
+            "        $script:killed = $true\n"
+            "    }\n"
+            "    return [pscustomobject]@{ LastRunTime = $script:startedAt; LastTaskResult = 267014 } }\n"
+            "function Unregister-ScheduledTask { [CmdletBinding()] param($TaskName, [switch]$Confirm) Write-Output ('UNREGISTERED ' + $TaskName) }\n"
+            "function Stop-ScheduledTask { [CmdletBinding()] param($TaskName) Write-Output 'TASK-STOPPED' }\n"
+            "try {\n"
+            "    $null = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('status') -WorkingDirectory $work -Profile $profile -Account $env:USERNAME -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 60\n"
+            "    Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Start-Sleep -Seconds 1\n"
+            "$left = 0\n"
+            "foreach ($p in @(Get-CimInstance Win32_Process)) {\n"
+            "    if ($p.CommandLine -and ([string]$p.CommandLine).Contains($cli)) { $left++; Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue }\n"
+            "}\n"
+            "Write-Output ('LEFT=' + $left)\n"
+        )
+        probe = base / "preempt.ps1"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("REGISTERED perpl-vault-cli-", out, "задание не зарегистрировано стендом: " + out)
+        self.assertNotIn("TASK-STOPPED", out, "на обычном завершении задания звалась остановка задания: " + out)
+        self.assertNotIn("NO-THROW", out,
+                         "живой CLI после завершения задания выдан за успешный прогон: " + out)
+        self.assertIn("CAUGHT vault cli: the one-time task finished, but its process tree was still alive",
+                      out, "живой потомок после завершения задания не дал отказа: " + out)
+        self.assertIn("LEFT=0", out, "процесс CLI пережил прогон: " + out)

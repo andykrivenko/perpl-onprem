@@ -1555,10 +1555,14 @@ function Stop-PerplVaultCliProcessTree {
     # пропускаются: taskkill по ним под ErrorActionPreference=Stop на PowerShell
     # 5.1 дал бы ложный отказ «процесс не найден», поэтому итог судится только по
     # финальной проверке живых процессов.
+    # Ключ -AllowEmpty нужен проверке после обычного завершения задания (D105):
+    # там пустое дерево — норма, а не отказ. Отказ по пустому дереву остаётся
+    # только у снятия по нашему таймауту, где CLI обязан был быть жив.
     param(
         [Parameter(Mandatory=$true)][string]$Tag,
         [int]$RootPid = 0,
-        [Nullable[datetime]]$RootCreated = $null
+        [Nullable[datetime]]$RootCreated = $null,
+        [switch]$AllowEmpty
     )
     $marker = 'perpl-vault-' + $Tag
     $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
@@ -1607,6 +1611,7 @@ function Stop-PerplVaultCliProcessTree {
     }
     $found = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
     if ($found.Count -eq 0) {
+        if ($AllowEmpty) { return @() }
         throw 'vault cli: the process of the one-time task was not found, so its stop is not confirmed'
     }
     $previous = $ErrorActionPreference
@@ -1617,7 +1622,17 @@ function Stop-PerplVaultCliProcessTree {
             & taskkill.exe /PID $procId /T /F 2>$null | Out-Null
         }
     } finally { $ErrorActionPreference = $previous }
+    # Процессу нужно время умереть: сразу после taskkill он ещё виден, и
+    # немедленная проверка давала ложный отказ «did not stop» при нуле живых
+    # через несколько секунд (дефект Б D102, подтверждён живой пробой третьей
+    # стороны: 2 из 3 параллельных прогонов). Ждём исчезновения с опросом до 10
+    # секунд, отказ выдаётся только если процессы живы и после ожидания.
+    $gone = (Get-Date).AddSeconds(10)
     $alive = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    while ($alive.Count -gt 0 -and (Get-Date) -lt $gone) {
+        Start-Sleep -Milliseconds 250
+        $alive = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    }
     if ($alive.Count -gt 0) {
         throw ('vault cli: the process tree of the one-time task did not stop (pids: ' + ($alive -join ', ') + ')')
     }
@@ -1685,7 +1700,13 @@ function Invoke-PerplVaultCli {
     # shell limit, has to refuse while nothing is registered. The refusal never
     # prints the values, only the path role, because vault arguments hold secrets.
     $argument = New-PerplVaultCliTaskArgument -CliPath $CliPath -Arguments $Arguments -WorkingDirectory $WorkingDirectory -Profile $Profile -StdOutPath $outFile -StdErrPath $errFile
-    $l1Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    # Предел задания считается от TimeoutSec, а не берётся зашитым (дефект А
+    # D102): при зашитых 5 минутах и TimeoutSec 300 у шага посева наш таймаут и
+    # предел планировщика совпадали, и кто успеет первым, не гарантировано. Если
+    # первым срабатывал планировщик, задание заканчивалось без нашего таймаута, и
+    # дерево не проверялось вовсе. Запас 2 минуты делает наш таймаут всегда
+    # раньше предела по построению.
+    $l1Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutSec + 120))
     try {
         $null = New-Item -ItemType Directory -Path $work -Force
         # Traverse is needed on every parent of the output directory: the task
@@ -1742,6 +1763,21 @@ function Invoke-PerplVaultCli {
             try { $null = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated } catch { if (-not $failure) { $failure = $_.Exception.Message } }
             try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
             $code = -1
+        } else {
+            # Пояс и подтяжки (D105, дефект А D102): задание могло закончиться не
+            # нашим таймаутом — его прервал планировщик по своему пределу или
+            # cmd.exe умер сам, оставив CLI жить. Тогда цикл видит «задание
+            # закончилось» и раньше не проверял дерево вовсе: CLI со значениями
+            # ключей в аргументах оставался работать молча. Поэтому после ЛЮБОГО
+            # завершения задания проверяются потомки сохранённого корня. Живых
+            # нет — обычный путь; есть — дерево снимается, а прогон отказывает:
+            # код возврата задания не доказывает, что CLI закончил.
+            $left = @()
+            try { $left = @(Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -AllowEmpty) }
+            catch { if (-not $failure) { $failure = $_.Exception.Message } }
+            if ($left.Count -gt 0 -and -not $failure) {
+                $failure = 'vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: ' + ($left -join ', ') + '); the task result does not prove the CLI finished, so the run stops; the task arguments are not printed because they hold secrets'
+            }
         }
         if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
         if (Test-Path $errFile) { $stderr = [string](Get-Content -Path $errFile -Raw -Encoding Default) }
