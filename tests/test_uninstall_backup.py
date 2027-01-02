@@ -1038,3 +1038,244 @@ def test_the_journal_is_deleted_after_everything_else():
         "признак сохранения журнала ставится не по файлу на диске")
     assert t.index("# 0. Остаток прерванного снятия") < t.index("if (-not (Test-Path $journal)) { throw"), (
         "восстановление стоит после проверки журнала")
+
+
+# D100, блокер Б1: снятие обязано писать отметки прогона. Без них снятие с
+# кодом 2 оставляло журнал с зелёными шагами установки и без следа снятия, а
+# следующий цикл установки пропускал шаги как уже выполненные и отвечал зелёным
+# кодом 0 на пустом корне. Проверки живые: отметки берутся из самого снятия,
+# журнал настоящий, решение об оборванном прогоне принимает
+# Test-PerplUnfinishedRun из common.psm1 — та же функция, которой установщик
+# отказывает (install-fok.ps1, раздел 2б).
+
+
+def _run_markers(exit_code: str, journal_present: bool) -> dict:
+    """Живой прогон отметок снятия на временном журнале.
+
+    В журнале до снятия лежит законченный прогон установки с зелёным шагом:
+    ровно то состояние, в котором установщик пропускал шаги. Дальше идёт начало
+    прогона снятия из исходника, затем раздел 6а при заданном коде возврата.
+    Отсутствие журнала к концу чистого снятия — это исход раздела 6, когда
+    каталог state\\install удалён вместе с журналом.
+    """
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    jdir = os.path.join(d, "state", "install")
+    os.makedirs(jdir, exist_ok=True)
+    t = text()
+    starts = [ln for ln in t.splitlines()
+              if ln.strip() == "Write-PerplJournal -Event run_start -Step 'uninstall-fok'"]
+    assert len(starts) == 1, "начало прогона снятия не найдено ровно один раз: " + str(len(starts))
+    end_block = _braced_block(UNINSTALL, "if ($exitCode -eq 0 -and (Test-Path -LiteralPath $journal)) {")
+    journal = os.path.join(jdir, "install-journal.jsonl")
+    delete_after = ""
+    if not journal_present:
+        delete_after = "Remove-Item -LiteralPath $journal -Force\n"
+    script = ("Import-Module " + _ps_string(str(COMMON)) + " -Force\n"
+              "$Root = " + _ps_string(d) + "\n"
+              "Initialize-PerplInstaller -Root $Root -JournalDir " + _ps_string(jdir) + "\n"
+              "Write-PerplJournal -Event run_start -Step 'install-fok'\n"
+              "Write-PerplJournal -Event ok -Step 'prefect'\n"
+              "Write-PerplJournal -Event run_end -Step 'install-fok'\n"
+              "$journal = Join-Path " + _ps_string(jdir) + " 'install-journal.jsonl'\n"
+              "$exitCode = " + exit_code + "\n"
+              "Write-PerplJournal -Event run_start -Step 'uninstall-fok'\n"
+              + delete_after
+              + end_block + "\n"
+              "Write-Output ('U=' + [string](Test-PerplUnfinishedRun))\n"
+              "Write-Output ('J=' + [string](Test-Path -LiteralPath $journal))\n"
+              "$lines = @()\n"
+              "if (Test-Path -LiteralPath $journal) { $lines = [System.IO.File]::ReadAllLines($journal) }\n"
+              "Write-Output ('N=' + [string]($lines.Count))\n")
+    out = _run_ps(script)
+    got = {}
+    for key in ("U", "J", "N"):
+        vals = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(vals) == 1, "прогон отметок не отработал: " + out[-800:]
+        got[key] = vals[0]
+    return got
+
+
+def test_a_code_two_removal_leaves_the_run_unfinished():
+    # Блокер Б1: при коде 2 отметки конца нет, значит прогон снятия незакончен,
+    # и установка поверх него отказывает, а не отвечает зелёным на пустом корне.
+    got = _run_markers("2", True)
+    assert got["U"] == "True", "снятие с кодом 2 оставило законченный прогон: " + str(got)
+    assert got["J"] == "True", "журнал пропал при коде 2: " + str(got)
+
+
+def test_a_clean_removal_closes_the_run_while_the_journal_stays():
+    # Обратная сторона: при коде 0 с -KeepState журнал остаётся, и прогон обязан
+    # быть закрыт, иначе следующая установка приняла бы законченное снятие за
+    # оборванное и отказала бы без причины.
+    got = _run_markers("0", True)
+    assert got["U"] == "False", "чистое снятие оставило прогон незаконченным: " + str(got)
+    assert got["J"] == "True", "журнал пропал до раздела 6: " + str(got)
+    assert got["N"] == "5", "отметки снятия не дописались в тот же журнал: " + str(got)
+
+
+def test_a_clean_removal_does_not_recreate_the_deleted_journal():
+    # Чистое снятие без -KeepState убирает журнал вместе с state\install: писать
+    # некуда, и файл заново не создаётся.
+    got = _run_markers("0", False)
+    assert got["J"] == "False", "снятие создало журнал заново: " + str(got)
+    assert got["U"] == "False", "обрыв найден без журнала: " + str(got)
+
+
+def test_the_run_start_precedes_every_deletion():
+    # Начало прогона обязано стоять до первого удаления: иначе обрыв снятия
+    # между удалением и отметкой снова оставил бы журнал без следа снятия.
+    t = text()
+    start_at = t.index("Write-PerplJournal -Event run_start -Step 'uninstall-fok'")
+    assert start_at > t.index("if (-not (Test-Path $journal)) { throw"), (
+        "начало прогона стоит до проверки журнала: писать было бы некуда")
+    assert start_at < t.index("# 1. Службы стека окна 8.1"), "начало прогона стоит после служб"
+    assert start_at < t.index("$services = @("), "начало прогона стоит после удаления служб"
+    assert start_at < t.index("$dirs = @("), "начало прогона стоит после удаления каталогов"
+
+
+def test_the_run_end_is_decided_by_the_return_code_after_the_journal_fate():
+    # Конец прогона ставится по итоговому коду и после решения о судьбе журнала:
+    # иначе код 2, полученный в разделе 6, закрывал бы прогон как чистый.
+    t = text()
+    end_at = t.index("if ($exitCode -eq 0 -and (Test-Path -LiteralPath $journal)) {")
+    assert end_at > t.index("# 6. Журнал"), "конец прогона ставится до решения о журнале"
+    assert end_at > t.index("$journalKept = Test-Path -LiteralPath $journal"), (
+        "конец прогона ставится до конца раздела 6")
+    block = _braced_block(UNINSTALL, "if ($exitCode -eq 0 -and (Test-Path -LiteralPath $journal)) {")
+    assert "Write-PerplJournal -Event run_end -Step 'uninstall-fok'" in block, (
+        "отметка конца прогона пропала")
+
+
+# D100, пункт 2 «тупик копии»: отсутствие источников данных — не неудача копии.
+# Признак «копия не сделана» запрещал удаление state\backups и держал код 2
+# навсегда, хотя копировать было нечего. Проверка живая: блок копии и цикл
+# удаления берутся из исходника и прогоняются на временном корне.
+
+
+def _nothing_to_copy_run(pg_left: str = "$false") -> dict:
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    dumps = os.path.join(d, "state", "backups")
+    os.makedirs(dumps, exist_ok=True)
+    with open(os.path.join(dumps, "dump.bin"), "w", encoding="utf-8") as f:
+        f.write("x")
+    t = text()
+    copy = t[t.index("# 1b."):t.index("# 2. Каталоги")]
+    loop = _braced_block(UNINSTALL, "$dirs = @(")
+    script = ("$Root = " + _ps_string(d) + "\n"
+              "$KeepState = $false\n"
+              "$pgLeft = " + pg_left + "\n"
+              "$dirsRemoved = @()\n"
+              "$backupKept = $false\n"
+              "$exitCode = 0\n"
+              + copy + "\n"
+              + loop + "\n"
+              "Write-Output ('COPYOK=' + [string]$dataCopyOk)\n"
+              "Write-Output ('INCOMPLETE=' + [string]$incompleteCopy)\n"
+              "Write-Output ('EXIT=' + [string]$exitCode)\n"
+              "Write-Output ('DUMPS=' + [string](Test-Path -LiteralPath (Join-Path $Root 'state\\backups')))\n")
+    out = _run_ps(script)
+    got = {}
+    for key in ("COPYOK", "INCOMPLETE", "EXIT", "DUMPS"):
+        vals = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(vals) == 1, "прогон копии не отработал: " + out[-800:]
+        got[key] = vals[0]
+    return got
+
+
+def test_no_sources_mean_nothing_to_copy_not_a_failed_copy():
+    # Копировать нечего — значит копия не сорвана: иначе state\backups остаётся
+    # на диске, попадает в проверку чистоты, и снятие отвечает кодом 2 навсегда.
+    got = _nothing_to_copy_run()
+    assert got["COPYOK"] == "True", "отсутствие источников сочтено сорванной копией: " + str(got)
+    assert got["DUMPS"] == "False", "прежние дампы остались при пустых источниках: " + str(got)
+    assert got["INCOMPLETE"] == "False", "снятие помечено неполным без причины: " + str(got)
+    assert got["EXIT"] == "0", "снятие ответило кодом без остатка: " + str(got)
+
+
+def test_a_live_database_keeps_the_dumps_even_without_sources():
+    # Живая база остаётся отдельным запретом (D90): под записью копия недоказуема,
+    # поэтому прежние дампы не удаляются, даже если секретов на диске уже нет.
+    got = _nothing_to_copy_run("$true")
+    assert got["COPYOK"] == "False", "живая база перестала запрещать удаление дампов: " + str(got)
+    assert got["DUMPS"] == "True", "дампы удалены при живой базе: " + str(got)
+
+
+# D100, дополнение аудитора: снятие обязано само находить остатки разовых
+# заданий CLI хранилища. Их ставит шаг 88/89 под именем perpl-vault-cli-<метка>,
+# в описании задания лежит значение ключа, а убийство процесса оставляет задание
+# жить: finally не выполняется. Ищем по точному префиксу, а не по широкой маске —
+# иначе унесли бы задания окна и резерв владельца. Проверка живая: блок 4а
+# берётся из исходника, а планировщик подменён списком задач.
+
+
+def _tasks_removal_run() -> dict:
+    import tempfile
+    d = tempfile.mkdtemp()
+    t = text()
+    block = t[t.index("# 4а."):t.index("# 5. Проверка")]
+    script = (
+        "$script:Tasks = @('PerplInitdb', 'perpl-vault-cli-abc123', 'perpl-window-install', 'perpl-tunnel-mgmt-temp')\n"
+        "$script:Removed = @()\n"
+        "function Get-ScheduledTask {\n"
+        "    param([string]$TaskName)\n"
+        "    $all = @($script:Tasks | ForEach-Object { [pscustomobject]@{ TaskName = $_ } })\n"
+        "    if ($TaskName) { return @($all | Where-Object { $_.TaskName -eq $TaskName }) }\n"
+        "    return $all\n"
+        "}\n"
+        "function Unregister-ScheduledTask {\n"
+        "    param([string]$TaskName, [switch]$Confirm)\n"
+        "    $script:Removed += $TaskName\n"
+        "    $script:Tasks = @($script:Tasks | Where-Object { $_ -ne $TaskName })\n"
+        "}\n"
+        "$tasksRemoved = @()\n"
+        "$Root = " + _ps_string(d) + "\n"
+        + block + "\n"
+        "Write-Output ('REMOVED=' + ($script:Removed -join ','))\n"
+        "Write-Output ('LEFT=' + ($script:Tasks -join ','))\n"
+        "Write-Output ('LISTED=' + ($tasksRemoved -join ','))\n")
+    out = _run_ps(script)
+    got = {}
+    for key in ("REMOVED", "LEFT", "LISTED"):
+        vals = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(vals) == 1, "прогон задач не отработал: " + out[-800:]
+        got[key] = vals[0]
+    return got
+
+
+def test_leftover_vault_cli_tasks_are_found_and_removed():
+    got = _tasks_removal_run()
+    removed = got["REMOVED"].split(",")
+    assert "perpl-vault-cli-abc123" in removed, "остаток задания CLI не снят: " + str(got)
+    assert "PerplInitdb" in removed, "задание initdb не снято: " + str(got)
+    assert "perpl-vault-cli-abc123" in got["LISTED"].split(","), (
+        "снятое задание не попало в отчёт: " + str(got))
+
+
+def test_window_tasks_and_owner_reserve_survive_the_removal():
+    # Широкая маска 'perpl-*' унесла бы страховку канала и задания окна: снятие
+    # обязано трогать только свои имена.
+    got = _tasks_removal_run()
+    left = got["LEFT"].split(",")
+    assert "perpl-window-install" in left, "снято задание окна: " + str(got)
+    assert "perpl-tunnel-mgmt-temp" in left, "снят резерв владельца: " + str(got)
+
+
+def test_the_leftover_search_uses_the_exact_prefix_and_the_same_check_list():
+    # Поиск идёт по точному префиксу имени, и найденное входит в тот же список,
+    # которым пользуется проверка чистоты: иначе остаток не попал бы ни в снятие,
+    # ни в отчёт.
+    t = text()
+    assert "$vaultCliPrefix = 'perpl-vault-cli-'" in t, "префикс заданий CLI не назван"
+    assert "StartsWith($vaultCliPrefix" in t, "поиск идёт не по точному префиксу"
+    search_at = t.index("$vaultCliPrefix = 'perpl-vault-cli-'")
+    loop_at = t.index("foreach ($tn in $installerTasks) {", search_at)
+    unregister_at = t.index("Unregister-ScheduledTask -TaskName $t.TaskName", search_at)
+    assert search_at < loop_at < unregister_at, "поиск заданий стоит после удаления"
+    assert "$installerTasks += $taskName" in t, "найденное имя не входит в список снятия"
+    check_at = t.index("foreach ($tn in $installerTasks) {", unregister_at)
+    assert check_at > unregister_at, "проверка чистоты не видит найденные задания"
+    assert "-like 'perpl-*'" not in t, "широкая маска вернулась в снятие"
