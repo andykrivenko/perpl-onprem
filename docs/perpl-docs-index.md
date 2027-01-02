@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.293. Дата обновления: 2027-01-02 (Москва, снимок 2027-01-02T09:14:42Z UTC).
+Версия оглавления: 2.12.294. Дата обновления: 2027-01-02 (Москва, снимок 2027-01-02T09:52:00Z UTC).
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -8,7 +8,7 @@
 
 | Идентификатор | Название | Версия | Дата | Байт | Отпечаток SHA-256, первые 16 |
 |---|---|---|---|---|---|
-| code-doc-links | Карта связей кода и документов: модуль к документу и документ к модулю | 1.0.30 | 2027-01-02 | 76807 | 5F5A1BDF88F6CE1B |
+| code-doc-links | Карта связей кода и документов: модуль к документу и документ к модулю | 1.0.31 | 2027-01-02 | 77003 | 838D34F9C88C8D8A |
 | module-map | Карта модулей продукта: инвентарь файлов и ролей | 1.0.9 | 2027-01-02 | 33542 | 29A6462AE74B7EC7 |
 | perpl-model-dannyh | Модель данных Perpl_onprem: хранилища, миграции, копии и срок хранения | 1.0.0 | 2026-12-30 | 19586 | 0F132445FE44CF11 |
 | kontur | КОНТУР — универсальный процесс создания и допуска ИТ-продуктов | 2.2.0 | 2027-01-01 | 63357 | 06F3DE5B41C7366D |
@@ -22,6 +22,7 @@
 | perpl-pasport-reliza | Паспорт релиза Perpl_onprem: версии и отпечатки поставляемых артефактов, release_id null до первого тега | 3.3.0 | 2027-01-01 | 17842 | 63092D2DD448C08B |
 | perpl-pasport-reliza-schema | Схема паспорта релиза Perpl_onprem: поля версий, размеров и отпечатков поставляемых артефактов | 1.1.0 | 2026-12-29 | 6911 | 3FE82FC793A29A9D |
 | perpl-profil-uzla-schema | Схема профиля узла Perpl_onprem: роли, учётные записи и SID, службы, пути, порты, кратность процессов, имена секретов | 1.1.0 | 2026-12-29 | 9724 | B3B3AD0EC8A1E4AA |
+| perpl-as-init-service-profile | Perpl_onprem - AgentSecrets init command for the service profile of the node. | 1.0.0 | 2027-01-02 | 9105 | F055945701C20468 |
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
 | perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
 | perpl-as-restore-system | Perpl_onprem - fallback: run the vault login in the SYSTEM context through PsExec. | 1.0.0 | 2026-12-23 | 8034 | 99B774A424D81C73 |
@@ -36,7 +37,7 @@
 | perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.3.30 | 2027-01-01 | 76372 | 25479FAA1F834772 |
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.1.11 | 2026-12-30 | 31852 | C5870562A47F74FC |
 | perpl-fok-ustanovka-deystviya | Установка Perpl_onprem на FOK: полный перечень действий по коду установщика | 1.5.9 | 2027-01-01 | 71582 | F64DC109A4BF3831 |
-| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.79 | 2027-01-02 | 246462 | 5097BE0B9DD5CA9C |
+| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.80 | 2027-01-02 | 252248 | EF4E842581AC5FA0 |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
 | perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.1.2 | 2026-12-29 | 25319 | 53A19B8141FC862F |
 | perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-22 | 15598 | DDE4CB26DE93D9D4 |
@@ -79,7 +80,7 @@
 | perpl-razbor-dolg-pasporta-shag17 | Разбор долга паспорта шага 17: что закрывается без узла, а что требует живого состояния | 1.0.0 | 2026-12-30 | 24428 | 303FA59AFF1E03DE |
 | perpl-razbor-shuma-mosta | Разбор шума моста: ошибки ClosedResourceError в журнале mcp-proxy и правило наблюдения | 1.1.0 | 2026-12-30 | 19832 | 1638C8BBF558FCC0 |
 | perpl-razbor-token-v-remote-url | Разбор: токен в remote URL — где он сидит, кто его читает, что его ловит и план закрытия | 1.0.0 | 2026-12-30 | 13161 | 85E4AD0BA211DDFE |
-| perpl-okno-zhivogo-progona-fok | Живое окно приёмки стека Perpl_onprem на FOK: пересборка пакета, установка, снятие и негативные сценарии | 1.5.53 | 2027-01-02 | 346061 | 21B07CA6E2B447B0 |
+| perpl-okno-zhivogo-progona-fok | Живое окно приёмки стека Perpl_onprem на FOK: пересборка пакета, установка, снятие и негативные сценарии | 1.5.54 | 2027-01-02 | 353317 | FD2C5C01DED87FC7 |
 | perpl-fok-sekrety-inventarizaciya | Секреты живого окна FOK: инвентаризация по коду установщика | 1.3.2 | 2026-12-30 | 30369 | C4D46A75013B9AF9 |
 | perpl-zamysel-i-granicy | Замысел и границы Perpl_onprem | 1.1.0 | 2026-12-30 | 51183 | 64581536463DDFA8 |
 | perpl-fok-deployment-draft | План автономного развёртывания FOK: черновик | 1.1.2 | 2026-12-31 | 19303 | 5D2D8B0DED0E1386 |

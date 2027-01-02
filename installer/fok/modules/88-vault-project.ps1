@@ -16,6 +16,10 @@
 # access list of state\ascli grants the flow account modify and gives the
 # installer nothing beyond what administrators already have, and the probe reads
 # the same file under the flow account.
+# D96: before the session check the step grants the flow account read access to
+# the vault home .agentsecrets by SID, inherited down, because status reads
+# config.json from that account; and only a confirmed empty session defers,
+# while an answer that is neither state is a red stop.
 # -NoRollback: the stack stands at this point, so a red step here is a stop of
 # the install, not a reason to take the node apart.
 # ASCII only: the package code stays pure ASCII.
@@ -68,21 +72,52 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
     $secure = ConvertTo-SecureString $flowPassword -AsPlainText -Force
     $flowPassword = $null
 
-    # 4) Session before anything else. status needs no session and prints both
+    # 4) Access list of the vault home. The CLI runs as the flow account with the
+    #    vault profile as its home, so status reads config.json in
+    #    <profile>\.agentsecrets from THAT account. Without the right that read is
+    #    refused and the CLI answers as if nobody was logged in (D96, the stop
+    #    fact of the executor on 1d17f31). The directory is created here when the
+    #    vault never ran, and the right is inherited down because a login rewrites
+    #    config.json.
+    #    Read and traverse is the whole need: storage-mode 1 keeps secret values in
+    #    the OS keychain behind the keychain-auth daemon, so the flow account writes
+    #    no secret file in this home; the writes the CLI attempts here are best
+    #    effort in its own sources, and a refused update cache or telemetry does not
+    #    fail a command (design finding of D96, checked against the CLI sources).
+    $home = Set-PerplVaultHomeAccess -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account)
+    $result.vault_home = @{
+        state = [string]$home.state
+        path = [string]$home.path
+        sid = [string]$home.sid
+        acl = [string]$home.acl
+        rights = [string]$home.rights
+        inheritance = [string]$home.inheritance
+    }
+
+    # 5) Session before anything else. status needs no session and prints both
     #    states, so its text decides; the exit code does not, because the CLI
     #    finishes successfully in both states.
     $status = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('status') -WorkingDirectory $working -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account) -Password $secure -TimeoutSec 120
     $sessionText = ([string]$status.stdout + "`n" + [string]$status.stderr)
     $session = Get-PerplVaultSessionState -StatusText $sessionText
     $result.session = $session
-    if ($session -ne 'session') {
+    if ($session -eq 'absent') {
         # No owner's vault login yet: the project cannot be created, and the
         # window expects exactly that on its first run.
         Set-PerplStepDeferred -Reason 'no-session'
         return
     }
+    if ($session -ne 'session') {
+        # An answer that is neither a session nor an empty one is a defect, not a
+        # missing login (D96). An unreadable config.json or a changed status text
+        # used to be deferred for ever, and the window read that as "no-session".
+        # The status text itself is not printed: it may carry the owner's email.
+        throw ('vault project: agentsecrets status answered neither a session nor an empty one ' +
+            '(no "Logged in as:" with a value and no "Logged in: No"), so the session state is unknown. ' +
+            'Deferring here would hide an unreadable config.json or a changed CLI output')
+    }
 
-    # 5) An existing link with a project id IS the link: a repeated install must
+    # 6) An existing link with a project id IS the link: a repeated install must
     #    not create a second project, and the id is what every later command reads.
     $projectFile = Join-Path $working '.agentsecrets\project.json'
     if (Test-Path -LiteralPath $projectFile) {
@@ -95,7 +130,7 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
         }
     }
 
-    # 6) List, then create or use. create with a name that already exists would
+    # 7) List, then create or use. create with a name that already exists would
     #    refuse, and the owner may have made the project by hand before the
     #    signup was repeated, so the list decides which command runs.
     $list = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('project', 'list') -WorkingDirectory $working -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account) -Password $secure -TimeoutSec 120
@@ -114,7 +149,7 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
         throw "vault project: agentsecrets project $verb $projectName returned $($run.code): $tail"
     }
 
-    # 7) Read-back: the link is a file with a project id, and only that file makes
+    # 8) Read-back: the link is a file with a project id, and only that file makes
     #    the probe see an active project. A command that returned zero but wrote
     #    no link is not success.
     if (-not (Test-Path -LiteralPath $projectFile)) {

@@ -29,6 +29,7 @@ ORCHESTRATOR = ROOT / "installer" / "fok" / "install-fok.ps1"
 MODULES = ROOT / "installer" / "fok" / "modules"
 SCHEMA = ROOT / "config" / "schema.json"
 PROBE = ROOT / "catalog" / "perpl-key-probe" / "flow.py"
+LOGIN = ROOT / "docs" / "perpl-as-init-service-profile.ps1"
 
 
 def _text(path: Path) -> str:
@@ -234,12 +235,23 @@ class VaultModulesSourceTests(unittest.TestCase):
         self.assertIn("Invoke-PerplStep -Name 'vault-seed' -NoRollback -Body {",
                       _text(MODULES / "89-vault-seed.ps1"))
 
-    def test_both_steps_defer_without_a_session(self) -> None:
+    def test_both_steps_defer_only_on_a_confirmed_empty_session(self) -> None:
+        # D96: откладывает только подтверждённое «входа нет». Ответ, который не
+        # является ни сессией, ни пустым входом, — красный шаг с остановкой:
+        # иначе нечитаемый config.json или изменённый вывод CLI откладывали бы шаг
+        # навсегда, и окно читало бы это как «сессии нет».
         for name in ("88-vault-project.ps1", "89-vault-seed.ps1"):
             with self.subTest(module=name):
                 t = _text(MODULES / name)
-                self.assertIn("Set-PerplStepDeferred -Reason 'no-session'", t)
-                self.assertIn("if ($session -ne 'session') {", t)
+                absent = t.index("if ($session -eq 'absent') {")
+                unknown = t.index("if ($session -ne 'session') {")
+                self.assertLess(absent, unknown, "разбор пустого входа идёт первым")
+                deferred = t.index("Set-PerplStepDeferred -Reason 'no-session'")
+                self.assertLess(absent, deferred)
+                self.assertLess(deferred, unknown, "отложенность стоит только в ветви пустого входа")
+                tail = t[unknown:]
+                self.assertIn("throw (", tail, "неизвестное состояние сессии — остановка, не отложенность")
+                self.assertIn("neither a session nor an empty one", tail)
 
     def test_the_profile_and_the_accounts_come_from_the_configuration(self) -> None:
         for name in ("88-vault-project.ps1", "89-vault-seed.ps1"):
@@ -298,6 +310,268 @@ class VaultModulesSourceTests(unittest.TestCase):
         self.assertIn("project", schema["properties"]["vault"]["properties"])
         self.assertNotIn("vault", schema.get("required", []))
         self.assertNotIn("project", schema["properties"]["vault"].get("required", []))
+
+
+class VaultHomeAccessTests(unittest.TestCase):
+    """Права учётной записи потока на домашний каталог хранилища (D96).
+
+    Проба исполнителя на FOK показала стоп-факт: у учётки потока не было прав на
+    <профиль>\\.agentsecrets, status читал config.json и получал отказ, а шаг
+    откладывался как «сессии нет». Здесь проверяется живая логика новой функции:
+    каталог создаётся, право выдаётся по разбору CLI (чтение и обход), профиль
+    берётся по SID из ProfileList, а не собирается из имени учётки.
+    """
+
+    GRANT = (
+        "$m = Get-Module -Name 'common'\n"
+        "& $m { function script:Grant-PerplAclSid { param($Path, $Account, $Rights) "
+        "$global:GRANT = @{ path = $Path; account = $Account; rights = $Rights }; "
+        "return @{ path = $Path; sid = 'S-1-5-21-9-9-9-1001'; state = 'granted'; rights = $Rights } } }\n"
+    )
+
+    def test_the_vault_home_is_created_and_the_grant_takes_read_and_execute(self) -> None:
+        out = _run(
+            "$p = Join-Path ([System.IO.Path]::GetTempPath()) ('vh-' + [guid]::NewGuid().ToString('N'))\n"
+            "New-Item -ItemType Directory -Path $p -Force | Out-Null\n"
+            + self.GRANT +
+            "$h = Set-PerplVaultHomeAccess -Profile $p -Account 'svc_probe'\n"
+            "Write-Output ('S=' + $h.state)\n"
+            "Write-Output ('P=' + $h.path)\n"
+            "Write-Output ('R=' + $h.rights)\n"
+            "Write-Output ('I=' + $h.inheritance)\n"
+            "Write-Output ('MADE=' + [bool](Test-Path -LiteralPath $h.path -PathType Container))\n"
+            "Write-Output ('G=' + $global:GRANT.path + '|' + $global:GRANT.account + '|' + $global:GRANT.rights)\n"
+            "Remove-Item -Recurse -Force $p\n"
+        )
+        self.assertIn("S=created", out, "каталога не было, шаг обязан его создать")
+        self.assertIn("R=ReadAndExecute", out, "значения секретов идут в хранилище ОС, файлам нужно чтение")
+        self.assertIn("I=container+object", out)
+        self.assertIn("MADE=True", out)
+        self.assertIn("svc_probe|ReadAndExecute\n", out)
+        self.assertIn(".agentsecrets", out)
+
+    def test_an_existing_vault_home_is_reused(self) -> None:
+        out = _run(
+            "$p = Join-Path ([System.IO.Path]::GetTempPath()) ('vh-' + [guid]::NewGuid().ToString('N'))\n"
+            "New-Item -ItemType Directory -Path (Join-Path $p '.agentsecrets') -Force | Out-Null\n"
+            + self.GRANT +
+            "$h = Set-PerplVaultHomeAccess -Profile $p -Account 'svc_probe'\n"
+            "Write-Output ('S=' + $h.state)\n"
+            "Remove-Item -Recurse -Force $p\n"
+        )
+        self.assertIn("S=existing", out)
+
+    def test_the_profile_comes_from_the_sid_in_profilelist(self) -> None:
+        # Профиль переустановленной учётки получает суффикс (папка прежнего профиля
+        # занята), поэтому путь собирается из ProfileImagePath по SID, а не из имени.
+        out = _run(
+            "$p = Join-Path ([System.IO.Path]::GetTempPath()) ('vh-' + [guid]::NewGuid().ToString('N'))\n"
+            "New-Item -ItemType Directory -Path $p -Force | Out-Null\n"
+            "$env:TEMP = $p\n"
+            "function Get-ItemProperty { param([string]$LiteralPath, [string]$Name) "
+            "return [pscustomobject]@{ ProfileImagePath = '%TEMP%/Users/svc_probe.FOK-AI' } }\n"
+            + self.GRANT +
+            "$prof = Get-PerplProfilePath -Sid 'S-1-5-21-9-9-9-1001'\n"
+            "Write-Output ('PROF=' + $prof)\n"
+            "$h = Set-PerplVaultHomeAccess -Profile $prof -Account 'svc_probe'\n"
+            "Write-Output ('P=' + $h.path)\n"
+            "Write-Output ('G=' + $global:GRANT.path)\n"
+            "Remove-Item -Recurse -Force $p\n"
+        )
+        prof = [line for line in out.splitlines() if line.startswith("PROF=")][0][5:]
+        self.assertTrue(prof.endswith("svc_probe.FOK-AI"), prof)
+        self.assertNotIn("svc_probe\\", prof, "путь не собирается из имени учётки")
+        self.assertIn("P=" + prof, out)
+        self.assertIn("G=" + prof, out)
+
+    def test_an_empty_profile_or_account_is_refused(self) -> None:
+        out = _run(
+            "$p = Join-Path ([System.IO.Path]::GetTempPath()) ('vh-' + [guid]::NewGuid().ToString('N'))\n"
+            "New-Item -ItemType Directory -Path $p -Force | Out-Null\n"
+            "foreach ($pair in @(@{ p = ''; a = 'svc_probe' }, @{ p = $p; a = '' })) {\n"
+            "  try { $null = Set-PerplVaultHomeAccess -Profile $pair.p -Account $pair.a; Write-Output 'NO-THROW' }\n"
+            "  catch { Write-Output 'CAUGHT' }\n"
+            "}\n"
+            "Remove-Item -Recurse -Force $p\n"
+        )
+        self.assertNotIn("NO-THROW", out)
+        self.assertEqual(out.count("CAUGHT"), 2)
+
+    def test_the_grant_is_by_sid_with_downward_inheritance(self) -> None:
+        # Право выдаёт Grant-PerplAclSid: одна запись по SID и наследование вниз,
+        # иначе config.json, созданный заново при входе, остался бы без права.
+        t = _text(COMMON)
+        body = t.split("function Set-PerplVaultHomeAccess {", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("Grant-PerplAclSid -Path $dir -Account $Account -Rights 'ReadAndExecute'", body)
+        self.assertIn("Join-Path $Profile '.agentsecrets'", body)
+        self.assertIn("if (-not (Test-Path -LiteralPath $dir)) {", body)
+        grant = t.split("function Grant-PerplAclSid {", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("'ContainerInherit, ObjectInherit'", grant)
+        self.assertIn("IdentityReference", grant)
+
+
+class VaultUnknownSessionTests(unittest.TestCase):
+    """Неизвестное состояние сессии — красный шаг (D96), пустой вход — отложенность."""
+
+    def state(self, text: str) -> str:
+        out = _run(
+            f"$t = {text}\n"
+            "Write-Output ('s=' + (Get-PerplVaultSessionState -StatusText $t))\n"
+        )
+        return out.split("s=", 1)[1].strip()
+
+    def test_an_empty_value_after_the_session_label_is_unknown(self) -> None:
+        # Метка есть, значения нет: это не сессия и не «входа нет», значит красный.
+        self.assertEqual(self.state("'Logged in as:'"), "unknown")
+        self.assertEqual(self.state("'Logged in as:   '"), "unknown")
+
+    def test_the_unreadable_config_scenario_reaches_the_red_branch(self) -> None:
+        # Отказ чтения config.json даёт вывод без обеих меток; шаг обязан назвать
+        # это неизвестностью и остановиться, а не отложиться.
+        self.assertEqual(self.state("'error: open config.json: permission denied'"), "unknown")
+        for name in ("88-vault-project.ps1", "89-vault-seed.ps1"):
+            with self.subTest(module=name):
+                t = _text(MODULES / name)
+                self.assertIn("if ($session -eq 'absent') {", t)
+                self.assertIn("so the session state is unknown", t)
+                self.assertNotIn("if ($session -ne 'session') {\n        Set-PerplStepDeferred", t)
+
+
+class VaultAccessInStepsTests(unittest.TestCase):
+    """Права выдаются до проверки сессии, и состояние ACL попадает в результат шага."""
+
+    def test_the_rights_are_granted_before_the_session_check(self) -> None:
+        t = _text(MODULES / "88-vault-project.ps1")
+        grant = t.index("Set-PerplVaultHomeAccess -Profile")
+        status = t.index("Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('status')")
+        self.assertLess(grant, status, "права нужны до чтения config.json от учётки потока")
+
+    def test_the_step_result_carries_the_acl_state(self) -> None:
+        t = _text(MODULES / "88-vault-project.ps1")
+        self.assertIn("$result.vault_home = @{", t)
+        for field in ("state = [string]$home.state", "path = [string]$home.path",
+                      "sid = [string]$home.sid", "acl = [string]$home.acl",
+                      "rights = [string]$home.rights",
+                      "inheritance = [string]$home.inheritance"):
+            with self.subTest(field=field):
+                self.assertIn(field, t)
+
+
+class VaultJournalWithAccessTests(unittest.TestCase):
+    """Три прогона на одном журнале с выданными правами: отложен, сделан, пропущен."""
+
+    def test_three_runs_keep_the_deferred_ok_skip_shape(self) -> None:
+        out = _run(
+            "$d = Join-Path ([System.IO.Path]::GetTempPath()) ('j-' + [guid]::NewGuid().ToString('N'))\n"
+            "Initialize-PerplInstaller -Root (Join-Path $d 'root') -JournalDir $d\n"
+            "$p = Join-Path $d 'profile'\n"
+            "New-Item -ItemType Directory -Path $p -Force | Out-Null\n"
+            + VaultHomeAccessTests.GRANT +
+            "$b1 = { $null = Set-PerplVaultHomeAccess -Profile $p -Account 'svc_probe'; "
+            "Set-PerplStepDeferred -Reason 'no-session' }\n"
+            "$b2 = { $h = Set-PerplVaultHomeAccess -Profile $p -Account 'svc_probe'; "
+            "return @{ vault_home = $h.state } }\n"
+            "Invoke-PerplStep -Name 'vault-project' -NoRollback -Body $b1\n"
+            "Write-Output ('P1=' + [string](Get-PerplStepStatus -Step 'vault-project'))\n"
+            "Invoke-PerplStep -Name 'vault-project' -NoRollback -Body $b2\n"
+            "Write-Output ('P2=' + [string](Get-PerplStepStatus -Step 'vault-project'))\n"
+            "Invoke-PerplStep -Name 'vault-project' -NoRollback -Body $b2\n"
+            "Write-Output ('P3=' + [string](Get-PerplStepStatus -Step 'vault-project'))\n"
+            "Write-Output ('ACL=' + [bool](Test-Path -LiteralPath (Join-Path $p '.agentsecrets')))\n"
+            "Write-Output 'JOURNAL-START'\n"
+            "Get-Content -Path (Join-Path $d 'install-journal.jsonl')\n"
+            "Write-Output 'JOURNAL-END'\n"
+            "Remove-Item -Recurse -Force $d\n"
+        )
+        status = "".join(re.findall(r"^P[123]=(.*)$", out, re.M))
+        self.assertEqual(status, "okok")
+        self.assertIn("ACL=True", out)
+        body = out.split("JOURNAL-START", 1)[1].split("JOURNAL-END", 1)[0]
+        events = [json.loads(line) for line in body.splitlines() if line.strip()]
+        self.assertEqual([e for e in events if e["event"] == "fail"], [])
+        self.assertEqual([e for e in events if e["event"] == "rollback"], [])
+        deferred = [e for e in events if e["event"] == "skip"
+                    and str(e["data"]["reason"]).startswith("deferred:")]
+        self.assertEqual(len(deferred), 1)
+        self.assertEqual(deferred[0]["data"]["reason"], "deferred:no-session")
+        self.assertEqual(len([e for e in events if e["event"] == "ok"]), 1)
+
+
+class VaultLoginCommandTests(unittest.TestCase):
+    """Команда входа в хранилище из профиля службы (D96), файл репозитория."""
+
+    def text(self) -> str:
+        return _text(LOGIN)
+
+    def test_the_command_lives_in_the_repository_and_is_pure_ascii(self) -> None:
+        self.assertTrue(LOGIN.exists())
+        raw = LOGIN.read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "чистый ASCII без BOM")
+        raw.decode("ascii")
+
+    def test_the_profile_is_resolved_by_sid_from_the_node_map(self) -> None:
+        t = self.text()
+        self.assertIn("state\\perpl-profil-uzla.json", t)
+        self.assertIn("service_map", t)
+        self.assertIn("account_sid", t)
+        self.assertIn("ProfileList", t)
+        self.assertIn("ProfileImagePath", t)
+        self.assertIn("[Environment]::ExpandEnvironmentVariables($raw)", t)
+        self.assertIn("service-not-in-profile-map", t)
+        self.assertIn("profile-unresolved", t)
+
+    def test_the_cli_path_and_the_init_command_match_the_node_layout(self) -> None:
+        t = self.text()
+        self.assertIn("Join-Path $Root 'bin\\agentsecrets.exe_3.4.0'", t)
+        self.assertIn("state\\ascli", t)
+        self.assertIn("--server", t)
+        self.assertIn("--storage-mode 1", t)
+        self.assertIn("'http://127.0.0.1:8000'", t)
+
+    def test_the_launch_goes_through_cmd_because_the_name_ends_with_dot_zero(self) -> None:
+        # PowerShell не исполняет имя с .0 и открывает диалог сопоставления файлов,
+        # а keychain-auth авторизует двоичный файл по пути, поэтому путь не меняется.
+        t = self.text()
+        self.assertIn("cmd.exe /c", t)
+        self.assertIn("$LASTEXITCODE", t)
+        self.assertIn("init-not-launched", t)
+
+    def test_the_service_profile_is_the_home_of_the_init_process_only(self) -> None:
+        t = self.text()
+        self.assertIn("$oldProfile = $env:USERPROFILE", t)
+        self.assertIn("$env:USERPROFILE = $profile", t)
+        self.assertIn("$env:USERPROFILE = $oldProfile", t)
+        self.assertIn("finally {", t)
+
+    def test_an_old_token_on_a_clean_base_does_not_survive(self) -> None:
+        # Старый config.json заставил бы init пропустить всю фазу учётной записи,
+        # поэтому файл копируется в резервную копию и удаляется — только он.
+        t = self.text()
+        self.assertIn("config.json.' + $stamp + '.bak", t)
+        self.assertIn("backup-size-mismatch", t)
+        self.assertIn("Remove-Item -LiteralPath $cfg -Force", t)
+        self.assertIn("config.json deleted, token.json and the rest of the profile kept", t)
+        self.assertNotIn("Remove-Item -LiteralPath (Join-Path $cfgDir 'token.json')", t)
+        self.assertEqual(t.count("Remove-Item -LiteralPath"), 1, "удаляется ровно один файл")
+
+    def test_a_cancelled_signup_is_not_mistaken_for_a_finished_one(self) -> None:
+        # Значение сервера CLI пишет в config.json до вопросов, поэтому признак
+        # законной регистрации — почта учётной записи, а не сам файл.
+        t = self.text()
+        self.assertIn("$startTime = Get-Date", t)
+        self.assertIn("config-missing-after-init", t)
+        self.assertIn("config-not-updated", t)
+        self.assertIn("ConvertFrom-Json).email", t)
+        self.assertIn("config-without-email", t)
+
+    def test_the_operator_sees_the_prompts_and_no_value_reaches_the_log(self) -> None:
+        t = self.text()
+        self.assertIn("Create a new account", t)
+        self.assertIn("first name, last name, email, password and confirmation", t)
+        self.assertIn("the password is not displayed and is not written to any log", t)
+        self.assertNotIn("$password", t)
+        self.assertIn("INIT OK", t)
+        self.assertIn("INIT FAIL ", t)
 
 
 if __name__ == "__main__":
