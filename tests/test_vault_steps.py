@@ -449,12 +449,132 @@ class VaultAccessInStepsTests(unittest.TestCase):
     def test_the_step_result_carries_the_acl_state(self) -> None:
         t = _text(MODULES / "88-vault-project.ps1")
         self.assertIn("$result.vault_home = @{", t)
-        for field in ("state = [string]$home.state", "path = [string]$home.path",
-                      "sid = [string]$home.sid", "acl = [string]$home.acl",
-                      "rights = [string]$home.rights",
-                      "inheritance = [string]$home.inheritance"):
+        for field in ("state = [string]$vaultHome.state", "path = [string]$vaultHome.path",
+                      "sid = [string]$vaultHome.sid", "acl = [string]$vaultHome.acl",
+                      "rights = [string]$vaultHome.rights",
+                      "inheritance = [string]$vaultHome.inheritance"):
             with self.subTest(field=field):
                 self.assertIn(field, t)
+
+
+class VaultStepOperatorsTests(unittest.TestCase):
+    """Шаг 88 исполняется по-настоящему: зарезервированное имя падает тестом.
+
+    Structural checks saw the text `$home.state` and passed, while the node got
+    VariableNotWritable on PS 5.1: $HOME is ReadOnly and AllScope, so the step
+    never ran there. Here the real operators of the step run with stubbed
+    dependencies, and the assignment to the vault home has to succeed.
+    """
+
+    def step_body(self) -> str:
+        # The block is taken by meaning, not by variable name: the grant line and
+        # the result hash that follows it. So the same test runs the pre-fix code
+        # too and fails on the real VariableNotWritable, not on a missing marker.
+        lines = _text(MODULES / "88-vault-project.ps1").splitlines()
+        start = next(
+            i for i, line in enumerate(lines) if "= Set-PerplVaultHomeAccess -Profile" in line
+        )
+        block = []
+        for line in lines[start:]:
+            block.append(line)
+            if line == "    }":
+                break
+        return "\n".join(block)
+
+    def test_the_real_step_operators_run_with_the_vault_home_access(self) -> None:
+        body = self.step_body()
+        self.assertIn("Set-PerplVaultHomeAccess -Profile", body)
+        stubs = (
+            "function Get-PerplVaultRunContext { param($Config, $Root)\n"
+            "    [pscustomobject]@{ vault_account = 'svc_vault'; flow_account = 'svc_flow'; "
+            "vault_profile = 'C:\\Users\\pplx_svc'; cli = 'ascli.exe'; "
+            "work_dir = 'C:\\Perpl_onprem\\state\\ascli' }\n"
+            "}\n"
+            "function Set-PerplVaultHomeAccess { param($Profile, $Account)\n"
+            "    [pscustomobject]@{ state = 'granted'; path = 'C:\\Users\\pplx_svc\\.agentsecrets'; "
+            "sid = 'S-1-5-21-1'; acl = 'inherited'; rights = 'read'; inheritance = '(OI)(CI)' }\n"
+            "}\n"
+            "$result = [ordered]@{}\n"
+            "$ctx = [pscustomobject]@{ vault_profile = 'C:\\Users\\pplx_svc'; flow_account = 'svc_flow' }\n"
+        )
+        tail = (
+            "'STATE=' + [string]$result.vault_home.state\n"
+            "'PATH=' + [string]$result.vault_home.path\n"
+            "'SID=' + [string]$result.vault_home.sid\n"
+            "'DONE'\n"
+        )
+        out = _run(stubs + body + "\n" + tail)
+        self.assertIn("DONE", out)
+        self.assertIn("STATE=granted", out)
+        self.assertIn("PATH=C:\\Users\\pplx_svc\\.agentsecrets", out)
+        self.assertIn("SID=S-1-5-21-1", out)
+
+
+class LoginExitCodeTests(unittest.TestCase):
+    """Код возврата cmd.exe читается из глобальной переменной, а не из локальной.
+
+    E's live measurement: with a local $LASTEXITCODE the script launched with &
+    from a console read an empty code after a successful login and reported
+    INIT FAIL init-not-launched (98); 0 gave 98 and 7 gave 98, while 0 gave 0 and
+    7 gave 7 without the local scope. Here the real block of the login script
+    runs with cmd.exe replaced by a function that sets the global code the way
+    cmd.exe does.
+    """
+
+    def block(self) -> str:
+        t = _text(LOGIN)
+        start = t.index("$oldProfile = $env:USERPROFILE")
+        end = t.index("if ($rc -ne 0) { Fail ('init-exit-' + $rc) 3 }")
+        end += len("if ($rc -ne 0) { Fail ('init-exit-' + $rc) 3 }")
+        return t[start:end]
+
+    def run_block(self, code: int) -> tuple[str, int]:
+        pwsh = _pwsh()
+        if pwsh is None:
+            raise unittest.SkipTest("pwsh недоступен: код возврата входа не проверяется живьём")
+        body = self.block()
+        self.assertIn("& cmd.exe /c $inner", body)
+        prelude = (
+            "$profile = 'C:\\Users\\pplx_svc'\n"
+            "$cli = 'ascli.exe'\n"
+            "$Server = 'https://vault.invalid'\n"
+            "$work = (Get-Location).Path\n"
+            "function Say { param($Text) Write-Output ('SAY ' + [string]$Text) }\n"
+            "function Fail { param($Reason, $Code) Write-Output ('FAIL ' + [string]$Reason + ' ' + [string]$Code); exit $Code }\n"
+            "function cmd.exe { $global:LASTEXITCODE = " + str(code) + " }\n"
+        )
+        script = "$ErrorActionPreference = 'Stop'\n" + prelude + body + "\n'END'\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "login.ps1"
+            path.write_text(script, encoding="utf-8")
+            # Запуск через & из консоли, а не -File: затенение локальной
+            # $LASTEXITCODE проявляется именно так — при -File код читается
+            # верно и дефект не виден (замер исполнителя на PS 5.1).
+            proc = subprocess.run(
+                [pwsh, "-NoProfile", "-Command", "& '" + str(path) + "'"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                check=False,
+            )
+        return (proc.stdout or "") + (proc.stderr or ""), proc.returncode
+
+    def test_a_successful_login_reports_code_zero(self) -> None:
+        out, rc = self.run_block(0)
+        self.assertNotIn("FAIL init-not-launched", out)
+        self.assertIn("init exit code 0", out)
+        self.assertIn("END", out)
+        self.assertEqual(rc, 0, out[-600:])
+
+    def test_a_failed_login_reports_its_own_code(self) -> None:
+        out, rc = self.run_block(7)
+        self.assertNotIn("FAIL init-not-launched", out)
+        self.assertIn("FAIL init-exit-7 3", out)
+        # Код процесса при запуске через & несёт сама оболочка, а не скрипт:
+        # здесь важно, что вход не объявлен незапущенным и назван свой код.
+        self.assertNotEqual(rc, 0, out[-600:])
 
 
 class VaultJournalWithAccessTests(unittest.TestCase):

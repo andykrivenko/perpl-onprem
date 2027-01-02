@@ -198,3 +198,52 @@ def test_ci_parses_packaged_scripts_with_51():
     assert "$PSVersionTable.PSVersion.Major -ne 5" in block, (
         "версия проверяется, иначе шаг молча уедет на 7"
     )
+
+
+# Автоматические переменные, которым PowerShell 5.1 не даёт писать: присваивание
+# в начале оператора падает с VariableNotWritable на узле, а не в тестах. $HOME
+# объявлена ReadOnly и AllScope, и шаг 88 из-за этого не выполнялся на 5.1, пока
+# структурные проверки видели текст `$home.state` и были зелёными (D98).
+# $profile, $args и $input в этот список не входят: запись в них разрешена —
+# проверено исполнением, AssignmentSucceeded на 7.4.6.
+RESERVED_NOT_WRITABLE = ("home", "host", "pid", "error", "pshome")
+RESERVED_ASSIGNMENT = re.compile(
+    r"^\s*\$(?:" + "|".join(RESERVED_NOT_WRITABLE) + r")\s*=", re.IGNORECASE
+)
+
+
+def reserved_assignments(text: str):
+    """Присваивания зарезервированным именам в начале оператора: (строка, текст)."""
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("#"):
+            continue
+        if RESERVED_ASSIGNMENT.match(line):
+            found.append((number, line.strip()))
+    return found
+
+
+def test_no_assignment_to_a_reserved_variable_in_the_installer():
+    offenders = []
+    for rel in script_files():
+        if not rel.startswith("installer/"):
+            continue
+        text = (ROOT / rel).read_text(encoding="utf-8-sig", errors="replace")
+        for number, line in reserved_assignments(text):
+            offenders.append(f"{rel}:{number}: {line}")
+    assert not offenders, (
+        "присваивание зарезервированной переменной падает VariableNotWritable на PS 5.1: "
+        + "; ".join(offenders)
+    )
+
+
+def test_the_reserved_name_scanner_catches_the_live_defect():
+    live = (
+        "    $home = Set-PerplVaultHomeAccess -Profile "
+        "([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account)\n"
+    )
+    assert reserved_assignments(live), "сторож пропустил живой дефект шага 88"
+    assert not reserved_assignments("    $vaultHome = Set-PerplVaultHomeAccess -Profile x\n")
+    assert not reserved_assignments("Join-Path $home 'AppData'\n")
+    assert not reserved_assignments("    # $home = old variant, kept for history\n")
+    assert reserved_assignments("$PID = 1\n"), "имена сравниваются без учёта регистра"
