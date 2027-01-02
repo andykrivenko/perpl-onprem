@@ -1147,8 +1147,11 @@ def _vault_cli_windows_stage(tmp: Path) -> str:
         "    function script:Start-ScheduledTask { param($TaskName) Note 'START' }\n"
         "    function script:Stop-ScheduledTask { [CmdletBinding()] param($TaskName) Note 'STOP-TASK' }\n"
         "    function script:Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess = $true)] param($TaskName) Note 'UNREGISTER' }\n"
-        "    function script:Get-ScheduledTask { [CmdletBinding()] param($TaskName) return [pscustomobject]@{ State = 'Running' } }\n"
+        "    function script:Get-ScheduledTask { [CmdletBinding()] param($TaskName)\n"
+        "        if ($env:PERPL_SCENE -in @('reused-pid-finish', 'image-only-finish')) { return [pscustomobject]@{ State = 'Ready' } }\n"
+        "        return [pscustomobject]@{ State = 'Running' } }\n"
         "    function script:Get-ScheduledTaskInfo { [CmdletBinding()] param($TaskName)\n"
+        "        if ($env:PERPL_SCENE -in @('reused-pid-finish', 'image-only-finish')) { Note 'POLL'; return [pscustomobject]@{ LastRunTime = (Get-Date); LastTaskResult = 0 } }\n"
         "        Note 'POLL'; return [pscustomobject]@{ LastRunTime = $null; LastTaskResult = 0 } }\n"
         "    function script:Get-CimInstance { [CmdletBinding()] param($ClassName)\n"
         "        $script:scans++\n"
@@ -1158,7 +1161,17 @@ def _vault_cli_windows_stage(tmp: Path) -> str:
         " CommandLine = ('cmd.exe /c node cli.js > perpl-vault-' + $script:tag + '\\cli.out') }\n"
         "        $child = [pscustomobject]@{ ProcessId = 501; ParentProcessId = 500; CreationDate = [datetime]'2027-01-02T10:00:01';"
         " CommandLine = 'node cli.js --key secret' }\n"
+        "        if ($env:PERPL_SCENE -like 'image-only*') {\n"
+        "            if ($script:scans -eq 1) { return @() }\n"
+        "            return @([pscustomobject]@{ ProcessId = 600; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:00:00';"
+        " CommandLine = 'agentsecrets.exe --key secret'; ExecutablePath = $env:PERPL_CLI_PATH })\n"
+        "        }\n"
         "        if ($env:PERPL_SCENE -eq 'root-dies' -and $script:scans -gt 1) { return @($child) }\n"
+        "        if ($env:PERPL_SCENE -like 'reused-pid*' -and $script:scans -gt 1) {\n"
+        "            $foreign = [pscustomobject]@{ ProcessId = 500; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:05:00'; CommandLine = 'unrelated.exe /x' }\n"
+        "            $foreignChild = [pscustomobject]@{ ProcessId = 502; ParentProcessId = 500; CreationDate = [datetime]'2027-01-02T10:06:00'; CommandLine = 'unrelated child' }\n"
+        "            return @($foreign, $child, $foreignChild)\n"
+        "        }\n"
         "        return @($root, $child)\n"
         "    }\n"
         "    function script:Get-Process { [CmdletBinding()] param([int]$Id)\n"
@@ -1265,6 +1278,311 @@ class VaultCliRootPidTests(unittest.TestCase):
         self.assertIn("KILL 501", calls, "живой CLI не найден по запомненному PID корня: " + str(calls))
         self.assertNotIn("KILL 500", calls, "снят номер, под которым корня уже нет: " + str(calls))
         self.assertIn("ALIVE=[]", out, "потомок CLI остался жив после снятия дерева: " + out)
+
+
+class VaultCliReusedPidTests(unittest.TestCase):
+    """О5 (D114): переиспользованный PID мёртвого корня — живой потомок CLI снимается.
+
+    Живой прогон на чистом продукте (D113) показал дефект: когда номер мёртвого
+    корня достался чужому процессу, ветка повторного использования не брала
+    цепочку вовсе, поиск по метке при мёртвом cmd.exe ничего не находил, и CLI с
+    ключом в аргументах оставался жить, а отказ ложно сообщал «процесс не найден».
+    Правка D114 берёт потомков запомненного PID, созданных не раньше нашего корня
+    и строго до рождения чужого процесса; глубже по дереву верхней границы нет,
+    потому что потомки наших детей, созданные позже, — наши. Чужой процесс и его
+    потомки не трогаются. Проверяются оба пути вызова: снятие по таймауту
+    (отказная ветка) и обычное завершение задания (-AllowEmpty).
+    """
+
+    def test_a_live_child_of_the_recycled_pid_is_stopped_and_foreign_processes_are_not(self) -> None:
+        # Сцена живой пробы D113: корень 100 умер, его номер достался чужому
+        # процессу в 10:05:00; наш CLI 101 создан в 10:00:05, наш внук 103 — в
+        # 10:10:00; ребёнок чужого 102 создан после чужого.
+        body = VaultCliTreeStopTests.SCENE + (
+            "$t0 = [datetime]'2027-01-02T10:00:00'\n"
+            "Reset-Scene -aliveNow @(100,101,102,103) -procs @(\n"
+            "[pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:05:00'; CommandLine = 'unrelated.exe /x' },\n"
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:00:05'; CommandLine = 'node cli.js --key secret' },\n"
+            "[pscustomobject]@{ ProcessId = 102; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:06:00'; CommandLine = 'unrelated child' },\n"
+            "[pscustomobject]@{ ProcessId = 103; ParentProcessId = 101; CreationDate = [datetime]'2027-01-02T10:10:00'; CommandLine = 'node helper.js' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagG' -RootPid 100 -RootCreated $t0\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "живой потомок переиспользованного PID не снят: " + out)
+        self.assertIn("TREE=101,103", out, "в дерево взяты не наши процессы: " + out)
+        self.assertIn("KILL=[KILL 101;KILL 103]", out, "сняты не те процессы: " + out)
+        self.assertIn("ALIVE=[100,102]", out, "чужой процесс или его потомок тронуты: " + out)
+
+    def test_the_normal_completion_switch_takes_the_same_live_child(self) -> None:
+        # Тот же сбор на пути обычного завершения задания: -AllowEmpty не отменяет
+        # снятие нашего живого потомка, он разрешает только пустое дерево.
+        body = VaultCliTreeStopTests.SCENE + (
+            "$t0 = [datetime]'2027-01-02T10:00:00'\n"
+            "Reset-Scene -aliveNow @(100,101,102,103) -procs @(\n"
+            "[pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:05:00'; CommandLine = 'unrelated.exe /x' },\n"
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:00:05'; CommandLine = 'node cli.js --key secret' },\n"
+            "[pscustomobject]@{ ProcessId = 102; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:06:00'; CommandLine = 'unrelated child' },\n"
+            "[pscustomobject]@{ ProcessId = 103; ParentProcessId = 101; CreationDate = [datetime]'2027-01-02T10:10:00'; CommandLine = 'node helper.js' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagH' -RootPid 100 -RootCreated $t0 -AllowEmpty\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "путь -AllowEmpty отказал на своём живом потомке: " + out)
+        self.assertIn("TREE=101,103", out, "на пути -AllowEmpty взяты не наши процессы: " + out)
+        self.assertIn("KILL=[KILL 101;KILL 103]", out, "на пути -AllowEmpty сняты не те процессы: " + out)
+        self.assertIn("ALIVE=[100,102]", out, "на пути -AllowEmpty тронут чужой процесс: " + out)
+
+    def test_an_empty_tree_on_the_normal_completion_path_leaves_the_namesake_alone(self) -> None:
+        # Чужой процесс и его ребёнок остались одни: брать нечего, дерево пустое,
+        # и -AllowEmpty возвращает пусто без единого снятия.
+        body = VaultCliTreeStopTests.SCENE + (
+            "$t0 = [datetime]'2027-01-02T10:00:00'\n"
+            "Reset-Scene -aliveNow @(100,102) -procs @(\n"
+            "[pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:05:00'; CommandLine = 'unrelated.exe /x' },\n"
+            "[pscustomobject]@{ ProcessId = 102; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:06:00'; CommandLine = 'unrelated child' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagI' -RootPid 100 -RootCreated $t0 -AllowEmpty\n"
+            "  Write-Output ('TREE=[' + (@($tree) -join ',') + ']')\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "пустое дерево отказало на пути -AllowEmpty: " + out)
+        self.assertIn("TREE=[]", out, "чужой процесс взят в дерево: " + out)
+        self.assertIn("KILL=[]", out, "чужой процесс снят: " + out)
+        self.assertIn("ALIVE=[100,102]", out, "чужой процесс или его потомок тронуты: " + out)
+
+    def test_the_timeout_path_stops_the_live_child_of_the_recycled_pid(self) -> None:
+        # Путь снятия по таймауту: настоящая Invoke-PerplVaultCli, подменены только
+        # вызовы Windows. Снимок после старта даёт наш корень 500 с меткой, дальше
+        # под тем же номером чужой процесс: наш CLI 501 должен быть снят, чужие
+        # 500 и 502 — нет.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $env:PERPL_SCENE = 'reused-pid'\n"
+            "    $null = $script:alive.Add(501)\n"
+            "    $null = $script:alive.Add(500)\n"
+            "    $null = $script:alive.Add(502)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 1\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertNotIn("CAUGHT", out, out)
+        self.assertIn("TIMEOUT=True", out, "таймаут не сработал, снятие не проверено: " + out)
+        calls = _calls(out)
+        self.assertIn("KILL 501", calls, "живой CLI переиспользованного PID не снят: " + str(calls))
+        self.assertNotIn("KILL 500", calls, "снят чужой процесс под переиспользованным PID: " + str(calls))
+        self.assertNotIn("KILL 502", calls, "снят потомок чужого процесса: " + str(calls))
+        self.assertIn("ALIVE=[500,502]", out, "чужой процесс или его потомок тронуты: " + out)
+
+    def test_the_normal_completion_path_stops_the_live_child_of_the_recycled_pid(self) -> None:
+        # Путь обычного завершения задания: потомки сохранённого корня проверяются
+        # с -AllowEmpty, наш живой CLI снимается, и прогон отказывает, потому что
+        # код возврата задания не доказывает, что CLI закончил.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $env:PERPL_SCENE = 'reused-pid-finish'\n"
+            "    $null = $script:alive.Add(501)\n"
+            "    $null = $script:alive.Add(500)\n"
+            "    $null = $script:alive.Add(502)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 60\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertIn("CAUGHT vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: 501)",
+                      out, "живой потомок после обычного завершения не дал отказа: " + out)
+        calls = _calls(out)
+        self.assertIn("KILL 501", calls, "живой CLI переиспользованного PID не снят: " + str(calls))
+        self.assertNotIn("KILL 500", calls, "снят чужой процесс под переиспользованным PID: " + str(calls))
+        self.assertNotIn("KILL 502", calls, "снят потомок чужого процесса: " + str(calls))
+        self.assertIn("ALIVE=[500,502]", out, "чужой процесс или его потомок тронуты: " + out)
+
+
+class VaultCliImagePathFallbackTests(unittest.TestCase):
+    """Вариант C аудитора в Ж14 (D114): запасной поиск по точному пути образа CLI.
+
+    PID корня сохраняется не всегда: он ищется не дольше 2 секунд и только пока
+    задание Running или Queued. Если номер не пойман, а cmd.exe умер отдельно от
+    CLI, ни по PID, ни по метке дерево не собрать — метка есть только у cmd.exe.
+    Тогда включается запасной поиск по точному равенству пути образа CLI, который
+    передают вызывающие. По имени образа убивать нельзя: рядом работают службы
+    хранилища с тем же именем, поэтому чужой путь, копия CLI в профиле службы и
+    cmd.exe чужого задания не трогаются. Пустое дерево после запасного поиска
+    остаётся нормой обычного завершения и отказом на пути таймаута.
+    """
+
+    CLI = "C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0"
+
+    def test_a_live_cli_found_by_the_exact_image_path_is_stopped(self) -> None:
+        # PID не пойман: в снимке только CLI, метки прогона нет ни у кого.
+        body = VaultCliTreeStopTests.SCENE + (
+            "Reset-Scene -aliveNow @(300) -procs @(\n"
+            "[pscustomobject]@{ ProcessId = 300; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:00:00';"
+            " CommandLine = 'agentsecrets.exe --key secret'; ExecutablePath = 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagJ' -CliImagePath 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0'\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "живой CLI по точному пути образа не снят: " + out)
+        self.assertIn("TREE=300", out, "дерево собрано не по пути образа: " + out)
+        self.assertIn("KILL=[KILL 300]", out, "снят не тот процесс: " + out)
+        self.assertIn("ALIVE=[]", out, "живой CLI остался жив: " + out)
+
+    def test_services_and_other_paths_are_not_touched_by_the_image_search(self) -> None:
+        # Службы стека, копия CLI в профиле службы и cmd.exe чужого задания лежат
+        # рядом и должны остаться живы: запасной поиск берёт только точный путь.
+        body = VaultCliTreeStopTests.SCENE + (
+            "Reset-Scene -aliveNow @(300,401,402,403,404,405,406,407,408) -procs @(\n"
+            "[pscustomobject]@{ ProcessId = 300; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:00:00';"
+            " CommandLine = 'agentsecrets.exe --key secret'; ExecutablePath = 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0' },\n"
+            "[pscustomobject]@{ ProcessId = 401; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'uvicorn agentsecrets_server'; ExecutablePath = 'C:\\Perpl_onprem\\releases\\as-venv\\Scripts\\uvicorn.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 402; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'keychain-auth.exe'; ExecutablePath = 'C:\\Perpl_onprem\\bin\\keychain-auth.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 403; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'opaque-sidecar.exe'; ExecutablePath = 'C:\\Perpl_onprem\\bin\\opaque-sidecar.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 404; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'node server.js'; ExecutablePath = 'C:\\Perpl_onprem\\releases\\node\\node-v22.24.0-win-x64\\node.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 405; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'pg_ctl.exe runservice'; ExecutablePath = 'C:\\Perpl_onprem\\releases\\pgsql\\bin\\pg_ctl.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 406; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'ngrok.exe service run'; ExecutablePath = 'C:\\Perpl_onprem\\releases\\ngrok\\ngrok.exe' },\n"
+            "[pscustomobject]@{ ProcessId = 407; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'agentsecrets.exe status'; ExecutablePath = 'C:\\Users\\pplx_svc\\.agentsecrets\\bin\\agentsecrets.exe_3.4.0' },\n"
+            "[pscustomobject]@{ ProcessId = 408; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T09:00:00';"
+            " CommandLine = 'cmd.exe /c node cli.js > perpl-vault-other\\cli.out'; ExecutablePath = 'C:\\Windows\\System32\\cmd.exe' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagK' -CliImagePath 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0'\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "снятие отказало при живом CLI по точному пути: " + out)
+        self.assertIn("TREE=300", out, "в дерево взяты чужие пути: " + out)
+        self.assertIn("KILL=[KILL 300]", out, "снят процесс с чужим путём образа: " + out)
+        self.assertIn("ALIVE=[401,402,403,404,405,406,407,408]", out, "службы или чужой путь тронуты: " + out)
+
+    def test_no_cli_behind_the_image_path_keeps_the_empty_tree_contract(self) -> None:
+        # PID не пойман и CLI нет: пустое дерево — отказ на пути таймаута и норма
+        # на пути обычного завершения.
+        body = VaultCliTreeStopTests.SCENE + (
+            "Reset-Scene -aliveNow @() -procs @()\n"
+            "try { $null = Stop-PerplVaultCliProcessTree -Tag 'tagL' -CliImagePath 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0'"
+            "; Write-Output 'T-NO-THROW' }\n"
+            "catch { Write-Output ('T-CAUGHT ' + $_.Exception.Message) }\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagL' -CliImagePath 'C:\\Perpl_onprem\\bin\\agentsecrets.exe_3.4.0' -AllowEmpty\n"
+            "  Write-Output ('A-TREE=[' + (@($tree) -join ',') + ']')\n"
+            "  Write-Output 'A-NO-THROW'\n"
+            "} catch { Write-Output ('A-CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        out = _run(body)
+        self.assertIn("T-CAUGHT vault cli: the process of the one-time task was not found, so its stop is not confirmed",
+                      out, "пустое дерево на пути таймаута не дало отказа: " + out)
+        self.assertIn("A-TREE=[]", out, "пустое дерево на пути -AllowEmpty взяло лишнее: " + out)
+        self.assertIn("A-NO-THROW", out, "пустое дерево на пути -AllowEmpty отказало: " + out)
+
+    def test_the_timeout_path_stops_the_cli_found_by_the_exact_image_path(self) -> None:
+        # Настоящая Invoke-PerplVaultCli: PID корня не пойман (снимок после старта
+        # пуст), живой CLI виден только по точному пути образа.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $env:PERPL_SCENE = 'image-only'\n"
+            "    $env:PERPL_CLI_PATH = '" + str(tmp / "cli.js") + "'\n"
+            "    $null = $script:alive.Add(600)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 1\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertNotIn("CAUGHT", out, out)
+        self.assertIn("TIMEOUT=True", out, "таймаут не сработал, снятие не проверено: " + out)
+        calls = _calls(out)
+        self.assertIn("KILL 600", calls, "живой CLI по точному пути образа не снят: " + str(calls))
+        self.assertIn("ALIVE=[]", out, "живой CLI остался жив после снятия: " + out)
+
+    def test_the_normal_completion_path_stops_the_cli_found_by_the_exact_image_path(self) -> None:
+        # Тот же запасной поиск на пути обычного завершения задания: наш живой CLI
+        # снимается, и прогон отказывает, потому что код возврата задания не
+        # доказывает, что CLI закончил.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $env:PERPL_SCENE = 'image-only-finish'\n"
+            "    $env:PERPL_CLI_PATH = '" + str(tmp / "cli.js") + "'\n"
+            "    $null = $script:alive.Add(600)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 60\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertIn("CAUGHT vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: 600)",
+                      out, "живой CLI после обычного завершения не дал отказа: " + out)
+        calls = _calls(out)
+        self.assertIn("KILL 600", calls, "живой CLI по точному пути образа не снят: " + str(calls))
+        self.assertIn("ALIVE=[]", out, "живой CLI остался жив после снятия: " + out)
 
 
 if __name__ == "__main__":
