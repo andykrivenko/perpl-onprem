@@ -7117,3 +7117,171 @@ Write-Host ('JOURNAL2=' + ($global:Journal -join ','))
                       "установщик не спрашивает итог отката")
         self.assertIn("Откат неполный", t,
                       "неполный откат не доходит до оператора и остаётся только в журнале")
+
+
+class TestVaultCliTaskCommandLineLive(unittest.TestCase):
+    """D101: командная строка задания CLI исполняется настоящим cmd.exe.
+
+    Обёртки run.cmd больше нет: профиль, рабочий каталог и перенаправление стоят
+    в аргументе задания, звенья соединены &&. Здесь эта строка отдаётся
+    cmd.exe тем же способом, каким её получает задание (ProcessStartInfo.Arguments),
+    и проверяется живой результат: профиль и каталог доходят до программы, все
+    десять значений посева видны программе целиком, код возврата CLI не теряется,
+    а сбой cd не запускает CLI с чужим профилем.
+    """
+
+    STUB = (
+        "@echo off\r\n"
+        "echo PROFILE=%USERPROFILE%\r\n"
+        "echo HOME=%HOME%\r\n"
+        "echo APPDATA=%APPDATA%\r\n"
+        "echo LOCALAPPDATA=%LOCALAPPDATA%\r\n"
+        "echo CWD=%CD%\r\n"
+        "echo ALL=%*\r\n"
+        "echo ERRLINE 1>&2\r\n"
+        "echo ran > \"%~dp0ran.txt\"\r\n"
+        "exit /b {code}\r\n"
+    )
+
+    def _pwsh_or_skip(self) -> str:
+        if os.name != "nt":
+            self.skipTest("проверка идёт только на Windows: нужен настоящий cmd.exe")
+        pwsh = _pwsh()
+        if pwsh is None:
+            self.skipTest("pwsh недоступен: живая проверка командной строки задания не идёт")
+        return pwsh
+
+    def _dirs(self, prefix: str) -> tuple[Path, Path, Path]:
+        import tempfile
+
+        base = Path(tempfile.mkdtemp(prefix=prefix))
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        work = base / "perpl vault work"
+        profile = base / "perpl vault profile"
+        work.mkdir()
+        profile.mkdir()
+        return base, work, profile
+
+    def _run_argument(self, stub: Path, args: tuple[str, ...], work: Path, profile: Path) -> tuple[str, str, str, bool]:
+        """Собирает строку задания сборщиком и отдаёт её cmd.exe как задание."""
+        import subprocess
+
+        pwsh = self._pwsh_or_skip()
+        out_file = work / "cli.out"
+        err_file = work / "cli.err"
+        if out_file.exists():
+            out_file.unlink()
+        if err_file.exists():
+            err_file.unlink()
+        quoted = ",".join("'" + a + "'" for a in args)
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "Import-Module '" + str(COMMON) + "' -Force\n"
+            "$arg = New-PerplVaultCliTaskArgument -CliPath '" + str(stub) + "' -Arguments @(" + quoted + ") "
+            "-WorkingDirectory '" + str(work) + "' -Profile '" + str(profile) + "' "
+            "-StdOutPath '" + str(out_file) + "' -StdErrPath '" + str(err_file) + "'\n"
+            "Write-Output ('ARG=' + $arg)\n"
+            "$psi = New-Object System.Diagnostics.ProcessStartInfo\n"
+            "$psi.FileName = (Join-Path $env:SystemRoot 'System32\\cmd.exe')\n"
+            "$psi.Arguments = $arg\n"
+            "$psi.UseShellExecute = $false\n"
+            "$psi.RedirectStandardOutput = $true\n"
+            "$psi.RedirectStandardError = $true\n"
+            "$p = [System.Diagnostics.Process]::Start($psi)\n"
+            "$p.WaitForExit(120000) | Out-Null\n"
+            "Write-Output ('CODE=' + $p.ExitCode)\n"
+            "$outText = ''\n"
+            "if ([System.IO.File]::Exists('" + str(out_file) + "')) { $outText = [System.IO.File]::ReadAllText('" + str(out_file) + "') }\n"
+            "Write-Output ('OUT=' + $outText)\n"
+            "$errText = ''\n"
+            "if ([System.IO.File]::Exists('" + str(err_file) + "')) { $errText = [System.IO.File]::ReadAllText('" + str(err_file) + "') }\n"
+            "Write-Output ('ERR=' + $errText)\n"
+            "Write-Output ('RAN=' + [System.IO.File]::Exists('" + str(work / 'ran.txt') + "'))\n"
+        )
+        probe = work.parent / "probe.ps1"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("ARG=", out, out)
+        return out, str(out_file), str(err_file), "RAN=True" in out
+
+    def _stub(self, base: Path, code: int) -> Path:
+        stub = base / "stub.cmd"
+        stub.write_bytes(self.STUB.format(code=code).encode("ascii"))
+        return stub
+
+    def test_the_cli_receives_the_profile_the_directory_and_all_ten_values(self) -> None:
+        base, work, profile = self._dirs("perpl-vault-live-")
+        stub = self._stub(base, 0)
+        values = tuple("perpl_key_%02d=value-%02d" % (i, i) for i in range(1, 11))
+        out, _, _, ran = self._run_argument(stub, ("secrets", "set") + values, work, profile)
+        self.assertIn("CODE=0", out, out)
+        self.assertTrue(ran, "программа не запустилась: " + out)
+        self.assertIn("PROFILE=" + str(profile), out, out)
+        self.assertIn("HOME=" + str(profile), out, out)
+        self.assertIn("APPDATA=" + str(profile) + "\\AppData\\Roaming", out, out)
+        self.assertIn("LOCALAPPDATA=" + str(profile) + "\\AppData\\Local", out, out)
+        self.assertIn("CWD=" + str(work), out, out)
+        for value in values:
+            self.assertIn(value, out, "значение не дошло до программы целиком: " + out)
+        self.assertIn("ERRLINE", out, "stderr программы не попал в свой файл: " + out)
+
+    def test_a_non_zero_cli_code_is_the_result_of_the_task(self) -> None:
+        base, work, profile = self._dirs("perpl-vault-live-code-")
+        stub = self._stub(base, 7)
+        out, _, _, ran = self._run_argument(stub, ("status",), work, profile)
+        self.assertTrue(ran, "программа не запустилась: " + out)
+        self.assertIn("CODE=7", out, "код возврата CLI не дошёл до результата задания: " + out)
+
+    def test_a_missing_working_directory_does_not_run_the_cli(self) -> None:
+        base, work, profile = self._dirs("perpl-vault-live-nodir-")
+        stub = self._stub(base, 0)
+        missing = work.parent / "perpl vault absent"
+        out, _, _, ran = self._run_argument(stub, ("status",), missing, profile)
+        self.assertFalse(ran, "CLI запустился без рабочего каталога, то есть с чужим профилем: " + out)
+        self.assertNotIn("CODE=0", out, out)
+        self.assertNotIn("PROFILE=", out, out)
+
+    def test_the_timeout_kills_its_own_tree_and_leaves_a_foreign_same_image_process(self) -> None:
+        # Рядом живут службы хранилища с тем же именем образа, поэтому дерево
+        # снимается по метке прогона и по PID, а не по имени образа.
+        import subprocess
+        import tempfile
+
+        pwsh = self._pwsh_or_skip()
+        base = Path(tempfile.mkdtemp(prefix="perpl-vault-tree-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "Import-Module '" + str(COMMON) + "' -Force\n"
+            "$tag = [guid]::NewGuid().ToString('N')\n"
+            "$dir = Join-Path '" + str(base) + "' ('perpl-vault-' + $tag)\n"
+            "New-Item -ItemType Directory -Path $dir -Force | Out-Null\n"
+            "$ownOut = Join-Path $dir 'out.txt'\n"
+            "$own = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\cmd.exe') "
+            "-ArgumentList ('/c ping -n 60 127.0.0.1 > \"' + $ownOut + '\"') -PassThru\n"
+            "$foreign = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\cmd.exe') "
+            "-ArgumentList '/c ping -n 60 127.0.0.1 > nul' -PassThru\n"
+            "Start-Sleep -Seconds 3\n"
+            "$tree = Stop-PerplVaultCliProcessTree -Tag $tag\n"
+            "Start-Sleep -Seconds 1\n"
+            "Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "Write-Output ('OWN_ALIVE=' + [bool](Get-Process -Id $own.Id -ErrorAction SilentlyContinue))\n"
+            "Write-Output ('FOREIGN_ALIVE=' + [bool](Get-Process -Id $foreign.Id -ErrorAction SilentlyContinue))\n"
+            "try { Stop-Process -Id $foreign.Id -Force -ErrorAction SilentlyContinue } catch { }\n"
+        )
+        probe = base / "tree.ps1"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("OWN_ALIVE=False", out, "процесс своего задания остался жив: " + out)
+        self.assertIn("FOREIGN_ALIVE=True", out,
+                      "посторонний процесс с тем же именем образа убит вместе с CLI: " + out)
+        tree = [line for line in out.splitlines() if line.startswith("TREE=")]
+        self.assertTrue(tree and tree[0] != "TREE=", "дерево своего задания не найдено: " + out)

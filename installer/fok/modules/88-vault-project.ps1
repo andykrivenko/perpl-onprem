@@ -98,6 +98,9 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
     #    states, so its text decides; the exit code does not, because the CLI
     #    finishes successfully in both states.
     $status = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('status') -WorkingDirectory $working -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account) -Password $secure -TimeoutSec 120
+    # A status that did not finish is a defect, not a missing login (D101): its
+    # empty output would otherwise read as an unknown session state and defer.
+    if ($status.timeout) { throw 'vault project: agentsecrets status did not finish within the limit' }
     $sessionText = ([string]$status.stdout + "`n" + [string]$status.stderr)
     $session = Get-PerplVaultSessionState -StatusText $sessionText
     $result.session = $session
@@ -134,6 +137,7 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
     #    refuse, and the owner may have made the project by hand before the
     #    signup was repeated, so the list decides which command runs.
     $list = Invoke-PerplVaultCli -Root $root -CliPath $cli -Arguments @('project', 'list') -WorkingDirectory $working -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account) -Password $secure -TimeoutSec 120
+    if ($list.timeout) { throw 'vault project: agentsecrets project list did not finish within the limit' }
     $listText = ([string]$list.stdout + "`n" + [string]$list.stderr)
     $present = [bool]($listText -match ('(?m)(^|\s|>)' + [regex]::Escape($projectName) + '(\s|$|<)'))
     $verb = 'create'
