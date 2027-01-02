@@ -60,8 +60,11 @@ $nssmExe = Join-Path $Root 'releases\nssm\nssm.exe'
 
 # Журнал читаем ДО удаления каталогов: state\install входит в список шага 2,
 # а решение об учётках (шаг 3) зависит от зелёного шага accounts в журнале.
+# Читаем целиком: выход по break из перечисления ReadLines в Windows PowerShell 5.1
+# оставляет файл открытым, и удаление state\install падает на занятом файле (D84).
 $accountsOk = $false
-foreach ($line in [System.IO.File]::ReadLines($journal)) {
+$journalLines = [System.IO.File]::ReadAllLines($journal)
+foreach ($line in $journalLines) {
     if ($line -match '"step":"accounts"' -and $line -match '"event":"ok"') { $accountsOk = $true; break }
 }
 

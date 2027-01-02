@@ -185,7 +185,10 @@ function Get-PerplRecordedEngineModelWithoutKey {
     # Движок поднят без ключа модели по журналу: шаг движка при возобновлении
     # пропускается, и итоговое сообщение иначе молчало бы об этом (D64).
     if (-not $script:JournalPath -or -not (Test-Path $script:JournalPath)) { return $false }
-    foreach ($line in [System.IO.File]::ReadLines($script:JournalPath)) {
+    # Журнал читаем целиком: выход по return из перечисления ReadLines в Windows
+    # PowerShell 5.1 оставляет файл открытым до сборки мусора (D84).
+    $lines = [System.IO.File]::ReadAllLines($script:JournalPath)
+    foreach ($line in $lines) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try {
             $o = $line | ConvertFrom-Json

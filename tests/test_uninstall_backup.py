@@ -7,6 +7,7 @@ state\\pgsql-data без резервной копии. Здесь провер�
 """
 
 import pathlib
+import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 UNINSTALL = ROOT / "installer" / "fok" / "uninstall-fok.ps1"
@@ -308,3 +309,43 @@ def test_unknown_sid_is_a_warning_not_a_silent_green():
     """Неизвестный SID не даёт молчаливой зелени: проверка ProfileList названа несделанной."""
     t = text()
     assert "SID неизвестен, запись ProfileList не проверена" in t
+
+
+def _readlines_loops(source: str) -> list:
+    """Тела циклов foreach по [System.IO.File]::ReadLines.
+
+    Ранний выход из такого цикла в Windows PowerShell 5.1 не освобождает файл:
+    перечислитель строк не закрывается, и файл остаётся занятым до сборки мусора.
+    """
+    bodies = []
+    for match in re.finditer(r"foreach\s*\([^)]*ReadLines\(", source):
+        start = source.index("{", match.end())
+        depth = 0
+        for index in range(start, len(source)):
+            if source[index] == "{":
+                depth += 1
+            elif source[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    bodies.append(source[start:index + 1])
+                    break
+    return bodies
+
+
+def test_journal_read_does_not_hold_the_file_open():
+    """Журнал установки читается целиком: ранний выход держал state\\install занятым.
+
+    Снятие на FOK падало на удалении state\\install с сообщением «файл используется
+    другим процессом» и возвращало 2: цикл по ReadLines выходил по break, а в
+    Windows PowerShell 5.1 такой выход не закрывает перечислитель строк.
+    """
+    sources = {
+        "uninstall-fok.ps1": text(),
+        "common.psm1": COMMON.read_text(encoding="utf-8-sig"),
+    }
+    for name, source in sources.items():
+        for body in _readlines_loops(source):
+            assert not re.search(r"\b(break|return)\b", body), (
+                name + ": ранний выход из цикла по ReadLines оставляет файл открытым")
+    assert "[System.IO.File]::ReadAllLines($journal)" in sources["uninstall-fok.ps1"], (
+        "журнал снятия читается целиком до разбора")
