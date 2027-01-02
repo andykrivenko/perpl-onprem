@@ -172,13 +172,17 @@ try {
     Say ('launch via cmd.exe: ' + $inner)
     Push-Location -LiteralPath $work
     try {
-        $LASTEXITCODE = $null
+        # $global: is required here (D98): cmd.exe writes the exit code into the
+        # global variable, while a local $LASTEXITCODE in this scope shadows it.
+        # Launched with & from a console, a successful login read as empty and was
+        # falsely reported as not started (INIT FAIL init-not-launched, code 98).
+        $global:LASTEXITCODE = $null
         & cmd.exe /c $inner
-        if ($null -eq $LASTEXITCODE) {
+        if ($null -eq $global:LASTEXITCODE) {
             Say 'init did not start: no exit code returned, the CLI process was not launched'
             $rc = 98
         } else {
-            $rc = [int]$LASTEXITCODE
+            $rc = [int]$global:LASTEXITCODE
         }
     } finally {
         Pop-Location

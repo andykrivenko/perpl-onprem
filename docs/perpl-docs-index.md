@@ -1,6 +1,6 @@
 # Оглавление документов стека Perpl_onprem на laptop_2
 
-Версия оглавления: 2.12.296. Дата обновления: 2027-01-02 (Москва, снимок 2027-01-02T10:23:00Z UTC).
+Версия оглавления: 2.12.297. Дата обновления: 2027-01-02 (Москва, снимок 2027-01-02T10:46:47Z UTC).
 
 Этот файл — источник регистрации документов стека. Машиночитаемая копия лежит рядом в perpl-docs-registry.json, история изменений в perpl-docs-changelog.md. Выписка в переписке документом не считается: расхождение выписки с каталогом — дефект выписки, а не повод править каталог.
 
@@ -22,7 +22,7 @@
 | perpl-pasport-reliza | Паспорт релиза Perpl_onprem: версии и отпечатки поставляемых артефактов, release_id null до первого тега | 3.3.0 | 2027-01-01 | 17842 | 63092D2DD448C08B |
 | perpl-pasport-reliza-schema | Схема паспорта релиза Perpl_onprem: поля версий, размеров и отпечатков поставляемых артефактов | 1.1.0 | 2026-12-29 | 6911 | 3FE82FC793A29A9D |
 | perpl-profil-uzla-schema | Схема профиля узла Perpl_onprem: роли, учётные записи и SID, службы, пути, порты, кратность процессов, имена секретов | 1.1.0 | 2026-12-29 | 9724 | B3B3AD0EC8A1E4AA |
-| perpl-as-init-service-profile | Perpl_onprem - AgentSecrets init command for the service profile of the node. | 1.0.0 | 2027-01-02 | 9105 | F055945701C20468 |
+| perpl-as-init-service-profile | Perpl_onprem - AgentSecrets init command for the service profile of the node. | 1.0.1 | 2027-01-02 | 9453 | 59447380F4058FC1 |
 | perpl-as-login-service-profile | Perpl_onprem - one-shot interactive AgentSecrets login into the service profile. | 1.0.0 | 2026-12-23 | 5368 | 403357CE291189E6 |
 | perpl-as-restore-login | Perpl_onprem - restore the AgentSecrets vault session for the engine process. | 3.0.0 | 2026-12-28 | 12447 | E7B137E3F8A7A2A7 |
 | perpl-as-restore-system | Perpl_onprem - fallback: run the vault login in the SYSTEM context through PsExec. | 1.0.0 | 2026-12-23 | 8034 | 99B774A424D81C73 |
@@ -37,7 +37,7 @@
 | perpl-etap8-ustanovshchik-fok | Этап 8: установщик стека Perpl_onprem для площадки FOK | 1.3.30 | 2027-01-01 | 76372 | 25479FAA1F834772 |
 | perpl-fok-runbook | FOK: регламент запуска установки (оператор) | 1.1.11 | 2026-12-30 | 31852 | C5870562A47F74FC |
 | perpl-fok-ustanovka-deystviya | Установка Perpl_onprem на FOK: полный перечень действий по коду установщика | 1.5.9 | 2027-01-01 | 71582 | F64DC109A4BF3831 |
-| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.82 | 2027-01-02 | 255918 | 1B23AB70B087966B |
+| perpl-karta-rabot | Карта работ стека Perpl_onprem на laptop_2 | 1.6.83 | 2027-01-02 | 259856 | C71845646F962A14 |
 | perpl-katalog-gruppa3-osnovaniya | Основание по группе 3: пятнадцать модулей под решение архитектора | 1.0.0 | 2026-12-22 | 10793 | 1F3092DE1C85C15D |
 | perpl-katalog-raskladka | Раскладка описи каталога Perpl_onprem: группы «оставить» и «удалить» | 1.1.2 | 2026-12-29 | 25319 | 53A19B8141FC862F |
 | perpl-langgraph-rol-v-steke | LangGraph в стеке ИИ-трансформации: свойства и роль | 1.0.0 | 2026-12-22 | 15598 | DDE4CB26DE93D9D4 |

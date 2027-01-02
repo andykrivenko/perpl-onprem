@@ -84,14 +84,14 @@ Invoke-PerplStep -Name 'vault-project' -NoRollback -Body {
     #    no secret file in this home; the writes the CLI attempts here are best
     #    effort in its own sources, and a refused update cache or telemetry does not
     #    fail a command (design finding of D96, checked against the CLI sources).
-    $home = Set-PerplVaultHomeAccess -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account)
+    $vaultHome = Set-PerplVaultHomeAccess -Profile ([string]$ctx.vault_profile) -Account ([string]$ctx.flow_account)
     $result.vault_home = @{
-        state = [string]$home.state
-        path = [string]$home.path
-        sid = [string]$home.sid
-        acl = [string]$home.acl
-        rights = [string]$home.rights
-        inheritance = [string]$home.inheritance
+        state = [string]$vaultHome.state
+        path = [string]$vaultHome.path
+        sid = [string]$vaultHome.sid
+        acl = [string]$vaultHome.acl
+        rights = [string]$vaultHome.rights
+        inheritance = [string]$vaultHome.inheritance
     }
 
     # 5) Session before anything else. status needs no session and prints both
