@@ -322,8 +322,11 @@ function Hide-PerplSecretValues {
     # the middle of a line, and a secret of letters only shorter than twelve
     # characters at the end of a line, stay open; real leaked values almost
     # always carry digits or signs, and the shapes with a name and punctuation
-    # mask any alphabet as before.
-    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\s+)((?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{12,}(?=[ \t]*(?:\r?\n|$)))", '${1}<masked>')
+    # mask any alphabet as before. A dot counts as a sign only inside a value:
+    # at the end of a value it is the punctuation of the sentence, and counting
+    # it as a sign masked the prose "could not load key material." and "login
+    # refused: password required." at the end of a line (auditor finding, D89).
+    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\s+)((?=(?:[A-Za-z0-9._~+/=-]*[0-9_~+/=-])|(?:[A-Za-z0-9._~+/=-]*\.[A-Za-z0-9_~+/=-]))[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{12,}(?=[ \t]*(?:\r?\n|$)))", '${1}<masked>')
     return $result
 }
 
@@ -353,8 +356,11 @@ function Get-PerplReadinessLogTail {
             continue
         }
         $tail = @(Get-Content -LiteralPath $path -Tail $Lines -ErrorAction SilentlyContinue)
-        $text = (@($tail) | ForEach-Object { [string]$_ }) -join ' | '
-        $text = Hide-PerplSecretValues -Text $text -Values $SecretValues
+        # Each line is masked before the lines are joined: the space form counts a
+        # word of letters only as a token when it ends the line, and the join put
+        # every line but the last one in the middle of a line, so a token at the
+        # end of an earlier line stayed open (auditor finding, D89).
+        $text = (@(@($tail) | ForEach-Object { Hide-PerplSecretValues -Text ([string]$_) -Values $SecretValues }) -join ' | ')
         if ([string]::IsNullOrWhiteSpace($text)) { $text = 'empty' }
         $parts += ($stream + ' log ' + $path + ': ' + $text)
     }

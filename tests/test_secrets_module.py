@@ -1277,6 +1277,61 @@ def test_the_prose_of_a_refusal_survives_the_space_form_mask():
     assert text.count("<masked>") == 1, "замаскировано лишнее: " + text
 
 
+def test_the_log_tail_is_masked_before_the_lines_are_joined():
+    # Хвост журнала склеивался в одну строку и только потом маскировался, поэтому
+    # условие «слово из одних букв в конце строки» видело конец строки только у
+    # последней строки хвоста: значение в конце любой другой строки оставалось
+    # открытым (находка аудитора, D89). Маскировка идёт построчно до склейки.
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    log_out = os.path.join(d, "nssm-secrets-api.out.log")
+    log_err = os.path.join(d, "nssm-secrets-api.err.log")
+    with open(log_out, "w", encoding="utf-8", newline="\n") as f:
+        f.write("vault started\n")
+        f.write("token barespaceeight\n")
+        f.write("then the port stayed closed\n")
+    script = ("$serviceLogs = @{ 'AgentSecretsApi' = @{ stdout = " + _ps_string(log_out)
+              + "; stderr = " + _ps_string(log_err) + " } }\n"
+              + _func_block("Hide-PerplSecretValues") + "\n"
+              + _func_block("Get-PerplReadinessLogTail") + "\n"
+              + "$out = Get-PerplReadinessLogTail -ServiceName 'AgentSecretsApi' -Logs $serviceLogs -Lines 20 -SecretValues @()\n"
+              + "Write-Output ('TAIL=' + $out)\n")
+    out = _run_ps(script)
+    tails = [ln[len("TAIL="):] for ln in out.splitlines() if ln.startswith("TAIL=")]
+    assert len(tails) == 1, "хвост журнала не собран: " + out[-800:]
+    tail = tails[0]
+    assert "barespaceeight" not in tail, \
+        "значение в конце не последней строки осталось открытым: " + tail
+    assert "token <masked>" in tail, "маскировка не отмечена в хвосте: " + tail
+    assert "then the port stayed closed" in tail, "соседняя строка журнала потеряна: " + tail
+    assert "vault started" in tail, "первая строка журнала потеряна: " + tail
+
+
+def test_the_sentence_dot_of_the_refusal_prose_is_not_a_secret_sign():
+    # Точка входила в набор знаков значения, поэтому проза с точкой в конце
+    # строки маскировалась: «could not load key material.» становилось «could not
+    # load key <masked>», терялись и «login refused: password required.» (находка
+    # аудитора, D89). Точка внутри значения остаётся знаком и маскируется как
+    # раньше, иначе открытым стало бы значение вида ab.cdefgh.
+    text_lines = [
+        "could not load key material.",
+        "login refused: password required.",
+        "key ab.cdefgh",
+    ]
+    script = (_func_block("Hide-PerplSecretValues") + "\n"
+              + "$text = @'\n" + "\n".join(text_lines) + "\n'@\n"
+              + "$masked = Hide-PerplSecretValues -Text $text\n"
+              + "'MASKED=' + ($masked -replace [char]10, ' | ')\n")
+    out = _run_ps(script)
+    masked = [ln[len("MASKED="):] for ln in out.splitlines() if ln.startswith("MASKED=")]
+    assert len(masked) == 1, "маскировка не отработала: " + out[-800:]
+    text = masked[0]
+    for kept in text_lines[:2]:
+        assert kept in text, "маскировка съела прозу отказа " + kept + ": " + text
+    assert "ab.cdefgh" not in text, "точка внутри значения перестала считаться знаком: " + text
+    assert text.count("<masked>") == 1, "замаскировано не то: " + text
+
+
 def test_the_backup_directory_is_created_with_a_cut_access_list():
     # perpl-db-backup кладёт ключ шифрования рядом с дампом (D74), а папку
     # создаёт сама на первом прогоне — под корнем она наследует широкую
