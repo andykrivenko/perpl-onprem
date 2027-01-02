@@ -1121,5 +1121,151 @@ class VaultCliTreeStopTests(unittest.TestCase):
         self.assertNotIn("CAUGHT", out, out)
         self.assertIn("KILL=[KILL 100]", out, "завершённый PID снова отправлен в taskkill: " + out)
 
+def _vault_cli_windows_stage(tmp: Path) -> str:
+    """Сцена исполнения настоящего Invoke-PerplVaultCli: подменены только вызовы Windows.
+
+    Живого Windows на Linux нет, поэтому планировщик, снимок процессов, проверка
+    живых и taskkill подменены функциями того же модуля, а сама функция
+    вызывается настоящая. Метка прогона заранее неизвестна: она снимается с
+    имени задания при регистрации, иначе подменённый снимок процессов не смог бы
+    её нести и поиск дерева по метке ничего бы не находил.
+    """
+    return (
+        "$mod = @(Get-Module | Where-Object { $_.Path -eq '" + str(COMMON) + "' })[0]\n"
+        "$env:SystemRoot = '" + str(tmp / "fake") + "'\n"
+        "& $mod {\n"
+        "    $script:log = New-Object System.Collections.ArrayList\n"
+        "    $script:tag = ''\n"
+        "    $script:scans = 0\n"
+        "    $script:alive = New-Object System.Collections.ArrayList\n"
+        "    function script:Note([string]$s) { $null = $script:log.Add($s) }\n"
+        "    function script:Invoke-PerplProcess { param($FilePath, $Arguments, $WorkingDirectory, $TimeoutSec) Note 'ACL'; return @{ code = 0 } }\n"
+        "    function script:New-ScheduledTaskSettingsSet { param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $ExecutionTimeLimit) return [pscustomobject]@{} }\n"
+        "    function script:New-ScheduledTaskAction { param($Execute, $Argument) return [pscustomobject]@{ Execute = $Execute } }\n"
+        "    function script:Register-ScheduledTask { param($TaskName, $Action, $Settings, $User, $Password, [switch]$Force)\n"
+        "        $script:tag = ($TaskName -replace '^perpl-vault-cli-', ''); Note 'REGISTER' }\n"
+        "    function script:Start-ScheduledTask { param($TaskName) Note 'START' }\n"
+        "    function script:Stop-ScheduledTask { [CmdletBinding()] param($TaskName) Note 'STOP-TASK' }\n"
+        "    function script:Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess = $true)] param($TaskName) Note 'UNREGISTER' }\n"
+        "    function script:Get-ScheduledTask { [CmdletBinding()] param($TaskName) return [pscustomobject]@{ State = 'Running' } }\n"
+        "    function script:Get-ScheduledTaskInfo { [CmdletBinding()] param($TaskName)\n"
+        "        Note 'POLL'; return [pscustomobject]@{ LastRunTime = $null; LastTaskResult = 0 } }\n"
+        "    function script:Get-CimInstance { [CmdletBinding()] param($ClassName)\n"
+        "        $script:scans++\n"
+        "        Note ('SCAN ' + $script:scans)\n"
+        "        if (-not $script:tag) { return @() }\n"
+        "        $root = [pscustomobject]@{ ProcessId = 500; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:00:00';"
+        " CommandLine = ('cmd.exe /c node cli.js > perpl-vault-' + $script:tag + '\\cli.out') }\n"
+        "        $child = [pscustomobject]@{ ProcessId = 501; ParentProcessId = 500; CreationDate = [datetime]'2027-01-02T10:00:01';"
+        " CommandLine = 'node cli.js --key secret' }\n"
+        "        if ($env:PERPL_SCENE -eq 'root-dies' -and $script:scans -gt 1) { return @($child) }\n"
+        "        return @($root, $child)\n"
+        "    }\n"
+        "    function script:Get-Process { [CmdletBinding()] param([int]$Id)\n"
+        "        if ($script:alive -contains $Id) { return [pscustomobject]@{ Id = $Id } } return $null }\n"
+        "    function script:taskkill.exe { param([Parameter(ValueFromRemainingArguments = $true)]$rest)\n"
+        "        $i = [array]::IndexOf($rest, '/PID'); $p = [int]$rest[$i + 1]\n"
+        "        Note ('KILL ' + $p)\n"
+        "        $null = $script:alive.Remove($p)\n"
+        "    }\n"
+    )
+
+
+def _calls(out: str) -> list[str]:
+    line = [ln for ln in out.splitlines() if ln.startswith("LOG=")][0]
+    return line[len("LOG="):].split(";")
+
+
+class VaultCliTimeoutOrderTests(unittest.TestCase):
+    """Ж5: дерево процессов снимается ДО остановки задания — порядок виден по вызовам.
+
+    Настоящая функция модуля исполняется на Linux: подменены только cmd-леты
+    Windows. При таймауте cmd.exe с CLI ещё живы, поэтому дерево привязывается по
+    метке прогона и запомненному PID корня. Если остановить задание первым,
+    останется живой CLI со значением ключа в аргументах и без метки, по которой
+    его можно найти: порядок вызовов и есть предмет проверки.
+    """
+
+    def test_the_tree_is_stopped_before_the_task_is_stopped(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $null = $script:alive.Add(500)\n"
+            "    $null = $script:alive.Add(501)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 1\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertNotIn("CAUGHT", out, out)
+        self.assertIn("TIMEOUT=True", out, "таймаут не сработал, порядок снятия не проверен: " + out)
+        self.assertIn("ALIVE=[]", out, "процессы своего задания остались живы после снятия: " + out)
+        calls = _calls(out)
+        self.assertIn("KILL 501", calls, "потомок CLI не снят по дереву задания: " + str(calls))
+        self.assertIn("STOP-TASK", calls, "задание не остановлено после снятия дерева: " + str(calls))
+        self.assertLess(
+            calls.index("KILL 501"), calls.index("STOP-TASK"),
+            "дерево снято после остановки задания, а не до неё: " + str(calls),
+        )
+        self.assertLess(
+            calls.index("KILL 500"), calls.index("STOP-TASK"),
+            "корень cmd.exe снят после остановки задания: " + str(calls),
+        )
+
+
+class VaultCliRootPidTests(unittest.TestCase):
+    """Ж6: PID корня запоминается со старта и потом используется.
+
+    cmd.exe умирает раньше таймаута: метки прогона в снимке процессов больше нет,
+    и найти живой CLI можно только по цепочке ParentProcessId от запомненного PID
+    корня. Проверяются две вещи сразу: снимок берётся сразу после старта задания
+    (до первого опроса планировщика), и снятие дерева этим PID пользуется.
+    """
+
+    def test_the_root_pid_is_taken_right_after_the_start_and_used_at_the_timeout(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "root").mkdir()
+        (tmp / "work").mkdir()
+        (tmp / "cli.js").write_text("", encoding="utf-8")
+        body = _vault_cli_windows_stage(tmp) + (
+            "    $env:PERPL_SCENE = 'root-dies'\n"
+            "    $null = $script:alive.Add(501)\n"
+            "    try {\n"
+            "        $out = Invoke-PerplVaultCli -Root '" + str(tmp / "root") + "' -CliPath '" + str(tmp / "cli.js") + "'"
+            " -Arguments @('status') -WorkingDirectory '" + str(tmp / "work") + "' -Profile '" + str(tmp / "prof") + "'"
+            " -Account 'probe' -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) -TimeoutSec 1\n"
+            "        Write-Output ('TIMEOUT=' + [string]$out.timeout)\n"
+            "    } catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+            "    Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "    Write-Output ('LOG=' + ($script:log -join ';'))\n"
+            "}\n"
+        )
+        out = _run(body)
+        self.assertNotIn("CAUGHT", out, out)
+        self.assertIn("TIMEOUT=True", out, "таймаут не сработал, снятие дерева не проверено: " + out)
+        calls = _calls(out)
+        self.assertLess(
+            calls.index("START"), calls.index("SCAN 1"),
+            "снимок процессов не взят после старта задания: " + str(calls),
+        )
+        self.assertLess(
+            calls.index("SCAN 1"), calls.index("POLL"),
+            "PID корня искали не сразу после старта, а позже: " + str(calls),
+        )
+        self.assertIn("KILL 501", calls, "живой CLI не найден по запомненному PID корня: " + str(calls))
+        self.assertNotIn("KILL 500", calls, "снят номер, под которым корня уже нет: " + str(calls))
+        self.assertIn("ALIVE=[]", out, "потомок CLI остался жив после снятия дерева: " + out)
+
+
 if __name__ == "__main__":
     unittest.main()

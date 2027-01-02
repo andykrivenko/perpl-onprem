@@ -218,6 +218,43 @@ def test_the_dumps_directory_is_kept_only_without_a_copy():
             prepare(rel, name)
 
 
+def test_a_directory_whose_copy_failed_is_kept_and_counted():
+    # Поведенческая проверка ветки $backupSkip исполнением самого цикла удаления:
+    # каталог, копия которого не получилась, остаётся на диске и попадает в
+    # проверку чистоты. Рядом живёт текстовая проверка порядка строк
+    # (test_source_is_not_deleted_when_the_copy_failed): она держит место сторожа
+    # в исходнике, но ничего не исполняет.
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    def prepare(rel, name):
+        path = os.path.join(d, *rel.split("/"))
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, name), "w", encoding="utf-8") as f:
+            f.write("x")
+    for rel, name in (("logs", "run.log"), ("catalog", "catalog.db"), ("state/backup", "keep.bin")):
+        prepare(rel, name)
+    loop = _braced_block(UNINSTALL, "$dirs = @(")
+    script = ("$Root = " + _ps_string(d) + "\n"
+              "$KeepState = $false\n"
+              "$dirsRemoved = @()\n"
+              "$backupSkip = @('logs')\n"
+              "$backupKept = $false\n"
+              "$dataCopyOk = $true\n"
+              + loop + "\n"
+              + "'LOGS=' + (Test-Path -LiteralPath (Join-Path $Root 'logs'))\n"
+              + "'CATALOG=' + (Test-Path -LiteralPath (Join-Path $Root 'catalog'))\n"
+              + "'REMOVED=' + ($dirsRemoved -join ',')\n")
+    out = _run_ps(script)
+    def val(key):
+        got = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(got) == 1, "цикл удаления не отработал: " + out[-800:]
+        return got[0]
+    assert val("LOGS") == "True", "каталог с неудачной копией удалён: " + out[-800:]
+    assert val("CATALOG") == "False", "обычный каталог не удалён при пропуске соседа: " + out[-800:]
+    assert "logs" in val("REMOVED"), "оставленный каталог не попал в проверку чистоты: " + out[-800:]
+
+
 def test_backup_directory_is_never_removed():
     # Решение архитектора 30.12.2026: снятие не удаляет в state\backup ничего и
     # никогда. Иначе второе снятие тихо уничтожает копию первого — тот же путь
