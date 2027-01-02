@@ -63,7 +63,8 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 #    R2 — журнал на месте и сосед есть: если журнал есть и у соседа, ничего не
 #    выбирать (код 2, оба пути), иначе убрать соседа и идти обычным путём;
 #    R3 — журнала нет нигде, сосед есть: прежнее снятие дошло до удаления журнала,
-#    то есть почти закончилось: убрать соседа и выйти с кодом 0.
+#    то есть почти закончилось: убрать соседа, убрать пустой state\install
+#    (его создаёт Initialize в начале снятия) и выйти с кодом 0.
 #    Любой сбой — предупреждение с фактическим путём журнала, код 2, больше
 #    ничего не удаляется.
 $installState = Join-Path $Root 'state\install'
@@ -106,6 +107,17 @@ if (Test-Path -LiteralPath $installAside) {
         } catch {
             Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
             exit 2
+        }
+        # Пустой state\install создаёт Initialize-PerplInstaller в начале снятия.
+        # При коде 0 остатков быть не должно, поэтому пустой каталог убираем; с
+        # содержимым не трогаем — его появление эта ветка не объясняет.
+        if ((Test-Path -LiteralPath $installState) -and -not (Get-ChildItem -LiteralPath $installState -Force)) {
+            try {
+                Remove-Item -LiteralPath $installState -Force -ErrorAction Stop
+            } catch {
+                Write-Warning ('каталог state\install: ' + $_.Exception.Message + '; путь ' + $installState)
+                exit 2
+            }
         }
         Write-Host 'прежнее снятие оборвалось после удаления журнала: остаток state\install~ убран, снимать больше нечего'
         exit 0
