@@ -13,7 +13,7 @@
 
 Модулей в карте модулей: 206. Со связью: 154. Без связи, под исключением: 52.
 
-Документов в реестре: 80. Продуктовых: 50. Служебных: 30.
+Документов в реестре: 81. Продуктовых: 51. Служебных: 30.
 
 ## Правила связей
 
@@ -252,6 +252,7 @@
 | `installer/fok/install-fok.ps1` | `docs/perpl-fok-sekrety-inventarizaciya.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/install-fok.ps1` | `docs/perpl-matrica-otkazov-ustanovshchika-fok.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/install-fok.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
 | `installer/fok/install-fok.ps1` | `docs/perpl-progon-shag20-dva-tsikla-perestanovki.md` | уникальное имя файла |
@@ -370,6 +371,7 @@
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | полный путь |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-karta-rabot.md` | полный путь |
+| `installer/fok/uninstall-fok.ps1` | `docs/perpl-matrica-otkazov-ustanovshchika-fok.md` | полный путь |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-progon-shag19-negativnye-ispytaniya.md` | уникальное имя файла |
 | `installer/fok/uninstall-fok.ps1` | `docs/perpl-progon-shag20-dva-tsikla-perestanovki.md` | уникальное имя файла |
@@ -630,6 +632,7 @@
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |
+| `docs/perpl-matrica-otkazov-ustanovshchika-fok.md` | 2 |
 | `docs/perpl-matrica-zavisimostei-sluzhb.md` | 2 |
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
