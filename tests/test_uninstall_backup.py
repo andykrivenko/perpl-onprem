@@ -516,9 +516,12 @@ def test_journal_read_does_not_hold_the_file_open():
         "журнал снятия читается целиком до разбора")
 
 
-def _journal_run(pg_left: str, incomplete: str, skip=()) -> dict:
-    # Живой прогон блока 1г и цикла удаления на временном корне: что осталось
-    # на диске после снятия при заданных признаках.
+def _journal_run(pg_left: str, incomplete: str, skip=(), exit_code: str = "") -> dict:
+    # Живой прогон блоков 1в и 1г, цикла удаления и раздела 6 на временном
+    # корне: что осталось на диске после снятия при заданных признаках и коде
+    # возврата. Код по умолчанию выводится из признаков: живая база и сорванная
+    # копия ставят его сами, любой другой код 2 приходит от служб, учёток и
+    # проверки чистоты (D95).
     import os
     import tempfile
     d = tempfile.mkdtemp()
@@ -530,6 +533,9 @@ def _journal_run(pg_left: str, incomplete: str, skip=()) -> dict:
     t = text()
     keep = t[t.index("# 1в."):t.index("# 2. Каталоги")]
     loop = _braced_block(UNINSTALL, "$dirs = @(")
+    journal = t[t.index("# 6. Журнал"):t.index("Write-Host ('Откат завершён'")]
+    if not exit_code:
+        exit_code = "2" if (pg_left == "$true" or incomplete == "$true") else "0"
     skip_ps = "@(" + ", ".join(_ps_string(s) for s in skip) + ")"
     script = ("$Root = " + _ps_string(d) + "\n"
               "$KeepState = $false\n"
@@ -537,10 +543,12 @@ def _journal_run(pg_left: str, incomplete: str, skip=()) -> dict:
               "$backupSkip = " + skip_ps + "\n"
               "$backupKept = $false\n"
               "$dataCopyOk = $true\n"
+              "$exitCode = " + exit_code + "\n"
               "$pgLeft = " + pg_left + "\n"
               "$incompleteCopy = " + incomplete + "\n"
               + keep + "\n"
               + loop + "\n"
+              + journal + "\n"
               + "'INSTALL=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\install'))\n"
               + "'SECRETS=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\secrets'))\n"
               + "'PGDATA=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\pgsql-data'))\n")
@@ -572,6 +580,19 @@ def test_the_journal_survives_a_failed_copy():
     assert got["PGDATA"] == "True", "источник базы удалён при сорванной копии: " + str(got)
 
 
+def test_the_journal_survives_any_code_two():
+    # D95: код 2 ставится не только живой базой и сорванной копией, но и
+    # службами, учётками и самой проверкой чистоты, а они становятся известны
+    # уже после удаления каталогов. Журнал обязан остаться при любом коде 2,
+    # иначе повторное снятие отказывает «журнал установки не найден» и остатки
+    # убираются только вручную.
+    got = _journal_run("$false", "$false", exit_code="2")
+    assert got["INSTALL"] == "True", (
+        "журнал удалён при коде 2 без живой базы и без сорванной копии: " + str(got))
+    assert got["SECRETS"] == "False", "секреты остались без причины: " + str(got)
+    assert got["PGDATA"] == "False", "каталог базы остался без причины: " + str(got)
+
+
 def test_a_clean_removal_still_deletes_the_journal():
     # Обратная сторона D91: полное снятие убирает журнал как раньше, иначе
     # каталог установки перестал бы сниматься вовсе.
@@ -582,8 +603,8 @@ def test_a_clean_removal_still_deletes_the_journal():
 
 
 def test_the_copy_failure_is_recorded_as_an_incomplete_removal():
-    # Признак неполного снятия ставится в обработчике отказа копии: по нему
-    # дальше решается судьба журнала.
+    # Признак неполного снятия ставится в обработчике отказа копии и даёт код 2,
+    # а по коду возврата в разделе 6 решается судьба журнала (D95).
     t = text()
     assert "$incompleteCopy = $false" in t, "признак неполного снятия не объявлен"
     assert t.index("$incompleteCopy = $false") < t.index("$backupRel = 'state\\backup\\uninstall-'"), \
@@ -591,6 +612,18 @@ def test_the_copy_failure_is_recorded_as_an_incomplete_removal():
     catch_at = t.index("$backupSkip = $present")
     assert t.index("$incompleteCopy = $true") > catch_at, "признак не ставится при отказе копии"
     assert t.index("$incompleteCopy = $true") < t.index("# 1г."), "признак ставится после решения о журнале"
+
+
+def test_the_journal_is_decided_after_the_cleanliness_check():
+    # D95: решение о журнале принимается в разделе 6, после проверки чистоты и
+    # после цикла удаления, иначе код 2 от служб, учёток и проверки чистоты
+    # приходил бы уже без журнала. Шаг 2 каталог state\install не трогает.
+    t = text()
+    assert "if ($rel -eq 'state\\install') {" in t, "шаг 2 снова удаляет журнал"
+    section = t.index("# 6. Журнал")
+    assert section > t.index("$dirs = @("), "решение о журнале стоит до цикла удаления"
+    assert section > t.index("if ($problems.Count -gt 0) { $exitCode = 2 }"), \
+        "решение о журнале стоит до проверки чистоты"
 
 
 def test_the_report_names_the_kept_journal_and_secrets():
