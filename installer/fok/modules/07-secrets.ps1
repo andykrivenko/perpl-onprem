@@ -311,8 +311,19 @@ function Hide-PerplSecretValues {
     # A name and a value separated by a space only, the shape a log writes when it
     # echoes a command line or a config line without punctuation: it stayed open
     # (auditor finding, D81). The value has to look like a token rather than a
-    # word, otherwise the mask would eat the prose of the refusal itself.
-    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\s+)([A-Za-z0-9._~+/=-]{8,})", '${1}<masked>')
+    # word, otherwise the mask would eat the prose of the refusal itself: a
+    # refusal says "password authentication failed" and "ENCRYPTION_KEY
+    # environment variable is missing", and masking those words destroyed the
+    # reason of the failure the whole masking line exists to keep readable (D88).
+    # A value therefore counts as a token when it carries a digit or a sign, or
+    # when a word of letters only of at least twelve characters ends the line: a
+    # config echo or a token dump puts the value last, while prose continues with
+    # more words and the words of prose are shorter. A secret of letters only in
+    # the middle of a line, and a secret of letters only shorter than twelve
+    # characters at the end of a line, stay open; real leaked values almost
+    # always carry digits or signs, and the shapes with a name and punctuation
+    # mask any alphabet as before.
+    $result = [regex]::Replace($result, "(?i)(?<![:/A-Za-z0-9_])([A-Za-z0-9_]*(?:password|passwd|secret|token|key|material)[A-Za-z0-9_]*\s+)((?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-])[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{12,}(?=[ \t]*(?:\r?\n|$)))", '${1}<masked>')
     return $result
 }
 
