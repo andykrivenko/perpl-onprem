@@ -298,7 +298,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r tests/requirements.txt
-      - name: Twenty-eight PowerShell tests on Windows
+      - name: Thirty PowerShell tests on Windows
         run: |
           $ids = @(
             'tests/test_fok_modules.py::TestNodeProfileWriter::test_builder_output_passes_the_registered_schema'
@@ -329,11 +329,13 @@ jobs:
             'tests/test_fok_modules.py::TestVaultCliTaskCommandLineLive::test_a_non_zero_cli_code_is_the_result_of_the_task'
             'tests/test_fok_modules.py::TestVaultCliTaskCommandLineLive::test_a_missing_working_directory_does_not_run_the_cli'
             'tests/test_fok_modules.py::TestVaultCliTaskCommandLineLive::test_the_timeout_kills_its_own_tree_and_leaves_a_foreign_same_image_process'
+            'tests/test_fok_modules.py::TestVaultCliTaskCommandLineLive::test_the_tree_of_a_dead_root_is_reached_by_the_saved_pid'
+            'tests/test_fok_modules.py::TestVaultCliTaskCommandLineLive::test_an_empty_tree_at_the_timeout_is_a_refusal'
           )
           $out = python -m pytest @ids -q 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -ne 0) { throw "прогон тестов завершился с кодом $code" }
-          if ($out -notmatch '28 passed') { throw "ожидалось ровно 28 passed, вывод: $out" }
+          if ($out -notmatch '30 passed') { throw "ожидалось ровно 30 passed, вывод: $out" }
           if ($out -match 'skipped') { throw "в прогоне есть пропуски, вывод: $out" }
-          Write-Host 'двадцать восемь PowerShell-тестов прошли на Windows, пропусков нет'
+          Write-Host 'тридцать PowerShell-тестов прошли на Windows, пропусков нет'
