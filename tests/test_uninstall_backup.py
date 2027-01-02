@@ -870,12 +870,32 @@ def test_an_aside_without_any_journal_finishes_the_removal():
     assert got["RC"] == 0, "почти законченное снятие ответило кодом: " + str(got["RC"])
     assert "CONTINUED" not in got["OUT"], "снятие пошло дальше, хотя снимать нечего"
     assert not os.path.exists(got["ASIDE"]), "соседний каталог остался"
+    assert not os.path.exists(got["INST"]), (
+        "пустой state\\install остался после кода 0: его создаёт Initialize в начале снятия, "
+        "а при коде 0 остатков быть не должно")
     assert "снимать больше нечего" in got["OUT"], "исход не назван: " + got["OUT"][-800:]
 
 
-def test_the_installer_refuses_when_a_removal_is_unfinished():
-    # Остаток прерванного снятия останавливает установку: иначе она пойдёт поверх
-    # остатков и о незаконченном снятии не узнает (D97 ревизия 2).
+def _install_fn_text(name: str) -> str:
+    src = _install_text()
+    start = src.index("function " + name + " {")
+    lines = src[start:].splitlines()
+    block = [lines[0]]
+    for line in lines[1:]:
+        block.append(line)
+        if line == "}":
+            break
+    return "\n".join(block)
+
+
+def test_the_installer_refuses_without_writing_a_journal():
+    # Остаток прерванного снятия останавливает установку, и отказ НЕ пишет в
+    # журнал (D97, находка живой пробы): запись создавала новый
+    # install-journal.jsonl рядом с журналом у соседа, следующее снятие отвечало
+    # «журнал найден в двух местах», и оператор, выполнивший совет установщика,
+    # застревал навсегда. Здесь исполняется настоящая функция отказа и настоящий
+    # блок проверки из файла; подмена журнала пишет файл так же, как боевая, —
+    # поэтому запись видна как появившийся файл, а не как мнение теста.
     import os
     import tempfile
     src = _install_text()
@@ -887,26 +907,39 @@ def test_the_installer_refuses_when_a_removal_is_unfinished():
         if line == "}":
             break
     assert block[1].startswith("if (Test-Path -LiteralPath $asideLeft)"), block[:2]
-    stub = ("function Fail-BeforeStart {\n"
-            "    param([Parameter(Mandatory=$true)][string]$Reason, [int]$Code = 2)\n"
-            "    Write-Host ('REFUSED: ' + $Reason)\n"
-            "    exit $Code\n"
-            "}\n")
     results = {}
     for has_aside in (True, False):
         d = tempfile.mkdtemp()
-        os.makedirs(os.path.join(d, "state"))
+        os.makedirs(os.path.join(d, "state", "install"))
         if has_aside:
             os.makedirs(os.path.join(d, "state", "install~"))
-        script = ("$Root = " + _ps_string(d) + "\n" + stub + "\n".join(block) + "\n'CONTINUED'\n")
+        stub = ("function Write-PerplJournal {\n"
+                "    param($Event, $Step, $Data)\n"
+                "    Add-Content -LiteralPath (Join-Path $JournalDir 'install-journal.jsonl') "
+                "-Value ('JOURNAL ' + $Event + ' ' + $Step)\n"
+                "}\n")
+        script = ("$Root = " + _ps_string(d) + "\n"
+                  "$JournalDir = Join-Path $Root 'state\\install'\n"
+                  + stub
+                  + _install_fn_text("Fail-BeforeStart") + "\n"
+                  "try {\n"
+                  + "\n".join(block) + "\n"
+                  "'CONTINUED'\n"
+                  "} catch { 'CAUGHT: ' + $_.Exception.Message }\n"
+                  "'CODE=' + $script:PerplFailCode\n"
+                  "'JOURNAL=' + (Test-Path -LiteralPath (Join-Path $JournalDir 'install-journal.jsonl'))\n")
         results[has_aside] = _run_ps_rc(script)
     out, rc = results[True]
-    assert rc == 2, "установка не отказала при остатке снятия: " + str(rc) + " " + out[-400:]
-    assert "обнаружено незавершённое снятие, сначала завершите uninstall" in out, (
+    assert rc == 0, "разбор отказа не дошёл до конца: " + str(rc) + " " + out[-400:]
+    assert "CAUGHT: обнаружено незавершённое снятие, сначала завершите uninstall" in out, (
         "отказ не назван: " + out[-800:])
+    assert "CODE=2" in out, "отказ не помечен кодом 2: " + out[-400:]
+    assert "JOURNAL=False" in out, (
+        "отказ записал в журнал и создал новый install-journal.jsonl: " + out[-800:])
     assert "CONTINUED" not in out, "установка пошла дальше при остатке снятия"
     out2, rc2 = results[False]
     assert rc2 == 0 and "CONTINUED" in out2, "установка отказала без остатка снятия: " + out2[-400:]
+    assert "JOURNAL=False" in out2, "журнал появился без остатка снятия: " + out2[-400:]
 
 
 def test_the_journal_is_deleted_after_everything_else():

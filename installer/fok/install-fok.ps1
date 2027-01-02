@@ -39,22 +39,30 @@ $script:Root = $Root
 $script:JournalDir = $JournalDir
 
 function Fail-BeforeStart {
-    param([Parameter(Mandatory=$true)][string]$Reason, [int]$Code = 2)
+    param([Parameter(Mandatory=$true)][string]$Reason, [int]$Code = 2, [switch]$NoJournal)
     # Код возврата: 2 — отказ до первого шага (состояние узла не тронуто),
     # 1 — отказ после откатанного шага. По умолчанию 2: почти все вызовы стоят
     # в предусловиях.
+    # -NoJournal: отказ, при котором писать в журнал нельзя (D97). Запись создаёт
+    # новый install-journal.jsonl, а отказ при остатке прерванного снятия обязан
+    # оставить узел ровно как был: иначе следующее снятие увидит журнал в двух
+    # местах и оператор, выполнивший совет установщика, застрянет.
     $script:PerplFailCode = $Code
-    Write-PerplJournal -Event fail -Step 'preconditions' -Data @{ error = $Reason }
+    if (-not $NoJournal) {
+        Write-PerplJournal -Event fail -Step 'preconditions' -Data @{ error = $Reason }
+    }
     throw $Reason
 }
 
 # Остаток прерванного снятия: state\install~ — каталог, в который снятие
 # переименовывает state\install перед удалением (D97). Пока он есть, прежнее
 # снятие не закончено: журнал лежит у соседа или уже удалён, и новая установка
-# не узнала бы о незаконченном снятии и пошла бы поверх остатков.
+# не узнала бы о незаконченном снятии и пошла бы поверх остатков. Отказ идёт без
+# записи в журнал (-NoJournal): новый install-journal.jsonl рядом с журналом у
+# соседа сделал бы повтор снятия неразрешимым.
 $asideLeft = Join-Path $Root 'state\install~'
 if (Test-Path -LiteralPath $asideLeft) {
-    Fail-BeforeStart ('обнаружено незавершённое снятие, сначала завершите uninstall: каталог ' + $asideLeft + ' остался от прерванного снятия, установка поверх него не начинается')
+    Fail-BeforeStart -NoJournal ('обнаружено незавершённое снятие, сначала завершите uninstall: каталог ' + $asideLeft + ' остался от прерванного снятия, установка поверх него не начинается')
 }
 
 # Явные коды возврата (пробел раздела 8 регламента, пункт 3): 0 — установка
