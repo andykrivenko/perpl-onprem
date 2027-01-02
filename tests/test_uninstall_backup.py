@@ -18,6 +18,38 @@ def text() -> str:
     return UNINSTALL.read_text(encoding="utf-8-sig")
 
 
+def _ps_string(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _pwsh_path():
+    import shutil
+    found = shutil.which("pwsh")
+    if found:
+        return found
+    alt = pathlib.Path("/tmp/pwsh/pwsh")
+    return str(alt) if alt.exists() else None
+
+
+def _run_ps(script: str) -> str:
+    import subprocess
+    import tempfile
+    pwsh = _pwsh_path()
+    if pwsh is None:
+        import pytest
+        pytest.skip("pwsh не найден: поведение снятия живьём не проверяется")
+    with tempfile.TemporaryDirectory() as td:
+        path = pathlib.Path(td) / "proof.ps1"
+        try:
+            path.write_text(script, encoding="utf-8")
+            out = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(path)],
+                                 capture_output=True, text=True, timeout=180)
+        finally:
+            if path.exists():
+                path.unlink()
+    return (out.stdout or "") + (out.stderr or "")
+
+
 def test_backup_is_made_before_any_deletion():
     t = text()
     backup_at = t.index("$backupRel = 'state\\backup\\uninstall-' + $stamp")
@@ -67,6 +99,123 @@ def test_source_is_not_deleted_when_the_copy_failed():
     assert guard_at < delete_at, "проверка копии идёт до удаления каталога"
     skip_block = t[guard_at:t.index("continue", guard_at)]
     assert "$dirsRemoved += $rel" in skip_block, "оставленный каталог обязан попасть в проверку чистоты"
+
+
+def _braced_block(path, start_text):
+    """Кусок исходника от строки start_text до закрытия первого блока в нём."""
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    begins = [i for i, ln in enumerate(lines) if ln.strip().startswith(start_text)]
+    assert len(begins) == 1, f"не найдено начало {start_text!r}: {begins}"
+    depth = 0
+    opened = False
+    out = []
+    for ln in lines[begins[0]:]:
+        out.append(ln)
+        step = ln.count("{") - ln.count("}")
+        depth += step
+        if step > 0:
+            opened = True
+        if opened and depth == 0:
+            break
+    return "\n".join(out)
+
+
+def test_postgres_is_stopped_through_the_removal_helper_of_the_rollback():
+    # На живой PostgreSQL копия 1563 файлов поднялась под записью, и остановку
+    # никто не доказал: в снятии стоял Stop-PerplService, у которого по таймауту
+    # только предупреждение, а в откате — Stop-PerplServiceForRemoval (D90).
+    t = text()
+    loop_at = t.index("foreach ($s in $services) {")
+    branch_at = t.index("if ($s -eq 'AgentSecretsPostgres') {", loop_at)
+    remove_at = t.index("& $nssmExe remove $s confirm", loop_at)
+    assert branch_at < remove_at, "остановка Postgres идёт до снятия регистрации"
+    branch = t[branch_at:t.index("} else {", branch_at)]
+    assert "Stop-PerplServiceForRemoval -Name $s -TimeoutSec 60" in branch, \
+        "Postgres останавливается помощником снятия, как в откате"
+    rest = t[t.index("} else {", branch_at):remove_at]
+    assert "Stop-PerplService -Name $s -TimeoutSec 60" in rest, "остальные службы как раньше"
+
+
+def test_a_live_database_blocks_the_copy_and_the_deletion():
+    # Пока Postgres не Stopped, его каталог не копируется и не удаляется:
+    # копия под записью копией не является. Отказ звучит предупреждением, и
+    # снятие отвечает кодом (D90).
+    t = text()
+    guard = _braced_block(UNINSTALL, "$pgLeft = $false")
+    assert "не остановлена (статус: $($pgService.Status))" in guard, "отказ не назван"
+    assert "$exitCode = 2" in guard, "отказ не даёт кода"
+    guard_at = t.index("$pgLeft = $false")
+    assert guard_at < t.index("$sources = @('state\\secrets', 'state\\pgsql-data')"), \
+        "проверка службы идёт до копии"
+    for state, expected in (("Running", "True"), ("Stopped", "False")):
+        script = ("$exitCode = 0\n"
+                  "function Get-Service { param($Name, $ErrorAction) "
+                  "return [pscustomobject]@{ Status = '" + state + "' } }\n"
+                  + guard + "\n"
+                  + "'PGLEFT=' + $pgLeft\n"
+                  + "'EXIT=' + $exitCode\n")
+        out = _run_ps(script)
+        lefts = [ln[len("PGLEFT="):] for ln in out.splitlines() if ln.startswith("PGLEFT=")]
+        codes = [ln[len("EXIT="):] for ln in out.splitlines() if ln.startswith("EXIT=")]
+        assert len(lefts) == 1 and len(codes) == 1, "проверка службы не отработала: " + out[-600:]
+        assert lefts[0] == expected, "статус " + state + " разобран неверно: " + out[-600:]
+        assert codes[0] == ("2" if expected == "True" else "0"), "код отказа не тот: " + out[-600:]
+    assert "$sources = @('state\\secrets')" in t, "каталог живой базы не исключён из копии"
+    assert "if ($pgLeft) { $backupSkip = @(@($backupSkip) + @('state\\pgsql-data')) }" in t, \
+        "каталог живой базы не исключён из удаления"
+
+
+def test_previous_dumps_are_not_deleted_when_the_copy_failed():
+    # При неудачной копии state\backups с прежними дампами всё равно удалялся:
+    # копии нет, а единственное сохранённое уничтожалось (D90).
+    t = text()
+    guard_at = t.index("if (($rel -eq 'state\\backups') -and (-not $dataCopyOk)) {")
+    delete_at = t.index("Remove-Item $p -Recurse -Force -ErrorAction Stop")
+    assert guard_at < delete_at, "проверка копии идёт до удаления каталога дампов"
+    block = t[guard_at:t.index("continue", guard_at)]
+    assert "каталог state\\backups не удаляю" in block, "пропуск не назван"
+    assert "$dirsRemoved += $rel" in block, "оставленный каталог обязан попасть в проверку чистоты"
+
+
+def test_the_dumps_directory_is_kept_only_without_a_copy():
+    # Живая проверка самого цикла удаления: без копии state\backups остаётся,
+    # с копией — удаляется, а state\backup не трогается никогда.
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    def prepare(rel, name):
+        path = os.path.join(d, *rel.split("/"))
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, name), "w", encoding="utf-8") as f:
+            f.write("x")
+    for rel, name in (("state/backups", "dump.bin"), ("state/backup", "keep.bin"), ("logs", "run.log")):
+        prepare(rel, name)
+    loop = _braced_block(UNINSTALL, "$dirs = @(")
+    for copied, dumps_exist in (("$false", True), ("$true", False)):
+        script = ("$Root = " + _ps_string(d) + "\n"
+                  "$KeepState = $false\n"
+                  "$dirsRemoved = @()\n"
+                  "$backupSkip = @()\n"
+                  "$backupKept = $false\n"
+                  "$dataCopyOk = " + copied + "\n"
+                  + loop + "\n"
+                  + "'DUMPS=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\backups'))\n"
+                  + "'BACKUP=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\backup'))\n"
+                  + "'LOGS=' + (Test-Path -LiteralPath (Join-Path $Root 'logs'))\n"
+                  + "'REMOVED=' + ($dirsRemoved -join ',')\n")
+        out = _run_ps(script)
+        def val(key):
+            got = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+            assert len(got) == 1, "цикл удаления не отработал: " + out[-800:]
+            return got[0]
+        assert val("DUMPS") == ("True" if dumps_exist else "False"), \
+            "каталог дампов при копии " + copied + ": " + out[-800:]
+        assert val("BACKUP") == "True", "каталог state\\backup удалён: " + out[-800:]
+        assert val("LOGS") == "False", "обычный каталог не удалён: " + out[-800:]
+        assert "state\\backups" in val("REMOVED"), "пропущенный каталог не попал в проверку чистоты"
+        # Каталоги восстанавливаем для второго прохода: первый мог их удалить.
+        for rel, name in (("state/backups", "dump.bin"), ("logs", "run.log")):
+            prepare(rel, name)
 
 
 def test_backup_directory_is_never_removed():
