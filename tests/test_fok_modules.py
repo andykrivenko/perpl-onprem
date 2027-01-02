@@ -7162,17 +7162,21 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
         profile.mkdir()
         return base, work, profile
 
-    def _run_argument(self, stub: Path, args: tuple[str, ...], work: Path, profile: Path) -> tuple[str, str, str, bool]:
-        """Собирает строку задания сборщиком и отдаёт её cmd.exe как задание."""
+    def _run_argument(self, stub: Path, args: tuple[str, ...], work: Path, profile: Path):
+        """Собирает строку задания сборщиком и отдаёт её cmd.exe как задание.
+
+        Возвращает вывод стенда, строку CODE=, stdout и stderr самой программы
+        (читаются из своих файлов) и признак того, что программа запускалась.
+        """
         import subprocess
 
         pwsh = self._pwsh_or_skip()
         out_file = work / "cli.out"
         err_file = work / "cli.err"
-        if out_file.exists():
-            out_file.unlink()
-        if err_file.exists():
-            err_file.unlink()
+        marker = stub.parent / "ran.txt"
+        for stale in (out_file, err_file, marker):
+            if stale.exists():
+                stale.unlink()
         quoted = ",".join("'" + a + "'" for a in args)
         script = (
             "$ErrorActionPreference = 'Stop'\n"
@@ -7190,13 +7194,6 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
             "$p = [System.Diagnostics.Process]::Start($psi)\n"
             "$p.WaitForExit(120000) | Out-Null\n"
             "Write-Output ('CODE=' + $p.ExitCode)\n"
-            "$outText = ''\n"
-            "if ([System.IO.File]::Exists('" + str(out_file) + "')) { $outText = [System.IO.File]::ReadAllText('" + str(out_file) + "') }\n"
-            "Write-Output ('OUT=' + $outText)\n"
-            "$errText = ''\n"
-            "if ([System.IO.File]::Exists('" + str(err_file) + "')) { $errText = [System.IO.File]::ReadAllText('" + str(err_file) + "') }\n"
-            "Write-Output ('ERR=' + $errText)\n"
-            "Write-Output ('RAN=' + [System.IO.File]::Exists('" + str(work / 'ran.txt') + "'))\n"
         )
         probe = work.parent / "probe.ps1"
         probe.write_text(script, encoding="utf-8")
@@ -7206,7 +7203,11 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
         )
         out = proc.stdout + proc.stderr
         self.assertIn("ARG=", out, out)
-        return out, str(out_file), str(err_file), "RAN=True" in out
+        code = [line for line in out.splitlines() if line.startswith("CODE=")]
+        self.assertTrue(code, "стенд не вернул код возврата: " + out)
+        stdout_text = out_file.read_text(encoding="utf-8", errors="replace") if out_file.exists() else ""
+        stderr_text = err_file.read_text(encoding="utf-8", errors="replace") if err_file.exists() else ""
+        return out, code[0], stdout_text, stderr_text, marker.exists()
 
     def _stub(self, base: Path, code: int) -> Path:
         stub = base / "stub.cmd"
@@ -7217,33 +7218,35 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
         base, work, profile = self._dirs("perpl-vault-live-")
         stub = self._stub(base, 0)
         values = tuple("perpl_key_%02d=value-%02d" % (i, i) for i in range(1, 11))
-        out, _, _, ran = self._run_argument(stub, ("secrets", "set") + values, work, profile)
-        self.assertIn("CODE=0", out, out)
+        out, code, stdout_text, stderr_text, ran = self._run_argument(
+            stub, ("secrets", "set") + values, work, profile
+        )
         self.assertTrue(ran, "программа не запустилась: " + out)
-        self.assertIn("PROFILE=" + str(profile), out, out)
-        self.assertIn("HOME=" + str(profile), out, out)
-        self.assertIn("APPDATA=" + str(profile) + "\\AppData\\Roaming", out, out)
-        self.assertIn("LOCALAPPDATA=" + str(profile) + "\\AppData\\Local", out, out)
-        self.assertIn("CWD=" + str(work), out, out)
+        self.assertEqual(code, "CODE=0", out)
+        self.assertIn("PROFILE=" + str(profile), stdout_text, out)
+        self.assertIn("HOME=" + str(profile), stdout_text, out)
+        self.assertIn("APPDATA=" + str(profile) + "\\AppData\\Roaming", stdout_text, out)
+        self.assertIn("LOCALAPPDATA=" + str(profile) + "\\AppData\\Local", stdout_text, out)
+        self.assertIn("CWD=" + str(work), stdout_text, out)
         for value in values:
-            self.assertIn(value, out, "значение не дошло до программы целиком: " + out)
-        self.assertIn("ERRLINE", out, "stderr программы не попал в свой файл: " + out)
+            self.assertIn(value, stdout_text, "значение не дошло до программы целиком: " + out)
+        self.assertIn("ERRLINE", stderr_text, "stderr программы не попал в свой файл: " + out)
 
     def test_a_non_zero_cli_code_is_the_result_of_the_task(self) -> None:
         base, work, profile = self._dirs("perpl-vault-live-code-")
         stub = self._stub(base, 7)
-        out, _, _, ran = self._run_argument(stub, ("status",), work, profile)
+        out, code, _, _, ran = self._run_argument(stub, ("status",), work, profile)
         self.assertTrue(ran, "программа не запустилась: " + out)
-        self.assertIn("CODE=7", out, "код возврата CLI не дошёл до результата задания: " + out)
+        self.assertEqual(code, "CODE=7", "код возврата CLI не дошёл до результата задания: " + out)
 
     def test_a_missing_working_directory_does_not_run_the_cli(self) -> None:
         base, work, profile = self._dirs("perpl-vault-live-nodir-")
         stub = self._stub(base, 0)
         missing = work.parent / "perpl vault absent"
-        out, _, _, ran = self._run_argument(stub, ("status",), missing, profile)
+        out, code, stdout_text, _, ran = self._run_argument(stub, ("status",), missing, profile)
         self.assertFalse(ran, "CLI запустился без рабочего каталога, то есть с чужим профилем: " + out)
-        self.assertNotIn("CODE=0", out, out)
-        self.assertNotIn("PROFILE=", out, out)
+        self.assertNotEqual(code, "CODE=0", out)
+        self.assertEqual(stdout_text, "", "у отказа cd есть вывод программы: " + out)
 
     def test_the_timeout_kills_its_own_tree_and_leaves_a_foreign_same_image_process(self) -> None:
         # Рядом живут службы хранилища с тем же именем образа, поэтому дерево
