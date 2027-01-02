@@ -176,6 +176,17 @@ foreach ($line in $journalLines) {
     if ($line -match '"step":"accounts"' -and $line -match '"event":"ok"') { $accountsOk = $true; break }
 }
 
+# 0а. Начало прогона снятия (D100, блокер Б1). Установщик судит об оборванном
+#     прогоне по отметкам run_start и run_end (install-fok.ps1, проверка
+#     Test-PerplUnfinishedRun), а снятие своих отметок не писало: снятие с кодом 2
+#     оставляло журнал с зелёными шагами установки и без следа снятия, поэтому
+#     следующий цикл установки пропускал шаги как уже выполненные и отвечал
+#     зелёным кодом 0 на пустом корне. Начало ставится до первого удаления и
+#     пишется в тот же журнал, что и установка: нового файла снятие не создаёт.
+#     Конец ставится только при чистом снятии (раздел 6а), поэтому код 2
+#     оставляет прогон незаконченным, и установка поверх него отказывает.
+Write-PerplJournal -Event run_start -Step 'uninstall-fok'
+
 # 1. Службы стека окна 8.1 (+ 8.2 на случай их наличия): стоп -> ждать Stopped -> снять.
 $services = @(
     'perpl-watchdog-fok', 'perpl-ngrok-fok', 'perpl-ngrok-bridge', 'perpl-worker', 'perpl-prefect',
@@ -243,6 +254,11 @@ if (-not $KeepState) {
         $sources = @('state\secrets')
     }
     $present = @($sources | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) })
+    # Источников нет — копировать нечего, и это не неудача копии (D100, пункт 2):
+    # признак «копия не сделана» запрещал удаление state\backups (шаг 2) и держал
+    # код 2 навсегда, хотя терять было нечего. Живая база сюда не входит: при ней
+    # каталог базы остаётся намеренно, и запрет решается отдельно (D90).
+    if ($present.Count -eq 0 -and -not $pgLeft) { $dataCopyOk = $true }
     if ($present.Count -gt 0) {
         $stamp = Get-Date -Format 'yyyyMMddTHHmmss'
         $backupRel = 'state\backup\uninstall-' + $stamp
@@ -525,7 +541,21 @@ try { Remove-MpPreference -ExclusionPath $Root -ErrorAction SilentlyContinue } c
 #     (perpl-window-restore, perpl-window-tunnel и остальные) и резерв владельца
 #     perpl-tunnel-mgmt-temp, то есть страховка уничтожалась бы в тот самый
 #     момент, когда канал снимают и она нужна (блокер 2 P4E, 31.12.2026).
+#     Разовые задания CLI хранилища (D100, дополнение аудитора): шаги 88 и 89
+#     ставят задания perpl-vault-cli-<метка>, в описании которых лежит значение
+#     ключа. Убийство процесса оставляет задание жить: finally не выполняется.
+#     Поэтому снятие находит их само и убирает по точному префиксу имени, а не
+#     по широкой маске: маска 'perpl-*' унесла бы задания окна и резерв
+#     владельца. Найденные имена входят в тот же список, что и PerplInitdb,
+#     поэтому проверка чистоты ищет их тем же точным перечнем.
 $installerTasks = @('PerplInitdb')
+$vaultCliPrefix = 'perpl-vault-cli-'
+foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+    $taskName = [string]$t.TaskName
+    if ($taskName.StartsWith($vaultCliPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($installerTasks -notcontains $taskName) { $installerTasks += $taskName }
+    }
+}
 foreach ($tn in $installerTasks) {
     $t = Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
     if (-not $t) { continue }
@@ -681,6 +711,17 @@ if (-not $KeepState) {
     # Признак «журнал оставлен» ставится по файлу на диске, а не по ходу ветки:
     # итог обязан говорить о том, что есть, и молчать об удалённом.
     $journalKept = Test-Path -LiteralPath $journal
+}
+
+# 6а. Конец прогона снятия (D100, блокер Б1): закрывается только чистым снятием.
+#     При коде 2 отметки конца нет, прогон остаётся незаконченным, и установка
+#     поверх него отказывает, а не пропускает шаги (см. 0а). Чистое снятие без
+#     -KeepState убирает журнал вместе с state\install в разделе 6: писать некуда
+#     и незачем, и файл заново не создаётся. С -KeepState журнал остаётся, поэтому
+#     прогон закрывается отметкой, иначе следующая установка приняла бы законченное
+#     снятие за оборванное.
+if ($exitCode -eq 0 -and (Test-Path -LiteralPath $journal)) {
+    Write-PerplJournal -Event run_end -Step 'uninstall-fok'
 }
 
 Write-Host ('Откат завершён' + $(if ($exitCode -ne 0) { ' с замечаниями (код ' + $exitCode + ', есть остатки — см. предупреждения выше)' } else { ' чисто' }) + '. Проверка:')
