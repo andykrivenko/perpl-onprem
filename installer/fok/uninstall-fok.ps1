@@ -54,6 +54,7 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'нужен запуск от администратора'
 }
+
 # 0. Остаток прерванного снятия: state\install~ — соседнее имя, в которое
 #    удаление переименовывает каталог (D97). Судим по ФАЙЛУ журнала, а не по
 #    наличию каталога: Initialize-PerplInstaller создаёт state\install всегда, а
@@ -67,6 +68,38 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 #    (его создаёт Initialize в начале снятия) и выйти с кодом 0.
 #    Любой сбой — предупреждение с фактическим путём журнала, код 2, больше
 #    ничего не удаляется.
+# Судьба соседа state\install~ (D97, D99). Без -KeepState сосед удаляется
+# целиком: состояние всё равно снимается. С -KeepState ключ означает «состояние
+# не удалять», поэтому сосед не удаляется, а его содержимое целиком возвращается
+# в state\install; журнал идёт первым, потому что по нему принимается решение о
+# снятии. Пустой сосед убирается, чтобы остатка не было. Занятое имя в
+# state\install не перезаписывается: это неизвестный остаток, его разбирает
+# человек, поэтому исключение и код 2 у вызывающего.
+function Clear-PerplInstallAside {
+    param([string]$Aside, [string]$Target, [switch]$KeepContents)
+    if (-not $KeepContents) {
+        Remove-Item -LiteralPath $Aside -Recurse -Force -ErrorAction Stop
+        return
+    }
+    if (-not (Test-Path -LiteralPath $Target)) {
+        $null = New-Item -ItemType Directory -Path $Target -Force -ErrorAction Stop
+    }
+    $journalLeaf = 'install-journal.jsonl'
+    $journalAside = Join-Path $Aside $journalLeaf
+    $items = @()
+    if (Test-Path -LiteralPath $journalAside) {
+        $items += Get-Item -LiteralPath $journalAside -Force -ErrorAction Stop
+    }
+    $items += @(Get-ChildItem -LiteralPath $Aside -Force -ErrorAction Stop | Where-Object { $_.Name -ne $journalLeaf })
+    foreach ($item in $items) {
+        $dest = Join-Path $Target $item.Name
+        if (Test-Path -LiteralPath $dest) {
+            throw ('имя уже занято в state\install: ' + $dest + '; остаток оставлен по пути ' + $Aside)
+        }
+        Move-Item -LiteralPath $item.FullName -Destination $dest -ErrorAction Stop
+    }
+    Remove-Item -LiteralPath $Aside -Force -ErrorAction Stop
+}
 $installState = Join-Path $Root 'state\install'
 $installAside = Join-Path $Root 'state\install~'
 if (Test-Path -LiteralPath $installAside) {
@@ -80,7 +113,7 @@ if (Test-Path -LiteralPath $installAside) {
     }
     if ($mainHas) {
         try {
-            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+            Clear-PerplInstallAside -Aside $installAside -Target $installState -KeepContents:$KeepState
         } catch {
             Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
             exit 2
@@ -96,14 +129,14 @@ if (Test-Path -LiteralPath $installAside) {
             exit 2
         }
         try {
-            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+            Clear-PerplInstallAside -Aside $installAside -Target $installState -KeepContents:$KeepState
         } catch {
             Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
             exit 2
         }
     } else {
         try {
-            Remove-Item -LiteralPath $installAside -Recurse -Force -ErrorAction Stop
+            Clear-PerplInstallAside -Aside $installAside -Target $installState -KeepContents:$KeepState
         } catch {
             Write-Warning ('каталог state\install~: ' + $_.Exception.Message + '; путь ' + $installAside)
             exit 2
@@ -111,7 +144,8 @@ if (Test-Path -LiteralPath $installAside) {
         # Пустой state\install создаёт Initialize-PerplInstaller в начале снятия.
         # При коде 0 остатков быть не должно, поэтому пустой каталог убираем; с
         # содержимым не трогаем — его появление эта ветка не объясняет.
-        if ((Test-Path -LiteralPath $installState) -and -not (Get-ChildItem -LiteralPath $installState -Force)) {
+        # -KeepState состояние не удаляет, поэтому каталог остаётся (D99).
+        if ((-not $KeepState) -and (Test-Path -LiteralPath $installState) -and -not (Get-ChildItem -LiteralPath $installState -Force)) {
             try {
                 Remove-Item -LiteralPath $installState -Force -ErrorAction Stop
             } catch {
@@ -119,7 +153,11 @@ if (Test-Path -LiteralPath $installAside) {
                 exit 2
             }
         }
-        Write-Host 'прежнее снятие оборвалось после удаления журнала: остаток state\install~ убран, снимать больше нечего'
+        if ($KeepState) {
+            Write-Host 'прежнее снятие оборвалось после удаления журнала: остаток state\install~ возвращён в state\install, снимать больше нечего'
+        } else {
+            Write-Host 'прежнее снятие оборвалось после удаления журнала: остаток state\install~ убран, снимать больше нечего'
+        }
         exit 0
     }
 }
