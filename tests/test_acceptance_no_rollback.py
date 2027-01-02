@@ -59,11 +59,15 @@ class TestAcceptanceStepsUseIt(unittest.TestCase):
         self.assertIn("Invoke-PerplStep -Name 'acceptance-82' -NoRollback -Body {", text(MODULES / "91-acceptance-82.ps1"))
 
     def test_install_steps_keep_rolling_back(self):
+        # Шаги хранилища (D92) стоят после поднятого стека и по решению архитектора
+        # идут с -NoRollback: откат снёс бы работающий узел из-за неудачного входа
+        # или посева, а это недопустимо. Красный шаг здесь — остановка установки.
         users = []
         for path in sorted(MODULES.glob("*.ps1")):
             if "-NoRollback" in text(path):
                 users.append(path.name)
-        self.assertEqual(users, ["90-acceptance.ps1", "91-acceptance-82.ps1"])
+        self.assertEqual(users, ["88-vault-project.ps1", "89-vault-seed.ps1",
+                                 "90-acceptance.ps1", "91-acceptance-82.ps1"])
 
     def test_acceptance_writes_report_before_throwing(self):
         for name in ("90-acceptance.ps1", "91-acceptance-82.ps1"):

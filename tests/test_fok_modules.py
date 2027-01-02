@@ -1419,6 +1419,10 @@ class TestInstallWiring(unittest.TestCase):
         "10-watchdogs.ps1",
         "11-tunnel.ps1",
         "13-profile.ps1",
+        # Хранилище ключей узла (D92): проект до посева, оба до приёмки, которая
+        # спрашивает у хранилища десять имён.
+        "88-vault-project.ps1",
+        "89-vault-seed.ps1",
         "90-acceptance.ps1",
         "91-acceptance-82.ps1",
     ]
@@ -6831,9 +6835,16 @@ class TestModuleReadOrder(unittest.TestCase):
         "04-nssm.ps1", "05-ngrok.ps1", "06-agentsecrets.ps1", "07-secrets.ps1",
         "12-catalog.ps1", "08-prefect.ps1", "09-engine.ps1", "09-bridge.ps1",
         "09-limit.ps1", "10-watchdogs.ps1", "11-tunnel.ps1", "13-profile.ps1",
+        "88-vault-project.ps1", "89-vault-seed.ps1",
         "90-acceptance.ps1", "91-acceptance-82.ps1",
     ]
     READ_ORDER = {
+        # Пути bin\agentsecrets.exe_3.4.0 и state\ascli шаги хранилища получают из
+        # Get-PerplVaultRunContext в common.psm1 (D92), поэтому литералов чтения из
+        # корня в самих модулях нет: таблица перечисляет только то, что модуль
+        # собирает сам.
+        "88-vault-project.ps1": {},
+        "89-vault-seed.ps1": {},
         "07-secrets.ps1": {
             r"bin": "self",
             r"bin\opaque-sidecar.exe": "06-agentsecrets.ps1",

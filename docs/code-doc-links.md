@@ -11,7 +11,7 @@
 
 ## Состав
 
-Модулей в карте модулей: 204. Со связью: 152. Без связи, под исключением: 52.
+Модулей в карте модулей: 206. Со связью: 154. Без связи, под исключением: 52.
 
 Документов в реестре: 79. Продуктовых: 50. Служебных: 29.
 
@@ -340,8 +340,13 @@
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-etap8-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-fok-ustanovka-deystviya.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/13-profile.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-paket-revyu-shag23.md` | полный путь |
 | `installer/fok/modules/13-profile.ps1` | `docs/perpl-razbor-shag18-verifier-inspect.md` | полный путь |
+| `installer/fok/modules/88-vault-project.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/88-vault-project.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
+| `installer/fok/modules/89-vault-seed.ps1` | `docs/perpl-karta-rabot.md` | уникальное имя файла |
+| `installer/fok/modules/89-vault-seed.ps1` | `docs/perpl-okno-zhivogo-progona-fok.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-dosye-shag22-ustanovshchik-fok.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | уникальное имя файла |
 | `installer/fok/modules/90-acceptance.ps1` | `docs/perpl-fok-runbook.md` | полный путь |
@@ -621,7 +626,7 @@
 | `docs/perpl-fok-runbook.md` | 13 |
 | `docs/perpl-fok-sekrety-inventarizaciya.md` | 11 |
 | `docs/perpl-fok-ustanovka-deystviya.md` | 30 |
-| `docs/perpl-karta-rabot.md` | 44 |
+| `docs/perpl-karta-rabot.md` | 46 |
 | `docs/perpl-katalog-gruppa3-osnovaniya.md` | 3 |
 | `docs/perpl-katalog-raskladka.md` | 15 |
 | `docs/perpl-laptop2-params-baseline.json` | 3 |
@@ -629,7 +634,7 @@
 | `docs/perpl-mcp-proxy-0.15.4-ocenka.md` | 2 |
 | `docs/perpl-model-dannyh.md` | 7 |
 | `docs/perpl-okno-utrennego-paketa-30-12.md` | 5 |
-| `docs/perpl-okno-zhivogo-progona-fok.md` | 28 |
+| `docs/perpl-okno-zhivogo-progona-fok.md` | 31 |
 | `docs/perpl-opis-10-propuschennyh-testov.json` | 5 |
 | `docs/perpl-paket-4200-auth-plan.md` | 12 |
 | `docs/perpl-paket-admin-laptop2.md` | 1 |

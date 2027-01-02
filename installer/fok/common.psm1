@@ -258,6 +258,26 @@ function Get-PerplRollbackFailureCount {
     return [int]$script:RollbackFailures
 }
 
+function Set-PerplStepDeferred {
+    # A step body declares that it cannot act yet and has to run again later.
+    # The installer has two such steps since D92: the vault project link and the
+    # vault seeding wait for the owner's vault login, and only a repeated install
+    # after that login can do the work. A deferred step is neither green nor red:
+    # it writes no ok status, does not roll anything back and does not stop the
+    # install, and the acceptance step after it reports the vault criterion red as
+    # the window expects.
+    # The reason is a short ASCII token (no-session today) and travels to the
+    # journal as 'deferred:<reason>', so a report can tell a deferral from the
+    # skip of an already green step.
+    param([Parameter(Mandatory=$true)][string]$Reason)
+    if ([string]::IsNullOrWhiteSpace($Reason)) { throw 'deferred step needs a reason' }
+    # -cnotmatch, not -notmatch: a case insensitive match would accept 'No-Session'
+    # and put a token with capitals into the journal, where the reports read the
+    # reason by name.
+    if ($Reason -cnotmatch '^[a-z0-9-]+$') { throw "deferred reason '$Reason' must be lowercase ascii letters, digits and dashes" }
+    $script:StepDeferredReason = $Reason
+}
+
 function Invoke-PerplStep {
     # Единственная обёртка шагов. Журнал start -> ok/skip/fail; fail = откат всего созданного + стоп.
     # Исключение — шаг со свитчем -NoRollback: это приёмка, то есть свидетельство
@@ -276,8 +296,28 @@ function Invoke-PerplStep {
         return
     }
     Write-PerplJournal -Event start -Step $Name
+    # The deferred mark belongs to one body only: a body that cannot act yet calls
+    # Set-PerplStepDeferred, and the wrapper writes skip instead of ok (D92).
+    $script:StepDeferredReason = ''
     try {
         $result = & $Body
+        if ($script:StepDeferredReason) {
+            # Deferred is not a success: the step has to run again on the next
+            # install, otherwise a repeated run would skip it as already done and
+            # the owner's later vault login would never be followed by seeding.
+            # The event is skip and not a new one on purpose: both journal readers
+            # already know skip. Get-PerplStepStatus ignores skip lines, so the
+            # step keeps no ok status and runs again. Get-PerplInterruptedStep
+            # counts skip as a closing trace, so a deferred step is not mistaken
+            # for the step an interrupted run died on. A new event name would have
+            # to be taught to both readers, and a missing lesson there is a silent
+            # trap: an unrecognised event leaves start as the last trace and the
+            # next install refuses to resume, naming a step that finished.
+            $deferredReason = [string]$script:StepDeferredReason
+            $script:StepDeferredReason = ''
+            Write-PerplJournal -Event skip -Step $Name -Data @{ reason = ('deferred:' + $deferredReason) }
+            return
+        }
         Write-PerplJournal -Event ok -Step $Name -Data $result
     } catch {
         Write-PerplJournal -Event fail -Step $Name -Data @{ error = $_.Exception.Message }
@@ -1321,6 +1361,186 @@ function Wait-PerplHttpAnswer {
     throw "нет HTTP-ответа от $Url за $TimeoutSec c (последнее: $last)"
 }
 
+function Get-PerplVaultRunContext {
+    # The two actors of every vault operation on the node (D92, part 2).
+    # The vault account owns the vault session: the profile of its account holds
+    # config.json, and its services are Postgres, Api, Opaque and the keychain
+    # daemon. The flow account is the one that runs catalog flows: it owns the
+    # access list of state\ascli, and the window acceptance starts the key probe
+    # under it. A vault command must therefore be a process of the flow account
+    # with the home of the vault account, which is what the probe does as well.
+    # Both names come from the installer config, never from the node: the profile
+    # is resolved by SID through ProfileList, because a reinstall gives the
+    # account a new SID and a suffixed folder, and C:\Users\<name> stops being
+    # the live profile after that (D9).
+    # A missing service, account or profile record stops the caller instead of
+    # guessing: a vault step that silently picks the wrong profile would write
+    # secrets where no service reads them.
+    param(
+        [Parameter(Mandatory=$true)]$Config,
+        [Parameter(Mandatory=$true)][string]$Root
+    )
+    $vaultSvc = $null
+    $flowSvc = $null
+    foreach ($s in @($Config.services)) {
+        if ([string]$s.name -eq 'AgentSecretsApi') { $vaultSvc = $s }
+        if ([string]$s.name -eq 'perpl-worker') { $flowSvc = $s }
+    }
+    if (-not $vaultSvc) { throw 'vault context: installer config has no service AgentSecretsApi, so the vault account is unknown' }
+    if (-not $flowSvc) { throw 'vault context: installer config has no service perpl-worker, so the flow account is unknown' }
+    $vaultAccount = [string]$vaultSvc.account
+    $flowAccount = [string]$flowSvc.account
+    if ([string]::IsNullOrWhiteSpace($vaultAccount)) { throw 'vault context: installer config has no account for AgentSecretsApi' }
+    if ([string]::IsNullOrWhiteSpace($flowAccount)) { throw 'vault context: installer config has no account for perpl-worker' }
+    $profile = Get-PerplProfilePath -Account $vaultAccount
+    if ([string]::IsNullOrWhiteSpace($profile)) {
+        throw ('vault context: profile of ' + $vaultAccount + ' is absent in ProfileList, so the vault session home is unknown. ' +
+            'The vault services create that profile; a missing record means the account was never used, and the installer does not guess with C:\Users\<name> (D9)')
+    }
+    $cli = Join-Path $Root 'bin\agentsecrets.exe_3.4.0'
+    $ascli = Join-Path $Root 'state\ascli'
+    return @{
+        vault_account = $vaultAccount
+        vault_profile = $profile
+        flow_account = $flowAccount
+        password_name = ($flowAccount.ToUpperInvariant() + '_PASSWORD')
+        cli = $cli
+        work_dir = $ascli
+    }
+}
+
+function Get-PerplVaultSessionState {
+    # Tells from the text of `agentsecrets status` whether a vault session exists
+    # (D92). The vault steps wait for the owner's login, so they must be able to
+    # answer this before doing anything else.
+    # Why the text and not the exit code: status finishes successfully in both
+    # states by design (its RunE returns nil), so the code carries no answer at
+    # all. A live session prints "Logged in as: <email>" with the session rows; an
+    # empty one prints a dim "Logged in: No". The CLI styles its output, so colour
+    # escape sequences stand between a label and its value as well as in front of
+    # it; the text is stripped of them before matching, otherwise the value would
+    # not sit next to its label and every real session would read as unknown.
+    # 'unknown' is a first class answer, not a synonym of 'absent': the caller
+    # defers on both, but only because the window expects the vault steps to wait
+    # for the owner instead of failing the first install, and a report has to be
+    # able to tell a parser surprise from a confirmed empty session.
+    param([string]$StatusText)
+    if ([string]::IsNullOrWhiteSpace($StatusText)) { return 'unknown' }
+    $clean = [regex]::Replace($StatusText, ('[' + [char]27 + ']\[[0-9;?]*[A-Za-z]'), '')
+    if ($clean -match 'Logged in as:\s*\S') { return 'session' }
+    if ($clean -match 'Logged in:\s*No\b') { return 'absent' }
+    return 'unknown'
+}
+
+function Invoke-PerplVaultCli {
+    # Runs the vault CLI as the account that runs flows, with the vault profile as
+    # that process home and a working directory under the install root (D92).
+    # Why not Invoke-PerplProcess: the vault session does not belong to the
+    # installer account. Its config.json lives in the profile of the vault
+    # services account, and the OS keychain behind it is reachable only from the
+    # account that runs the flow, so the CLI has to be a process of THAT account
+    # with USERPROFILE, HOME, APPDATA and LOCALAPPDATA pointed at the vault
+    # profile. The installer account cannot become that account in place: the
+    # flow account holds the batch logon right only, and a process started with
+    # its password uses exactly that right, so the run goes through a scheduled
+    # task. The task form (cmd.exe with output redirection in the action, two
+    # second poll, unregister in finally) is the same form the W82-11 probe of the
+    # window acceptance uses; the wrapper file carries no secret, only the profile
+    # variables, and the secret arguments come through the task action.
+    # Arguments are validated against a shell-safe alphabet on purpose: cmd.exe
+    # expands percent signs and treats quotes and ampersands as its own syntax,
+    # so a value with such a character would change the command instead of being
+    # passed to the CLI. The refusal names the argument position and never the
+    # value: these arguments include secret values.
+    param(
+        [Parameter(Mandatory=$true)][string]$Root,
+        [Parameter(Mandatory=$true)][string]$CliPath,
+        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory,
+        [Parameter(Mandatory=$true)][string]$Profile,
+        [Parameter(Mandatory=$true)][string]$Account,
+        [Parameter(Mandatory=$true)][System.Security.SecureString]$Password,
+        [int]$TimeoutSec = 300
+    )
+    if ([string]::IsNullOrWhiteSpace($Root)) { throw 'vault cli: install root is empty' }
+    if (-not (Test-Path -LiteralPath $CliPath)) { throw "vault cli: $CliPath is absent" }
+    if (-not (Test-Path -LiteralPath $WorkingDirectory)) { throw "vault cli: working directory $WorkingDirectory is absent" }
+    if ([string]::IsNullOrWhiteSpace($Profile)) { throw 'vault cli: vault profile is empty' }
+    if (@($Arguments).Count -eq 0) { throw 'vault cli: no arguments given' }
+    $safe = '^[A-Za-z0-9_.:/+=-]+$'
+    for ($i = 0; $i -lt @($Arguments).Count; $i++) {
+        if ([string]$Arguments[$i] -notmatch $safe) {
+            throw ("vault cli: argument {0} of {1} carries a character the command shell would reinterpret; the value is not printed because vault arguments hold secrets" -f ($i + 1), @($Arguments).Count)
+        }
+    }
+
+    $opsRoot = Join-Path $Root 'state\ops'
+    if (-not (Test-Path -LiteralPath $opsRoot)) { $null = New-Item -ItemType Directory -Path $opsRoot -Force }
+    $tag = [guid]::NewGuid().ToString('N')
+    $work = Join-Path $opsRoot ('perpl-vault-' + $tag)
+    $taskName = 'perpl-vault-cli-' + $tag
+    $outFile = Join-Path $work 'cli.out'
+    $errFile = Join-Path $work 'cli.err'
+    $scriptFile = Join-Path $work 'run.cmd'
+    $stdout = ''
+    $stderr = ''
+    $code = -1
+    $timeout = $false
+    $l1Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    try {
+        $null = New-Item -ItemType Directory -Path $work -Force
+        # Traverse is needed on every parent of the output directory: the task
+        # account has no passage through the installer's own profile, and rights
+        # on the leaf directory alone would not help.
+        foreach ($p in @($Root, (Join-Path $Root 'state'), $opsRoot)) {
+            $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $p + '" /grant "' + $Account + ':(X)"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        }
+        $null = Invoke-PerplProcess -FilePath (Join-Path $env:SystemRoot 'System32\icacls.exe') -Arguments ('"' + $work + '" /grant "' + $Account + ':(OI)(CI)M"') -WorkingDirectory $env:SystemRoot -TimeoutSec 60
+        $lines = @(
+            '@echo off',
+            ('set "USERPROFILE=' + $Profile + '"'),
+            ('set "HOME=' + $Profile + '"'),
+            ('set "APPDATA=' + $Profile + '\AppData\Roaming"'),
+            ('set "LOCALAPPDATA=' + $Profile + '\AppData\Local"'),
+            ('cd /d "' + $WorkingDirectory + '"'),
+            ('"' + $CliPath + '" %*')
+        )
+        # The wrapper is written without a byte order mark and with CRLF: cmd.exe
+        # reads a batch file line by line and a lone line feed ends up inside the
+        # command. ASCII only, like the rest of the package code.
+        [System.IO.File]::WriteAllText($scriptFile, (($lines -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+        $quoted = @()
+        foreach ($a in @($Arguments)) { $quoted += ('"' + [string]$a + '"') }
+        $argument = '/c ""' + $scriptFile + '" ' + ($quoted -join ' ') + ' > "' + $outFile + '" 2> "' + $errFile + '""'
+        $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument
+        $cred = New-Object System.Management.Automation.PSCredential($Account, $Password)
+        $plain = $cred.GetNetworkCredential().Password
+        Register-ScheduledTask -TaskName $taskName -Action $action -Settings $l1Settings -User $Account -Password $plain -Force | Out-Null
+        $plain = $null
+        $started = Get-Date
+        $deadline = $started.AddSeconds($TimeoutSec)
+        Start-ScheduledTask -TaskName $taskName
+        while ($true) {
+            Start-Sleep -Seconds 2
+            $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+            $state = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State
+            $ran = [bool]($info -and $info.LastRunTime -and ([datetime]$info.LastRunTime) -ge $started.AddSeconds(-5))
+            if ($ran -and $state -ne 'Running' -and $state -ne 'Queued') { $code = [int]$info.LastTaskResult; break }
+            if ((Get-Date) -gt $deadline) { $timeout = $true; break }
+        }
+        if ($timeout) {
+            try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
+            $code = -1
+        }
+        if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
+        if (Test-Path $errFile) { $stderr = [string](Get-Content -Path $errFile -Raw -Encoding Default) }
+    } finally {
+        try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return @{ code = $code; stdout = $stdout; stderr = $stderr; timeout = $timeout }
+}
+
 function Invoke-PerplProcess {
     # Нативный вызов с таймаутом и кодом возврата; вывод НЕ считается ошибкой PowerShell.
     # Stdin перенаправляется и сразу закрывается (неинтерактивность), на таймауте
@@ -1958,10 +2178,10 @@ function Select-PerplTunnelAddress {
 # tests/test_common_exports.py — он разбирает вызовы, а не список имён.
 Export-ModuleMember -Function `
     Initialize-PerplInstaller, Write-PerplJournal, Get-PerplStepStatus, Get-PerplInterruptedStep, Get-PerplStackPortHolders, Get-PerplRecordedList, Get-PerplRecordedEngineModelWithoutKey, `
-    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Get-PerplStackKeptOnFail, `
+    Register-PerplRollback, Get-PerplPendingRollbackCount, Invoke-PerplRollbackAll, Get-PerplRollbackFailureCount, Invoke-PerplStep, Set-PerplStepDeferred, Get-PerplStackKeptOnFail, `
     Get-PerplAccountPassword, Set-PerplAccountPassword, Get-PerplKnownAccountPassword, Get-PerplFileHash, Invoke-PerplDownload, Test-PerplPortFree, Assert-PerplPortFree, Get-PerplServiceStepMap, `
     Get-PerplNssm, Get-PerplNssmValue, Install-PerplNssmService, Set-PerplNssmEnvironment, Set-PerplServiceLogonRight, Grant-PerplAclSid, Remove-PerplAclSid, Remove-PerplInstalledAccount, Get-PerplProfilePath, ConvertTo-PerplRightSid, Invoke-PerplUserRightPolicy, Start-PerplService, Stop-PerplService, Stop-PerplServiceForRemoval, Get-PerplNssmDependOn, Set-PerplServiceDependency, `
-    Invoke-PerplProcess, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
+    Invoke-PerplProcess, Invoke-PerplVaultCli, Get-PerplVaultSessionState, Get-PerplVaultRunContext, Read-PerplManifest, Assert-PerplManifestEntry, Assert-PerplArchiveEntry, `
     Assert-PerplPinEntry, Assert-PerplPinnedInput, Get-PerplJsonPin, Install-PerplNpmTree, New-PerplNodeProfile, Assert-PerplSecretReadable, `
     Get-PerplOptionalMarkerAbsentText, Get-PerplEngineModelWithoutKeyText, Select-PerplTunnelAddress, `
     Wait-PerplHttpAnswer, Grant-PerplServiceControl, Get-PerplNssmVersionBanner, Get-PerplAccountSecretMap, ConvertTo-PerplAccountSecretBlob, ConvertFrom-PerplAccountSecretBlob, Test-PerplUnfinishedRun
