@@ -921,15 +921,31 @@ class VaultCliSourceFormTests(unittest.TestCase):
 
     def test_a_timeout_kills_the_process_tree_of_its_own_task_by_tag(self) -> None:
         t = self.text()
-        self.assertIn("Stop-PerplVaultCliProcessTree -Tag $tag", t)
-        # Порядок: сначала остановить задание, потом снять его дерево.
-        self.assertLess(t.index("Stop-ScheduledTask -TaskName $taskName"), t.index("Stop-PerplVaultCliProcessTree -Tag $tag"))
+        self.assertIn("Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid", t)
+        # Порядок (D102): дерево снимается ДО остановки задания. На момент таймаута
+        # cmd.exe ещё жив и дерево связано, поэтому поиск по метке находит корень.
+        # Остановка задания первой завершала cmd.exe, а дочерний процесс CLI с
+        # ключом в аргументах оставался жить: метки у него нет, искать нечем.
+        self.assertLess(
+            t.index("Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid"),
+            t.index("Stop-ScheduledTask -TaskName $taskName"),
+            "дерево снимается после остановки задания: живой CLI с ключом останется",
+        )
         full = _text(COMMON)
         start = full.index("function Stop-PerplVaultCliProcessTree {")
         kill = full[start:full.index("\nfunction ", start + 10)]
         self.assertIn("taskkill.exe /PID $procId /T /F", kill)
         self.assertNotIn("/IM", kill, "по имени образа убивать нельзя: рядом службы хранилища с тем же именем")
         self.assertIn("did not stop", kill)
+        self.assertIn("its stop is not confirmed", kill)
+
+    def test_the_root_pid_is_remembered_right_after_the_start(self) -> None:
+        t = self.text()
+        started = t.index("Start-ScheduledTask -TaskName $taskName")
+        remembered = t.index("$rootPid = [int]$found[0].ProcessId", started)
+        self.assertLess(started, remembered, "PID корня не запоминается сразу после старта задания")
+        self.assertIn("Contains('perpl-vault-' + $tag)", t[started:remembered],
+                      "PID корня ищется не по метке прогона")
 
     def test_the_status_and_list_calls_check_their_timeout(self) -> None:
         for name, needles in (
@@ -946,6 +962,112 @@ class VaultCliSourceFormTests(unittest.TestCase):
                 with self.subTest(module=name, needle=needle):
                     self.assertIn(needle, t)
 
+class VaultCliTreeStopTests(unittest.TestCase):
+    """Снятие дерева своего задания исполнением: подменены только cmd-леты Windows.
+
+    Живой Windows у прогона на Linux нет, поэтому снимок процессов, проверка
+    живых и taskkill подменяются, а исполняется настоящая функция модуля.
+    Сценарии взяты из находок живой пробы третьей стороны (D102).
+    """
+
+    SCENE = (
+        "$script:log = New-Object System.Collections.ArrayList\n"
+        "$script:alive = New-Object System.Collections.ArrayList\n"
+        "$script:snapshot = @()\n"
+        "function Reset-Scene([int[]]$aliveNow, $procs) {\n"
+        "    $script:alive.Clear(); foreach ($a in $aliveNow) { $null = $script:alive.Add($a) }\n"
+        "    $script:snapshot = $procs; $script:log.Clear()\n"
+        "}\n"
+        "function Get-CimInstance { param($ClassName) return $script:snapshot }\n"
+        "function Get-Process { [CmdletBinding()] param([int]$Id) if ($script:alive -contains $Id) { [pscustomobject]@{ Id = $Id } } }\n"
+        "function taskkill.exe {\n"
+        "    param([Parameter(ValueFromRemainingArguments = $true)]$rest)\n"
+        "    $i = [array]::IndexOf($rest, '/PID'); $p = 0\n"
+        "    if ($i -ge 0 -and $rest.Count -gt $i + 1) { $p = [int]$rest[$i + 1] }\n"
+        "    $null = $script:log.Add('KILL ' + $p)\n"
+        "    if (-not ($script:alive -contains $p)) { throw ('The process \"' + $p + '\" not found.') }\n"
+        "    $null = $script:alive.Remove($p)\n"
+        "}\n"
+    )
+
+    def test_a_dead_root_still_stops_the_live_child_by_the_saved_pid(self) -> None:
+        body = self.SCENE + (
+            "Reset-Scene -aliveNow @(101) -procs @("
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:00:05'; CommandLine = 'node cli.js --key secret' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagA' -RootPid 100 -RootCreated ([datetime]'2027-01-02T10:00:00')\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output ('ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "снятие дерева отказало при мёртвом корне: " + out)
+        self.assertIn("TREE=100,101", out, "потомок не найден по запомненному PID корня: " + out)
+        self.assertIn("ALIVE=[]", out, "дочерний процесс CLI остался жив: " + out)
+
+    def test_an_empty_tree_is_a_refusal_not_a_success(self) -> None:
+        body = self.SCENE + (
+            "Reset-Scene -aliveNow @() -procs @()\n"
+            "try { $null = Stop-PerplVaultCliProcessTree -Tag 'tagB'; Write-Output 'NO-THROW' }\n"
+            "catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        out = _run(body)
+        self.assertIn("CAUGHT", out, "пустое дерево не дало отказа: " + out)
+        self.assertIn("its stop is not confirmed", out, out)
+        self.assertNotIn("NO-THROW", out, "пустое дерево выдано за успех: " + out)
+
+    def test_a_reused_pid_and_an_older_namesake_are_not_touched(self) -> None:
+        # D102, пункт 8: номер умершего корня может достаться чужому процессу.
+        # Сверка времени создания отделяет чужих потомков от наших.
+        body = self.SCENE + (
+            "$t0 = [datetime]'2027-01-02T10:00:00'\n"
+            "$t1 = [datetime]'2027-01-02T10:00:05'\n"
+            "# Сцена D: под запомненным PID корня теперь чужой процесс.\n"
+            "Reset-Scene -aliveNow @(100,101) -procs @("
+            "[pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; CreationDate = $t1; CommandLine = 'unrelated.exe /x' },"
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = $t1; CommandLine = 'unrelated child' })\n"
+            "try { $null = Stop-PerplVaultCliProcessTree -Tag 'tagD' -RootPid 100 -RootCreated $t0; Write-Output 'D-NO-THROW' }\n"
+            "catch { Write-Output ('D-CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('D-KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('D-ALIVE=[' + ($script:alive -join ',') + ']')\n"
+            "# Сцена E: потомок с совпавшим PPID, но созданный раньше корня.\n"
+            "Reset-Scene -aliveNow @(101) -procs @("
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = ([datetime]'2027-01-02T09:00:00'); CommandLine = 'old.exe' })\n"
+            "try { $null = Stop-PerplVaultCliProcessTree -Tag 'tagE' -RootPid 100 -RootCreated $t0; Write-Output 'E-NO-THROW' }\n"
+            "catch { Write-Output ('E-CAUGHT ' + $_.Exception.Message) }\n"
+            "Write-Output ('E-KILL=[' + ($script:log -join ';') + ']')\n"
+            "Write-Output ('E-ALIVE=[' + ($script:alive -join ',') + ']')\n"
+        )
+        out = _run(body)
+        self.assertNotIn("D-NO-THROW", out, "переиспользованный PID принят за свой корень: " + out)
+        self.assertIn("D-CAUGHT vault cli: the process of the one-time task was not found, so its stop is not confirmed",
+                      out, "ветка переиспользованного PID не дала отказа снятия: " + out)
+        self.assertIn("E-CAUGHT vault cli: the process of the one-time task was not found, so its stop is not confirmed",
+                      out, "ветка чужого потомка не дала отказа снятия: " + out)
+        self.assertIn("D-KILL=[]", out, "чужой процесс завершён по переиспользованному PID: " + out)
+        self.assertIn("D-ALIVE=[100,101]", out, "чужой процесс тронут: " + out)
+        self.assertNotIn("E-NO-THROW", out, "процесс, созданный раньше корня, принят за потомка: " + out)
+        self.assertIn("E-KILL=[]", out, "завершён чужой процесс с совпавшим ParentProcessId: " + out)
+
+    def test_a_dead_process_is_not_killed_again_and_the_live_check_decides(self) -> None:
+        # Дефект 2: taskkill по уже мёртвому PID под ErrorActionPreference=Stop на
+        # PowerShell 5.1 даёт исключение «процесс не найден». Живых процессов ноль,
+        # значит и отказа быть не должно: решение принимает проверка живых.
+        body = self.SCENE + (
+            "Reset-Scene -aliveNow @(100) -procs @("
+            "[pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; CreationDate = [datetime]'2027-01-02T10:00:00'; CommandLine = 'cmd.exe /c ... > perpl-vault-tagC\\cli.out' },"
+            "[pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = [datetime]'2027-01-02T10:00:05'; CommandLine = 'node cli.js --key secret' })\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagC' -RootPid 100\n"
+            "  Write-Output ('KILL=[' + ($script:log -join ';') + ']')\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "ложный отказ по мёртвому PID: " + out)
+        self.assertNotIn("CAUGHT", out, out)
+        self.assertIn("KILL=[KILL 100]", out, "завершённый PID снова отправлен в taskkill: " + out)
 
 if __name__ == "__main__":
     unittest.main()

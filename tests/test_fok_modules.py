@@ -7288,3 +7288,79 @@ class TestVaultCliTaskCommandLineLive(unittest.TestCase):
                       "посторонний процесс с тем же именем образа убит вместе с CLI: " + out)
         tree = [line for line in out.splitlines() if line.startswith("TREE=")]
         self.assertTrue(tree and tree[0] != "TREE=", "дерево своего задания не найдено: " + out)
+
+    def test_the_tree_of_a_dead_root_is_reached_by_the_saved_pid(self) -> None:
+        # D102, дефект 1: корень (cmd.exe задания) умирает первым, дочерний процесс
+        # CLI с ключом остаётся жив и метки прогона в своей командной строке не
+        # имеет. Найти его можно только по запомненному PID корня.
+        import subprocess
+        import tempfile
+
+        pwsh = self._pwsh_or_skip()
+        base = Path(tempfile.mkdtemp(prefix="perpl-vault-deadroot-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "Import-Module '" + str(COMMON) + "' -Force\n"
+            "$tag = [guid]::NewGuid().ToString('N')\n"
+            "$dir = Join-Path '" + str(base) + "' ('perpl-vault-' + $tag)\n"
+            "New-Item -ItemType Directory -Path $dir -Force | Out-Null\n"
+            "$ownOut = Join-Path $dir 'out.txt'\n"
+            "$root = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\cmd.exe') "
+            "-ArgumentList ('/c start /b ping -n 60 127.0.0.1 > \"' + $ownOut + '\"') -PassThru\n"
+            # Ждём фактического исчезновения cmd.exe, а не фиксированную паузу:
+            # третья сторона подтвердила гонку — корень умирал и за 0,3 с, и жил
+            # до 5 с. С паузой тест был бы лотереей.
+            "$gone = (Get-Date).AddSeconds(60)\n"
+            "while ((Get-Date) -lt $gone -and (Get-Process -Id $root.Id -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 200 }\n"
+            "$rootAlive = [bool](Get-Process -Id $root.Id -ErrorAction SilentlyContinue)\n"
+            "$kidIds = @()\n"
+            "$kidGone = (Get-Date).AddSeconds(30)\n"
+            "while ($kidIds.Count -eq 0 -and (Get-Date) -lt $kidGone) {\n"
+            "    $kidIds = @(Get-CimInstance Win32_Process | Where-Object { [int]$_.ParentProcessId -eq [int]$root.Id } | ForEach-Object { [int]$_.ProcessId })\n"
+            "    if ($kidIds.Count -eq 0) { Start-Sleep -Milliseconds 200 }\n"
+            "}\n"
+            "$tree = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $root.Id\n"
+            "Start-Sleep -Seconds 1\n"
+            "$kidAlive = $false\n"
+            "foreach ($k in $kidIds) { if (Get-Process -Id $k -ErrorAction SilentlyContinue) { $kidAlive = $true } }\n"
+            "Write-Output ('ROOT_ALIVE_BEFORE=' + $rootAlive)\n"
+            "Write-Output ('KIDS=' + ($kidIds -join ','))\n"
+            "Write-Output ('KID_ALIVE=' + $kidAlive)\n"
+            "Write-Output ('TREE=' + (@($tree) -join ','))\n"
+        )
+        probe = base / "deadroot.ps1"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertIn("ROOT_ALIVE_BEFORE=False", out, "корень не умер к моменту снятия, сценарий не воспроизведён: " + out)
+        self.assertNotIn("KIDS=\n", out, "дочерний процесс не найден: сценарий не воспроизведён: " + out)
+        self.assertIn("KID_ALIVE=False", out, "дочерний процесс пережил снятие дерева: " + out)
+
+    def test_an_empty_tree_at_the_timeout_is_a_refusal(self) -> None:
+        # D102, пункт 3: пустое дерево при таймауте — отказ, а не успех.
+        import subprocess
+        import tempfile
+
+        pwsh = self._pwsh_or_skip()
+        base = Path(tempfile.mkdtemp(prefix="perpl-vault-emptytree-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(base, ignore_errors=True))
+        script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "Import-Module '" + str(COMMON) + "' -Force\n"
+            "$tag = [guid]::NewGuid().ToString('N')\n"
+            "try { $null = Stop-PerplVaultCliProcessTree -Tag $tag; Write-Output 'NO-THROW' }\n"
+            "catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        probe = base / "emptytree.ps1"
+        probe.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(probe)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        out = proc.stdout + proc.stderr
+        self.assertNotIn("NO-THROW", out, "пустое дерево выдано за успешное снятие: " + out)
+        self.assertIn("its stop is not confirmed", out, "пустое дерево не дало отказа: " + out)

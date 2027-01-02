@@ -1540,19 +1540,53 @@ function New-PerplVaultCliTaskArgument {
 }
 
 function Stop-PerplVaultCliProcessTree {
-    # Завершение дерева ПРОЦЕССОВ своего задания CLI, а не только задания (D101):
+    # Завершение дерева ПРОЦЕССОВ своего задания CLI, а не только задания (D101, D102):
     # Stop-ScheduledTask останавливает задание, а запущенный cmd.exe с CLI
-    # продолжает жить. Дерево ищется по метке прогона в командной строке —
-    # уникальный тег входит в пути вывода задания, — и снимается taskkill
-    # /PID /T /F по каждому узлу. По имени образа убивать нельзя: рядом работают
-    # службы хранилища с тем же именем, и они упали бы вместе с CLI.
-    # После снятия проверяется, что ни один процесс дерева не жив; остаток —
-    # отказ, иначе задание с ключом в аргументах осталось бы работать молча.
-    param([Parameter(Mandatory=$true)][string]$Tag)
+    # продолжает жить. Метка прогона входит в пути перенаправления, поэтому есть
+    # только у cmd.exe, а у самого CLI её нет: если cmd.exe завершится раньше
+    # снятия, поиск по метке не найдёт ничего. Поэтому PID корня запоминается при
+    # старте задания и передаётся сюда, а потомки находятся по цепочке
+    # ParentProcessId от запомненного PID даже тогда, когда сам корень уже мёртв.
+    # По имени образа убивать нельзя: рядом работают службы хранилища с тем же
+    # именем, и они упали бы вместе с CLI. Запомненный PID корня сверяется по
+    # времени создания: номер мог достаться чужому процессу.
+    # Живых процессов не нашлось — отказ, а не успех: живой CLI с ключом в
+    # аргументах иначе остался бы работать молча. Уже завершённые PID
+    # пропускаются: taskkill по ним под ErrorActionPreference=Stop на PowerShell
+    # 5.1 дал бы ложный отказ «процесс не найден», поэтому итог судится только по
+    # финальной проверке живых процессов.
+    param(
+        [Parameter(Mandatory=$true)][string]$Tag,
+        [int]$RootPid = 0,
+        [Nullable[datetime]]$RootCreated = $null
+    )
     $marker = 'perpl-vault-' + $Tag
     $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-    $roots = @($all | Where-Object { $_.CommandLine -and ([string]$_.CommandLine).Contains($marker) } |
+    $born = @{}
+    foreach ($one in $all) {
+        $stamp = $one.PSObject.Properties['CreationDate']
+        if ($null -ne $stamp -and $null -ne $stamp.Value) { $born[[int]$one.ProcessId] = [datetime]$stamp.Value }
+    }
+    # Повторное использование PID (D102, пункт 8): номер умершего корня может
+    # достаться чужому процессу. Тогда цепочка от этого номера ведёт к чужим
+    # потомкам, и завершать их нельзя. Сверяется время создания: если под
+    # запомненным номером сейчас процесс с другим временем создания, ветка не
+    # берётся вовсе. Потомок не может быть создан раньше родителя, поэтому
+    # процесс с совпавшим ParentProcessId, но созданный раньше корня, тоже чужой.
+    $madeAt = $null
+    if ($null -ne $RootCreated) { $madeAt = [datetime]$RootCreated }
+    $roots = @()
+    if ($RootPid -gt 0) {
+        if ($null -ne $madeAt -and $born.ContainsKey($RootPid) -and $born[$RootPid] -ne $madeAt) {
+            Write-Verbose ('vault cli: pid ' + $RootPid + ' now belongs to another process, the chain from it is not taken')
+        } else {
+            $roots += $RootPid
+            if ($null -eq $madeAt -and $born.ContainsKey($RootPid)) { $madeAt = $born[$RootPid] }
+        }
+    }
+    $roots += @($all | Where-Object { $_.CommandLine -and ([string]$_.CommandLine).Contains($marker) } |
         ForEach-Object { [int]$_.ProcessId })
+    $roots = @($roots | Select-Object -Unique)
     $tree = @()
     $frontier = @($roots)
     while ($frontier.Count -gt 0) {
@@ -1560,20 +1594,35 @@ function Stop-PerplVaultCliProcessTree {
         foreach ($one in $frontier) {
             if ($tree -contains $one) { continue }
             $tree += $one
-            $next += @($all | Where-Object { [int]$_.ParentProcessId -eq $one } | ForEach-Object { [int]$_.ProcessId })
+            $next += @($all | Where-Object {
+                if ([int]$_.ParentProcessId -ne $one) { return $false }
+                # Потомок создан раньше корня — это чужой процесс с совпавшим
+                # ParentProcessId, а не наш: его не трогаем.
+                $stamp = $_.PSObject.Properties['CreationDate']
+                if ($null -ne $madeAt -and $null -ne $stamp -and $null -ne $stamp.Value -and [datetime]$stamp.Value -lt $madeAt) { return $false }
+                return $true
+            } | ForEach-Object { [int]$_.ProcessId })
         }
         $frontier = @($next)
     }
-    foreach ($procId in $tree) {
-        & taskkill.exe /PID $procId /T /F 2>$null | Out-Null
+    $found = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($found.Count -eq 0) {
+        throw 'vault cli: the process of the one-time task was not found, so its stop is not confirmed'
     }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        foreach ($procId in $tree) {
+            if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) { continue }
+            & taskkill.exe /PID $procId /T /F 2>$null | Out-Null
+        }
+    } finally { $ErrorActionPreference = $previous }
     $alive = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
     if ($alive.Count -gt 0) {
         throw ('vault cli: the process tree of the one-time task did not stop (pids: ' + ($alive -join ', ') + ')')
     }
     return $tree
 }
-
 function Invoke-PerplVaultCli {
     # Runs the vault CLI as the account that runs flows, with the vault profile as
     # that process home and a working directory under the install root (D92).
@@ -1654,6 +1703,27 @@ function Invoke-PerplVaultCli {
         $started = Get-Date
         $deadline = $started.AddSeconds($TimeoutSec)
         Start-ScheduledTask -TaskName $taskName
+        # The run marker stands only in the command line of cmd.exe (the redirect
+        # paths), the CLI itself carries none. The root PID is remembered right
+        # after the start (D102): if cmd.exe dies before the timeout, the children
+        # are still found by the ParentProcessId chain from this PID, and a live
+        # CLI holding a key in its arguments cannot be left behind.
+        $rootPid = 0
+        $rootCreated = $null
+        $rootDeadline = (Get-Date).AddSeconds(2)
+        while ($rootPid -eq 0 -and (Get-Date) -lt $rootDeadline) {
+            $found = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and ([string]$_.CommandLine).Contains('perpl-vault-' + $tag) })
+            if ($found.Count -gt 0) {
+                $rootPid = [int]$found[0].ProcessId
+                $stamp = $found[0].PSObject.Properties['CreationDate']
+                if ($null -ne $stamp) { $rootCreated = $stamp.Value }
+                break
+            }
+            $stateNow = [string](Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State
+            if ($stateNow -ne 'Running' -and $stateNow -ne 'Queued') { break }
+            Start-Sleep -Milliseconds 200
+        }
         while ($true) {
             Start-Sleep -Seconds 2
             $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
@@ -1663,12 +1733,14 @@ function Invoke-PerplVaultCli {
             if ((Get-Date) -gt $deadline) { $timeout = $true; break }
         }
         if ($timeout) {
+            # The tree goes first and the task second (D102): at the moment of the
+            # timeout cmd.exe is still alive, so the tree is bound and the marker
+            # finds the root. A stopped task may end only cmd.exe, and the CLI child
+            # would stay alive with the secret in its arguments and no marker left
+            # to find it by. The tree is killed by run tag and saved PID, never by
+            # image name, because storage services of the same image run next to it.
+            try { $null = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated } catch { if (-not $failure) { $failure = $_.Exception.Message } }
             try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
-            # Stopping the task does not stop the process it started: cmd.exe and
-            # the CLI keep running with the secret in their arguments. The tree is
-            # killed by run tag, never by image name, because storage services of
-            # the same image run next to it.
-            try { $null = Stop-PerplVaultCliProcessTree -Tag $tag } catch { if (-not $failure) { $failure = $_.Exception.Message } }
             $code = -1
         }
         if (Test-Path $outFile) { $stdout = [string](Get-Content -Path $outFile -Raw -Encoding Default) }
