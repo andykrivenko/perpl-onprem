@@ -39,7 +39,8 @@ def test_copy_completeness_is_checked():
 
 def test_backup_access_is_limited_to_system_and_administrators():
     t = text()
-    assert "& icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)'" in t
+    assert "& icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'" in t
+    assert "'*S-1-5-18:(F)'" not in t
     assert "icacls копии данных вернул" in t
 
 
