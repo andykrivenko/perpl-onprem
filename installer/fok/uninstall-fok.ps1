@@ -134,7 +134,9 @@ if (-not $KeepState) {
             }
             # Копия секретов не должна читаться посторонними: права донора плюс
             # только система и администраторы, наследование снято.
-            & icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' | Out-Null
+            # Права с наследованием: без (OI)(CI) файлы внутри копии получают пустой
+            # список доступа, и копию нельзя прочитать, не вернув права (D85).
+            & icacls $backupRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "icacls копии данных вернул $LASTEXITCODE" }
             $backupFiles = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue).Count
             $backupBytes = [int64]((Get-ChildItem -LiteralPath $backupRoot -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum)
