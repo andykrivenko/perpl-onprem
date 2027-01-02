@@ -1562,6 +1562,7 @@ function Stop-PerplVaultCliProcessTree {
         [Parameter(Mandatory=$true)][string]$Tag,
         [int]$RootPid = 0,
         [Nullable[datetime]]$RootCreated = $null,
+        [string]$CliImagePath = '',
         [switch]$AllowEmpty
     )
     $marker = 'perpl-vault-' + $Tag
@@ -1571,17 +1572,25 @@ function Stop-PerplVaultCliProcessTree {
         $stamp = $one.PSObject.Properties['CreationDate']
         if ($null -ne $stamp -and $null -ne $stamp.Value) { $born[[int]$one.ProcessId] = [datetime]$stamp.Value }
     }
-    # Повторное использование PID (D102, пункт 8): номер умершего корня может
-    # достаться чужому процессу. Тогда цепочка от этого номера ведёт к чужим
-    # потомкам, и завершать их нельзя. Сверяется время создания: если под
-    # запомненным номером сейчас процесс с другим временем создания, ветка не
-    # берётся вовсе. Потомок не может быть создан раньше родителя, поэтому
-    # процесс с совпавшим ParentProcessId, но созданный раньше корня, тоже чужой.
+    # Повторное использование PID (D102, пункт 8; уточнено D114): номер умершего
+    # корня может достаться чужому процессу, и тогда цепочка от этого номера ведёт
+    # к чужим потомкам, завершать которые нельзя. Сверяется время создания: если
+    # под запомненным номером сейчас процесс с другим временем создания, сам номер
+    # корнем не берётся. Но и терять всё дерево нельзя: живой CLI, созданный нашим
+    # заданием до чужого процесса, остаётся под этим же ParentProcessId, и без него
+    # CLI с ключом в аргументах выживал бы молча (О5, подтверждено живой пробой
+    # D113). Поэтому ниже потомки запомненного PID собираются отдельно, по времени
+    # создания. Потомок не может быть создан раньше родителя, поэтому процесс с
+    # совпавшим ParentProcessId, но созданный раньше корня, тоже чужой.
     $madeAt = $null
     if ($null -ne $RootCreated) { $madeAt = [datetime]$RootCreated }
+    $reused = $false
+    $foreignBorn = $null
     $roots = @()
     if ($RootPid -gt 0) {
         if ($null -ne $madeAt -and $born.ContainsKey($RootPid) -and $born[$RootPid] -ne $madeAt) {
+            $reused = $true
+            $foreignBorn = $born[$RootPid]
             Write-Verbose ('vault cli: pid ' + $RootPid + ' now belongs to another process, the chain from it is not taken')
         } else {
             $roots += $RootPid
@@ -1590,6 +1599,25 @@ function Stop-PerplVaultCliProcessTree {
     }
     $roots += @($all | Where-Object { $_.CommandLine -and ([string]$_.CommandLine).Contains($marker) } |
         ForEach-Object { [int]$_.ProcessId })
+    # Потомки переиспользованного PID (D114, О5): сам номер теперь чужой, но дети,
+    # которых наше задание успело создать до появления чужого процесса, остаются
+    # нашими и снимаются. Берутся дети запомненного PID, созданные не раньше нашего
+    # корня и строго до рождения чужого процесса: созданные раньше корня — не наши,
+    # созданные в момент рождения чужого или позже — его. Верхняя граница времени
+    # действует только на этот первый шаг: потомки наших детей, созданные позже,
+    # наши и снимаются обычным обходом. Сам чужой процесс и его потомки в дерево не
+    # попадают: обход начинается с наших детей, а не с занятого номера.
+    if ($reused -and $null -ne $madeAt -and $null -ne $foreignBorn) {
+        $roots += @($all | Where-Object {
+            if ([int]$_.ParentProcessId -ne $RootPid) { return $false }
+            $stamp = $_.PSObject.Properties['CreationDate']
+            if ($null -eq $stamp -or $null -eq $stamp.Value) { return $false }
+            $bornAt = [datetime]$stamp.Value
+            if ($bornAt -lt $madeAt) { return $false }
+            if ($bornAt -ge $foreignBorn) { return $false }
+            return $true
+        } | ForEach-Object { [int]$_.ProcessId })
+    }
     $roots = @($roots | Select-Object -Unique)
     $tree = @()
     $frontier = @($roots)
@@ -1608,6 +1636,26 @@ function Stop-PerplVaultCliProcessTree {
             } | ForEach-Object { [int]$_.ProcessId })
         }
         $frontier = @($next)
+    }
+    # Запасной поиск по точному пути образа CLI (D114, вариант C аудитора в Ж14):
+    # PID корня сохраняется не всегда — он ищется не дольше 2 секунд и только пока
+    # задание Running или Queued, — а метка прогона есть только у cmd.exe. Если
+    # номер не пойман и cmd.exe умер отдельно от CLI, ни по PID, ни по метке дерево
+    # не собрать, и живой CLI с ключом в аргументах оставался бы работать молча.
+    # Поэтому, когда основных корней не нашлось вовсе, берутся процессы с точным
+    # равенством пути образа переданному вызывающими: по имени образа убивать
+    # нельзя (рядом службы хранилища с тем же именем), а копия CLI в профиле
+    # службы, cmd.exe заданий и чужие процессы не трогаются — у них другой путь.
+    if ($tree.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($CliImagePath)) {
+        $byImage = @($all | Where-Object {
+            $image = $_.PSObject.Properties['ExecutablePath']
+            if ($null -eq $image -or $null -eq $image.Value) { return $false }
+            return ([string]$image.Value -eq $CliImagePath)
+        } | ForEach-Object { [int]$_.ProcessId })
+        if ($byImage.Count -gt 0) {
+            $tree = @($byImage | Select-Object -Unique)
+            Write-Verbose ('vault cli: no pid and no marker, the process tree was collected by the exact image path: ' + $CliImagePath)
+        }
     }
     $found = @($tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
     if ($found.Count -eq 0) {
@@ -1760,7 +1808,7 @@ function Invoke-PerplVaultCli {
             # would stay alive with the secret in its arguments and no marker left
             # to find it by. The tree is killed by run tag and saved PID, never by
             # image name, because storage services of the same image run next to it.
-            try { $null = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated } catch { if (-not $failure) { $failure = $_.Exception.Message } }
+            try { $null = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -CliImagePath $CliPath } catch { if (-not $failure) { $failure = $_.Exception.Message } }
             try { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop } catch { }
             $code = -1
         } else {
@@ -1773,7 +1821,7 @@ function Invoke-PerplVaultCli {
             # нет — обычный путь; есть — дерево снимается, а прогон отказывает:
             # код возврата задания не доказывает, что CLI закончил.
             $left = @()
-            try { $left = @(Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -AllowEmpty) }
+            try { $left = @(Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -AllowEmpty -CliImagePath $CliPath) }
             catch { if (-not $failure) { $failure = $_.Exception.Message } }
             if ($left.Count -gt 0 -and -not $failure) {
                 $failure = 'vault cli: the one-time task finished, but its process tree was still alive and was stopped (pids: ' + ($left -join ', ') + '); the task result does not prove the CLI finished, so the run stops; the task arguments are not printed because they hold secrets'
