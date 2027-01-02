@@ -2568,7 +2568,7 @@ class TestUninstallCoversInstallerFootprint(unittest.TestCase):
         "releases\\as-server-src", "releases\\as-venv", "releases\\mcp-proxy-venv",
         "releases\\opencode", "releases\\opencode-mcp", "releases\\pgsql",
         "state\\secrets", "state\\pgsql-data", "state\\perpl-profil-uzla.json",
-        "state\\backups",
+        "state\\backups", "state\\ascli",
         "logs", "requirements",
     ]
 
@@ -2578,9 +2578,11 @@ class TestUninstallCoversInstallerFootprint(unittest.TestCase):
         # не оператор. Путей стало двадцать пять; смысл проверки не изменился —
         # список по-прежнему обязан содержать всё, что создаёт установщик.
         # D82 добавила state\backups: каталог копий базы хранилища создаёт шаг
-        # 07, значит снятие обязано его убирать. Путей двадцать шесть.
+        # 07, значит снятие обязано его убирать. D92 добавила state\ascli:
+        # рабочий каталог потоков хранилища тоже создаёт шаг 07. Путей двадцать
+        # семь.
         dirs = uninstall_dirs()
-        self.assertEqual(len(dirs), 26, dirs)
+        self.assertEqual(len(dirs), 27, dirs)
         for rel in self.ADDED:
             self.assertIn(rel, dirs)
         self.assertIn("prefect.yaml", dirs)
@@ -6841,6 +6843,7 @@ class TestModuleReadOrder(unittest.TestCase):
             r"releases\nssm\nssm.exe": "04-nssm.ps1",
             r"releases\pgsql\bin\psql.exe": "06-agentsecrets.ps1",
             r"releases\python\python.exe": "02-python.ps1",
+            r"state\ascli": "self",
             r"state\backups": "self",
             r"state\secrets": "self",
         },
