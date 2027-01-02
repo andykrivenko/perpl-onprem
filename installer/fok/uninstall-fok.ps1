@@ -127,6 +127,7 @@ $backupSkip = @()
 $backupKept = $false
 $backupPartial = $false
 $dataCopyOk = $false
+$incompleteCopy = $false
 if (-not $KeepState) {
     $sources = @('state\secrets', 'state\pgsql-data')
     if ($pgLeft) {
@@ -198,6 +199,9 @@ if (-not $KeepState) {
                 $backupBytes = 0
             }
             $backupSkip = $present
+            # Копия не сделана или неполна: журнал установки нужен повторному
+            # снятию, а без журнала снятие отказывает (D91).
+            $incompleteCopy = $true
             $exitCode = 2
         }
     }
@@ -207,6 +211,13 @@ if (-not $KeepState) {
 #     оставило бы процесс без данных. Остаток попадёт в проверку чистоты, и снятие
 #     ответит кодом (D90).
 if ($pgLeft) { $backupSkip = @(@($backupSkip) + @('state\pgsql-data')) }
+
+# 1г. Журнал установки остаётся, когда снятие неполное: без журнала повторное
+#     снятие отказывает текстом «журнал установки не найден», и остатки после
+#     кода 2 убираются только вручную. При незакрытой базе остаётся и
+#     state\secrets: база жива, и удалять нужные ей секреты нельзя (D91).
+if ($pgLeft -or $incompleteCopy) { $backupSkip = @(@($backupSkip) + @('state\install')) }
+if ($pgLeft) { $backupSkip = @(@($backupSkip) + @('state\secrets')) }
 
 # 2. Каталоги окна 8.1 — фиксированный список. ngrok на площадке стоял до
 #    установки (модуль 05 проверял, а не ставил) — НЕ трогаем.
@@ -498,6 +509,14 @@ if ($backupKept) {
 if ($pgLeft) {
     # Отказ назван в итоге, а не только предупреждением выше (D90).
     Write-Host 'каталог state\pgsql-data не копировался и не удалялся: служба AgentSecretsPostgres не остановлена'
+}
+if ($pgLeft -or $incompleteCopy) {
+    # Журнал оставлен намеренно: без него повторное снятие отказывает (D91).
+    Write-Host 'каталог state\install оставлен намеренно: журнал нужен повторному снятию'
+}
+if ($pgLeft) {
+    # Секреты при живой базе не удаляются: база ими пользуется (D91).
+    Write-Host 'каталог state\secrets оставлен на месте: база не остановлена, секреты ей нужны'
 }
 Write-Host ('root_exists=' + (Test-Path $Root))
 Write-Host ('ngrok_left=' + (Test-Path (Join-Path $Root 'ngrok\ngrok.exe')))
