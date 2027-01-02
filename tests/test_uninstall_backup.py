@@ -514,3 +514,86 @@ def test_journal_read_does_not_hold_the_file_open():
                 name + ": ранний выход из цикла по ReadLines оставляет файл открытым")
     assert "[System.IO.File]::ReadAllLines($journal)" in sources["uninstall-fok.ps1"], (
         "журнал снятия читается целиком до разбора")
+
+
+def _journal_run(pg_left: str, incomplete: str, skip=()) -> dict:
+    # Живой прогон блока 1г и цикла удаления на временном корне: что осталось
+    # на диске после снятия при заданных признаках.
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    for rel in ("state/install", "state/secrets", "state/pgsql-data"):
+        path = os.path.join(d, *rel.split("/"))
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "f.bin"), "w", encoding="utf-8") as f:
+            f.write("x")
+    t = text()
+    keep = t[t.index("# 1в."):t.index("# 2. Каталоги")]
+    loop = _braced_block(UNINSTALL, "$dirs = @(")
+    skip_ps = "@(" + ", ".join(_ps_string(s) for s in skip) + ")"
+    script = ("$Root = " + _ps_string(d) + "\n"
+              "$KeepState = $false\n"
+              "$dirsRemoved = @()\n"
+              "$backupSkip = " + skip_ps + "\n"
+              "$backupKept = $false\n"
+              "$dataCopyOk = $true\n"
+              "$pgLeft = " + pg_left + "\n"
+              "$incompleteCopy = " + incomplete + "\n"
+              + keep + "\n"
+              + loop + "\n"
+              + "'INSTALL=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\install'))\n"
+              + "'SECRETS=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\secrets'))\n"
+              + "'PGDATA=' + (Test-Path -LiteralPath (Join-Path $Root 'state\\pgsql-data'))\n")
+    out = _run_ps(script)
+    got = {}
+    for key in ("INSTALL", "SECRETS", "PGDATA"):
+        vals = [ln[len(key) + 1:] for ln in out.splitlines() if ln.startswith(key + "=")]
+        assert len(vals) == 1, "блок 1г не отработал: " + out[-800:]
+        got[key] = vals[0]
+    return got
+
+
+def test_the_journal_survives_a_live_database():
+    # D91: без журнала повторное снятие отказывает, поэтому при незакрытой базе
+    # каталог state\install остаётся. Секреты при живой базе тоже остаются:
+    # база ими пользуется, и удалять их нельзя.
+    got = _journal_run("$true", "$false")
+    assert got["INSTALL"] == "True", "журнал удалён при незакрытой базе: " + str(got)
+    assert got["SECRETS"] == "True", "секреты удалены при незакрытой базе: " + str(got)
+    assert got["PGDATA"] == "True", "каталог базы удалён при незакрытой базе: " + str(got)
+
+
+def test_the_journal_survives_a_failed_copy():
+    # D91: неудачная копия уже оставляет источники, и журнал остаётся по той же
+    # причине — иначе повторить снятие нечем.
+    got = _journal_run("$false", "$true", skip=("state\\secrets", "state\\pgsql-data"))
+    assert got["INSTALL"] == "True", "журнал удалён при сорванной копии: " + str(got)
+    assert got["SECRETS"] == "True", "источник секретов удалён при сорванной копии: " + str(got)
+    assert got["PGDATA"] == "True", "источник базы удалён при сорванной копии: " + str(got)
+
+
+def test_a_clean_removal_still_deletes_the_journal():
+    # Обратная сторона D91: полное снятие убирает журнал как раньше, иначе
+    # каталог установки перестал бы сниматься вовсе.
+    got = _journal_run("$false", "$false")
+    assert got["INSTALL"] == "False", "при полном снятии журнал обязан уйти: " + str(got)
+    assert got["SECRETS"] == "False", "при полном снятии секреты обязаны уйти: " + str(got)
+    assert got["PGDATA"] == "False", "при полном снятии база обязана уйти: " + str(got)
+
+
+def test_the_copy_failure_is_recorded_as_an_incomplete_removal():
+    # Признак неполного снятия ставится в обработчике отказа копии: по нему
+    # дальше решается судьба журнала.
+    t = text()
+    assert "$incompleteCopy = $false" in t, "признак неполного снятия не объявлен"
+    assert t.index("$incompleteCopy = $false") < t.index("$backupRel = 'state\\backup\\uninstall-'"), \
+        "признак объявлен после копии"
+    catch_at = t.index("$backupSkip = $present")
+    assert t.index("$incompleteCopy = $true") > catch_at, "признак не ставится при отказе копии"
+    assert t.index("$incompleteCopy = $true") < t.index("# 1г."), "признак ставится после решения о журнале"
+
+
+def test_the_report_names_the_kept_journal_and_secrets():
+    t = text()
+    assert "каталог state\\install оставлен намеренно: журнал нужен повторному снятию" in t
+    assert "каталог state\\secrets оставлен на месте: база не остановлена, секреты ей нужны" in t
