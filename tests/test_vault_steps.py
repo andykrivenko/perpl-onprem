@@ -939,6 +939,27 @@ class VaultCliSourceFormTests(unittest.TestCase):
         self.assertIn("did not stop", kill)
         self.assertIn("its stop is not confirmed", kill)
 
+    def test_the_scheduler_limit_follows_the_timeout_and_children_are_checked_on_both_paths(self) -> None:
+        # D105, дефект А D102: предел задания планировщика был зашит пятью минутами
+        # независимо от TimeoutSec, и кто сработает первым, не гарантировано. Когда
+        # первым срабатывал планировщик, задание заканчивалось без нашего таймаута,
+        # и дерево не проверялось вовсе: CLI со значениями ключей в аргументах
+        # оставался работать молча. Поэтому предел считается от TimeoutSec, а
+        # потомки сохранённого корня проверяются после любого завершения задания.
+        t = self.text()
+        self.assertIn("New-TimeSpan -Seconds ($TimeoutSec + 120)", t,
+                      "предел задания не привязан к TimeoutSec с запасом: планировщик может прервать первым")
+        self.assertNotIn("New-TimeSpan -Minutes 5", t,
+                         "предел задания снова зашит пятью минутами")
+        timeout_stop = t.index("$null = Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated")
+        normal_stop = t.index(
+            "Stop-PerplVaultCliProcessTree -Tag $tag -RootPid $rootPid -RootCreated $rootCreated -AllowEmpty")
+        self.assertLess(timeout_stop, normal_stop,
+                        "проверки потомков на обычном пути нет: живой CLI после завершения задания останется")
+        tail = t[normal_stop:]
+        self.assertIn("the task result does not prove the CLI finished", tail,
+                      "живой потомок после обычного завершения задания не даёт отказа")
+
     def test_the_root_pid_is_remembered_right_after_the_start(self) -> None:
         t = self.text()
         started = t.index("Start-ScheduledTask -TaskName $taskName")
@@ -1049,6 +1070,37 @@ class VaultCliTreeStopTests(unittest.TestCase):
         self.assertIn("D-ALIVE=[100,101]", out, "чужой процесс тронут: " + out)
         self.assertNotIn("E-NO-THROW", out, "процесс, созданный раньше корня, принят за потомка: " + out)
         self.assertIn("E-KILL=[]", out, "завершён чужой процесс с совпавшим ParentProcessId: " + out)
+
+    def test_a_late_death_after_the_kill_is_not_a_false_refusal(self) -> None:
+        # D105, дефект Б D102: сразу после taskkill процесс ещё виден, и
+        # немедленная проверка живых давала ложный отказ «did not stop» при нуле
+        # живых через несколько секунд (2 из 3 параллельных прогонов третьей
+        # стороны). Здесь смерть опаздывает на несколько опросов: отказа быть не
+        # должно, иначе текст теряет настоящую причину таймаута.
+        body = (
+            "$script:alive = New-Object System.Collections.ArrayList\n"
+            "$script:polls = 0\n"
+            "$script:snapshot = @([pscustomobject]@{ ProcessId = 100; ParentProcessId = 4; "
+            "CreationDate = [datetime]'2027-01-02T10:00:00'; "
+            "CommandLine = 'cmd.exe /c ping -n 60 127.0.0.1 > perpl-vault-tagF\\cli.out' })\n"
+            "function Get-CimInstance { param($ClassName) return $script:snapshot }\n"
+            "function Get-Process { [CmdletBinding()] param([int]$Id)\n"
+            "    if (-not ($script:alive -contains $Id)) { return $null }\n"
+            "    $script:polls++\n"
+            "    if ($script:polls -gt 4) { $null = $script:alive.Remove($Id); return $null }\n"
+            "    return [pscustomobject]@{ Id = $Id } }\n"
+            "function taskkill.exe { param([Parameter(ValueFromRemainingArguments = $true)]$rest) }\n"
+            "$null = $script:alive.Add(100)\n"
+            "try {\n"
+            "  $tree = Stop-PerplVaultCliProcessTree -Tag 'tagF'\n"
+            "  Write-Output ('TREE=' + (@($tree) -join ','))\n"
+            "  Write-Output 'NO-THROW'\n"
+            "} catch { Write-Output ('CAUGHT ' + $_.Exception.Message) }\n"
+        )
+        out = _run(body)
+        self.assertIn("NO-THROW", out, "опоздание смерти процесса дало ложный отказ «did not stop»: " + out)
+        self.assertNotIn("did not stop", out, out)
+        self.assertIn("TREE=100", out, "дерево своего задания не найдено: " + out)
 
     def test_a_dead_process_is_not_killed_again_and_the_live_check_decides(self) -> None:
         # Дефект 2: taskkill по уже мёртвому PID под ErrorActionPreference=Stop на
