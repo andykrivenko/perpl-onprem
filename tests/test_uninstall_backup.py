@@ -794,9 +794,12 @@ def test_a_failed_return_names_the_actual_path_and_stays_silent():
     assert SAID not in got["OUT"], "итог говорит о каталоге, которого нет: " + got["OUT"][-800:]
 
 
-def _recovery_run(main_journal: bool, aside: bool, aside_journal: bool) -> dict:
+def _recovery_run(main_journal: bool, aside: bool, aside_journal: bool,
+                  keep_state: bool = False, aside_files=("a-first.log",),
+                  main_files=()) -> dict:
     # Живой прогон восстановления в начале снятия (D97 ревизия 2): судим по
-    # файлу журнала, а не по наличию каталога.
+    # файлу журнала, а не по наличию каталога. С D99 прогон идёт и с -KeepState,
+    # и берёт настоящую функцию разбора соседа из того же раздела 0.
     import os
     import tempfile
     d = tempfile.mkdtemp()
@@ -806,10 +809,14 @@ def _recovery_run(main_journal: bool, aside: bool, aside_journal: bool) -> dict:
     if main_journal:
         with open(os.path.join(inst, "install-journal.jsonl"), "w", encoding="utf-8") as f:
             f.write("MAIN")
+    for name in main_files:
+        with open(os.path.join(inst, name), "w", encoding="utf-8") as f:
+            f.write("занято")
     if aside:
         os.makedirs(asidep)
-        with open(os.path.join(asidep, "a-first.log"), "w", encoding="utf-8") as f:
-            f.write("x")
+        for name in aside_files:
+            with open(os.path.join(asidep, name), "w", encoding="utf-8") as f:
+                f.write("x")
         if aside_journal:
             with open(os.path.join(asidep, "install-journal.jsonl"), "w", encoding="utf-8") as f:
                 f.write("ASIDE")
@@ -818,6 +825,7 @@ def _recovery_run(main_journal: bool, aside: bool, aside_journal: bool) -> dict:
               t.index("$journal = Join-Path $JournalDir 'install-journal.jsonl'")]
     script = ("$Root = " + _ps_string(d) + "\n"
               "$JournalDir = Join-Path $Root 'state\\install'\n"
+              "$KeepState = $" + ("true" if keep_state else "false") + "\n"
               + block + "\n'CONTINUED'\n")
     out, rc = _run_ps_rc(script)
     return {"OUT": out, "RC": rc, "INST": inst, "ASIDE": asidep}
@@ -874,6 +882,79 @@ def test_an_aside_without_any_journal_finishes_the_removal():
         "пустой state\\install остался после кода 0: его создаёт Initialize в начале снятия, "
         "а при коде 0 остатков быть не должно")
     assert "снимать больше нечего" in got["OUT"], "исход не назван: " + got["OUT"][-800:]
+
+
+def test_with_keep_state_the_whole_aside_returns_to_the_state_directory():
+    # D99: -KeepState означает «состояние не удалять», поэтому сосед не удаляется,
+    # а его содержимое целиком возвращается в state\\install: журнал и всё, что
+    # осталось от прерванного снятия.
+    import os
+    got = _recovery_run(main_journal=False, aside=True, aside_journal=True,
+                        keep_state=True, aside_files=("a-first.log", "z-last.log"))
+    assert got["RC"] == 0, "возврат ответил кодом: " + str(got["RC"]) + " " + got["OUT"][-400:]
+    assert "CONTINUED" in got["OUT"], "снятие не пошло обычным путём: " + got["OUT"][-800:]
+    journal = os.path.join(got["INST"], "install-journal.jsonl")
+    assert os.path.exists(journal), "журнал не возвращён в state\\install"
+    with open(journal, encoding="utf-8") as f:
+        assert f.read() == "ASIDE", "содержимое журнала изменилось при возврате"
+    for name in ("a-first.log", "z-last.log"):
+        path = os.path.join(got["INST"], name)
+        assert os.path.exists(path), "содержимое соседа не возвращено: " + name
+        with open(path, encoding="utf-8") as f:
+            assert f.read() == "x", "содержимое файла изменилось при возврате: " + name
+    assert not os.path.exists(got["ASIDE"]), "пустой соседний каталог остался"
+
+
+def test_with_keep_state_an_aside_without_a_journal_returns_its_content():
+    # D99, вторая половина R2: журнал на месте, у соседа его нет. Сосед не
+    # удаляется, его содержимое возвращается, снятие идёт обычным путём.
+    import os
+    got = _recovery_run(main_journal=True, aside=True, aside_journal=False, keep_state=True)
+    assert got["RC"] == 0, "снятие не продолжилось: " + str(got["RC"]) + " " + got["OUT"][-400:]
+    assert "CONTINUED" in got["OUT"], "снятие не пошло обычным путём"
+    assert os.path.exists(os.path.join(got["INST"], "a-first.log")), (
+        "содержимое соседа не возвращено в state\\install")
+    with open(os.path.join(got["INST"], "install-journal.jsonl"), encoding="utf-8") as f:
+        assert f.read() == "MAIN", "журнал на месте изменился"
+    assert not os.path.exists(got["ASIDE"]), "пустой соседний каталог остался"
+
+
+def test_with_keep_state_the_leftover_returns_instead_of_being_deleted():
+    # D99, R3: журнала нет нигде, сосед есть. Без ключа остаток убирается, а под
+    # -KeepState он возвращается в state\\install, и каталог состояния остаётся:
+    # ключ именно это и обещает.
+    import os
+    got = _recovery_run(main_journal=False, aside=True, aside_journal=False, keep_state=True)
+    assert got["RC"] == 0, "почти законченное снятие ответило кодом: " + str(got["RC"])
+    assert "CONTINUED" not in got["OUT"], "снятие пошло дальше, хотя снимать нечего"
+    assert os.path.exists(os.path.join(got["INST"], "a-first.log")), (
+        "остаток не возвращён в state\\install под -KeepState")
+    assert os.path.exists(got["INST"]), "state\\install удалён, хотя -KeepState его сохраняет"
+    assert not os.path.exists(got["ASIDE"]), "пустой соседний каталог остался"
+    assert "возвращён в state" in got["OUT"], "исход не назван: " + got["OUT"][-800:]
+
+
+def test_with_keep_state_the_journal_returns_first_and_a_occupied_name_stops_the_rest():
+    # D99: журнал возвращается первым, поэтому при занятом имени в state\\install
+    # он уже на месте, когда возврат остального останавливается кодом 2; занятый
+    # файл не перезаписан, остаток соседа цел и назван.
+    import os
+    got = _recovery_run(main_journal=False, aside=True, aside_journal=True,
+                        keep_state=True, aside_files=("a-first.log",),
+                        main_files=("a-first.log",))
+    assert got["RC"] == 2, "занятое имя не остановило возврат: " + str(got["RC"]) + " " + got["OUT"][-400:]
+    assert "CONTINUED" not in got["OUT"], "снятие пошло дальше при неудачном возврате"
+    journal = os.path.join(got["INST"], "install-journal.jsonl")
+    assert os.path.exists(journal), (
+        "журнал не вернулся первым: при занятом имени он обязан быть уже на месте")
+    with open(journal, encoding="utf-8") as f:
+        assert f.read() == "ASIDE", "содержимое журнала изменилось при возврате"
+    with open(os.path.join(got["INST"], "a-first.log"), encoding="utf-8") as f:
+        assert f.read() == "занято", "занятый файл перезаписан"
+    assert os.path.exists(os.path.join(got["ASIDE"], "a-first.log")), (
+        "остаток соседа пропал при отказе возврата")
+    assert "имя уже занято в state" in got["OUT"], "занятое имя не названо: " + got["OUT"][-800:]
+    assert "путь " in got["OUT"], "путь остатка не назван: " + got["OUT"][-800:]
 
 
 def _install_fn_text(name: str) -> str:
