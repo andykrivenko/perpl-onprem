@@ -1091,6 +1091,38 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
         acl = 'system+administrators-full+worker-account-modify'
     }
 
+    # 5a3) Work directory of the vault CLI flows. Four catalog flows and the
+    #      health check use state\ascli for their files: as-seed writes
+    #      seed-out.json, as-cli writes cmd.json and out.json, the key probe
+    #      writes its report there, asdoctor and perpl-health-check read it back.
+    #      The installer never created the directory, so the first of those runs
+    #      created it under the root and it inherited the access list of the
+    #      root: any local user could read and rewrite the files of a vault
+    #      operation, the seed output included (D92, the same defect class as the
+    #      backup directory of 5a2 and the auditor finding D82). The installer
+    #      creates the directory here and cuts inheritance, the same way and for
+    #      the same reason. SYSTEM and the administrators keep full control; the
+    #      account that runs flows gets modify. Entries given here are inherited
+    #      by everything written under the directory afterwards, and files that
+    #      already exist keep the entries they have.
+    $ascliDir = Join-Path $root 'state\ascli'
+    $ascliDirState = 'existing'
+    if (-not (Test-Path -LiteralPath $ascliDir)) {
+        New-Item -ItemType Directory -Path $ascliDir -Force | Out-Null
+        # The directory is this installer's artifact, so the rollback takes it
+        # away with whatever the flows have put there: a file of a vault
+        # operation without the vault it belongs to explains nothing.
+        Register-PerplRollback -Undo { param($p) if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } } -UndoArgs @($ascliDir)
+        $ascliDirState = 'created'
+    }
+    & icacls $ascliDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ($workerAccount + ':(OI)(CI)M') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls of the vault flow directory returned $LASTEXITCODE" }
+    $result.ascli_dir = @{
+        state = $ascliDirState
+        path = $ascliDir
+        acl = 'system+administrators-full+worker-account-modify'
+    }
+
     # 5b) Schema of the Api database. Django owns the schema and ships its
     #     migrations with the sources, so they are applied here, right after the
     #     database exists and before the Api service is created: a service that
@@ -1256,9 +1288,16 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     #     clean node, so a service that passes through agentsecrets env cannot
     #     start). The template travels in the package as
     #     tools\prefect-vault.cmd.template and differs from the live file of
-    #     laptop_2 in one line: AS_BIN points at %~dp0, because the vault CLI is
-    #     installed into <Root>\bin by module 06 and not into the profile. The
-    #     rest of the file is the live bytes. Size 390, sha256 A07190B5...22F8CFAC.
+    #     laptop_2 in two places. AS_BIN points at %~dp0, because the vault CLI is
+    #     installed into <Root>\bin by module 06 and not into the profile. And the
+    #     profile of the vault account is resolved at run time from ProfileList by
+    #     the SID of the AgentSecretsApi service taken from the node profile,
+    #     instead of the literal C:\Users\pplx_svc: Windows keeps the real profile
+    #     directory in ProfileList and a reinstall gives a suffixed profile name,
+    #     so the literal points at an old profile after a reinstall (D92, lesson
+    #     D9). An unresolved profile stops the wrapper with the marker
+    #     VAULT_PROFILE_UNRESOLVED and code 5, never with a default path.
+    #     Size 1558, sha256 9E124DF7...172D30B.
     #     The bytes are copied, never re-rendered, and the fingerprint of the
     #     written file goes to the step report, which is the install journal. A
     #     template that drifted from this pin stops the step instead of
@@ -1278,8 +1317,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{1}')
     $templateBytes = [System.IO.File]::ReadAllBytes($template)
     $wrapperSha = [System.Security.Cryptography.SHA256]::Create()
     $templateHash = -join ($wrapperSha.ComputeHash($templateBytes) | ForEach-Object { $_.ToString('X2') })
-    if ($templateBytes.Length -ne 390 -or $templateHash -ne 'A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC') {
-        throw ('wrapper template differs from the pinned portable file: size ' + $templateBytes.Length + ', sha256 ' + $templateHash + ', expected 390 and A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC')
+    if ($templateBytes.Length -ne 1558 -or $templateHash -ne '9E124DF701B9EF44FAE996C186C39D73439B4C626ECCD54A9F844D4E9172D30B') {
+        throw ('wrapper template differs from the pinned portable file: size ' + $templateBytes.Length + ', sha256 ' + $templateHash + ', expected 1558 and 9E124DF701B9EF44FAE996C186C39D73439B4C626ECCD54A9F844D4E9172D30B')
     }
     $binDir = Join-Path $root 'bin'
     if (-not (Test-Path -LiteralPath $binDir)) { New-Item -ItemType Directory -Path $binDir -Force | Out-Null }

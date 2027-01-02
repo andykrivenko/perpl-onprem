@@ -1,6 +1,13 @@
 @echo off
 setlocal
-set "AS_PROFILE=C:\Users\pplx_svc"
+rem D92: profile of the vault service account comes from ProfileList by SID, not
+rem from C:\Users\<name>. Windows keeps the real profile directory in
+rem ProfileList, and a reinstall gives a suffixed profile name, so the literal
+rem is a guess (lesson D9). The SID is taken from the node profile by service
+rem name: AgentSecretsApi is the service whose account owns the vault session.
+set "AS_PROFILE="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$t = Get-Content -Raw -LiteralPath 'C:\Perpl_onprem\state\perpl-profil-uzla.json' -ErrorAction SilentlyContinue; if (-not $t) { exit 1 }; $d = ConvertFrom-Json -InputObject $t; $sid = ''; foreach ($r in $d.service_map) { if ($r.service_name -eq 'AgentSecretsApi') { $sid = [string]$r.account_sid; break } }; if (-not $sid) { exit 1 }; try { $v = [string](Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $sid) -Name ProfileImagePath -ErrorAction Stop).ProfileImagePath } catch { exit 1 }; [Environment]::ExpandEnvironmentVariables($v)"`) do set "AS_PROFILE=%%P"
+if not defined AS_PROFILE ( echo VAULT_PROFILE_UNRESOLVED & exit /b 5 )
 set "AS_BIN=%~dp0agentsecrets.exe_3.4.0"
 set "USERPROFILE=%AS_PROFILE%"
 set "HOME=%AS_PROFILE%"

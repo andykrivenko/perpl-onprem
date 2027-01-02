@@ -12,7 +12,51 @@ from prefect import flow
 NODE = r"C:\Perpl_onprem\releases\node\node-v22.24.0-win-x64\node.exe"
 ASI = r"C:\Perpl_onprem\releases\agentsecrets-cli\node_modules\@the-17\agentsecrets\bin\agentsecrets.js"
 CLIDIR = r"C:\Perpl_onprem\releases\agentsecrets-cli"
-SVC = r"C:\Users\pplx_svc"
+NODE_PROFILE = r"C:\Perpl_onprem\state\perpl-profil-uzla.json"
+PROFILELIST = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
+# Служба, чья учётка владеет сессией хранилища: под ней идут Postgres, Api и
+# Opaque, и её профиль нужен CLI. Имя службы, а не имя учётки: имя папки
+# профиля и имя учётки — разные вещи (урок D9).
+SERVICE = "AgentSecretsApi"
+
+
+def service_profile(state_file=NODE_PROFILE, service=SERVICE):
+    """Каталог профиля служебной учётки хранилища из ProfileList по SID.
+
+    Причина (D92, урок D9): Windows держит фактический каталог профиля в
+    ProfileList по SID, а повторная установка даёт суффиксное имя
+    (pplx_svc.FOK-AI), поэтому C:\\Users\\<имя> — догадка, и зашитый путь после
+    переустановки смотрит в старый профиль. SID берётся из профиля узла
+    (state\\perpl-profil-uzla.json) по имени службы, путь — из ProfileList по
+    этому SID, значение разворачивается переменными среды: ProfileImagePath
+    бывает REG_EXPAND_SZ.
+
+    Возвращается пара (путь, источник). Источник нужен отчёту пробы: profilelist
+    значит путь взят из ProfileList, process — записи нет и взят профиль текущего
+    процесса; второе верно только когда процесс идёт под самой служебной учёткой,
+    поэтому источник печатается, а не угадывается молча.
+    """
+    sid = ""
+    try:
+        with open(state_file, encoding="utf-8") as handle:
+            doc = json.load(handle)
+        for row in doc.get("service_map") or []:
+            if str(row.get("service_name")) == service:
+                sid = str(row.get("account_sid") or "")
+                break
+    except (OSError, ValueError, AttributeError):
+        sid = ""
+    if sid:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PROFILELIST + "\\" + sid) as key:
+                raw = str(winreg.QueryValueEx(key, "ProfileImagePath")[0])
+            return os.path.expandvars(raw), "profilelist"
+        except OSError:
+            pass
+    return os.environ.get("USERPROFILE", ""), "process"
+
+
+SVC, PROFILE_SOURCE = service_profile()
 ROOT_BIN = r"C:\Perpl_onprem\bin\agentsecrets.exe_3.4.0"
 PROFILE_BIN = SVC + r"\.agentsecrets\bin\agentsecrets.exe_3.4.0"
 # FOK keeps the CLI in <Root>\bin; laptop_2 keeps it in the service profile.
@@ -70,6 +114,9 @@ def main():
     print("DEEPSEEK_MACHINE " + deepseek(machine("DEEPSEEK_API_KEY")))
     print("DEEPSEEK_PROCESS " + deepseek(os.environ.get("DEEPSEEK_API_KEY", "")))
     print("USER " + os.environ.get("USERNAME", "?"))
+    # Источник профиля виден отчёту: profilelist — путь из ProfileList по SID
+    # службы, process — записи нет и взят профиль текущего процесса (D92).
+    print("PROFILE_SOURCE " + PROFILE_SOURCE + " " + SVC)
     svc = dict(env)
     svc.update(USERPROFILE=SVC, HOME=SVC, APPDATA=SVC + r"\AppData\Roaming", LOCALAPPDATA=SVC + r"\AppData\Local")
     tail = ["env", "--", sys.executable, os.path.abspath(__file__), "--child"]

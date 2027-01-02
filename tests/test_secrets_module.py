@@ -119,12 +119,13 @@ def test_vault_wrapper_is_generated_from_the_live_template():
     text = _text()
     # Обёртка bin\prefect-vault.cmd ставится этим модулем из шаблона в пакете.
     # Шаблон портативный: AS_BIN=%~dp0agentsecrets.exe_3.4.0, CLI лежит рядом
-    # в <Root>\bin. От живого файла laptop_2 он отличается одной строкой AS_BIN,
-    # поэтому отпечаток закреплён:
+    # в <Root>\bin. От живого файла laptop_2 он отличается двумя местами: AS_BIN
+    # и путь профиля службы хранилища, который берётся из ProfileList по SID
+    # (D92), а не зашитым C:\Users\pplx_svc. Поэтому отпечаток закреплён:
     # подменённый шаблон останавливает шаг, а не ставит непроверенную обёртку.
     assert "'tools\\prefect-vault.cmd.template'" in text
-    assert "A07190B5EA5745BC2C65C51ADDF4A148B2D8D83DD0A45A97ACABDAED22F8CFAC" in text
-    assert "if ($templateBytes.Length -ne 390 -or $templateHash -ne" in text
+    assert "9E124DF701B9EF44FAE996C186C39D73439B4C626ECCD54A9F844D4E9172D30B" in text
+    assert "if ($templateBytes.Length -ne 1558 -or $templateHash -ne" in text
     assert "[System.IO.File]::WriteAllBytes($wrapperPath, $templateBytes)" in text
     assert "wrapper template differs from the pinned portable file" in text
     assert "wrapper template is absent in the package" in text
@@ -1421,3 +1422,59 @@ def test_the_log_directory_rights_are_granted_to_the_service_account():
         undos = [ln[len("UNDOS="):] for ln in out.splitlines() if ln.startswith("UNDOS=")]
         assert len(undos) == 1 and "S-1-5-21-9-9-9-1001" in undos[0] and "/logs" in undos[0], \
             "снятие права на папку журналов не зарегистрировано откатом: " + (undos or ["<нет>"])[0]
+
+
+def test_the_vault_flow_directory_is_created_with_a_cut_access_list():
+    # Потоки хранилища пишут в state\ascli: as-seed — вывод посева, as-cli —
+    # команду и ответ, perpl-key-probe — отчёт, asdoctor и perpl-health-check
+    # читают обратно. Установщик этот каталог не создавал, поэтому первым
+    # прогоном он появлялся под корнем и наследовал широкую читаемость: файлы
+    # операции с хранилищем, вывод посева в том числе, читал любой местный
+    # пользователь (D92, тот же класс, что находка D82). Шаг 07 создаёт каталог
+    # сам и срезает наследование тем же способом. Отказ icacls обязан
+    # останавливать шаг, а созданный каталог обязан уходить откатом.
+    block = _block(SECRETS_FILE, "$ascliDir = Join-Path $root 'state\\ascli'",
+                   "acl = 'system+administrators-full+worker-account-modify'") + "\n}\n"
+    for state, code, expect_throw in (("absent", 0, False), ("present", 0, False), ("absent", 5, True)):
+        work = "/tmp/perpl-ascli-" + state + "-" + str(code)
+        prepare = ""
+        if state == "present":
+            prepare = ("New-Item -ItemType Directory -Path (Join-Path $root 'state\\ascli') -Force | Out-Null\n")
+        script = ("$root = " + _ps_string(work) + "\n"
+                  "$workerAccount = 'pplx_test_worker'\n"
+                  "$result = @{}\n"
+                  "$global:Grants = @(); $global:Undos = @()\n"
+                  "$LASTEXITCODE = " + str(code) + "\n"
+                  "function icacls { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) $global:Grants += ($Rest -join ' ') }\n"
+                  "function Register-PerplRollback { param($Undo, $UndoArgs) $global:Undos += ($UndoArgs -join '|') }\n"
+                  + prepare +
+                  "try {\n" + block + "\n'OK=' + $result.ascli_dir.state + '|' + $result.ascli_dir.path + '|' + $result.ascli_dir.acl\n"
+                  "} catch { 'THROW=' + $_.Exception.Message }\n"
+                  "'GRANTS=' + ($global:Grants -join ';')\n"
+                  "'UNDOS=' + ($global:Undos -join ';')\n"
+                  "'EXISTS=' + (Test-Path -LiteralPath (Join-Path $root 'state\\ascli'))\n"
+                  "Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue\n")
+        out = _run_ps(script)
+        if expect_throw:
+            assert "THROW=" in out and "icacls of the vault flow directory returned " + str(code) in out, \
+                "отказ icacls не остановил шаг: " + out[-800:]
+            continue
+        ok = [ln[len("OK="):] for ln in out.splitlines() if ln.startswith("OK=")]
+        assert len(ok) == 1, "блок прав на каталог потоков не отработал: " + out[-800:]
+        fields = ok[0].split("|")
+        expected = "created" if state == "absent" else "existing"
+        assert fields[0] == expected, "состояние каталога потоков не то, что ожидалось: " + ok[0]
+        assert fields[1].endswith("state/ascli") or fields[1].endswith("state\\ascli"), \
+            "каталог потоков не тот: " + ok[0]
+        grants = [ln[len("GRANTS="):] for ln in out.splitlines() if ln.startswith("GRANTS=")]
+        assert len(grants) == 1, "выдача прав не отработала: " + out[-800:]
+        for part in ("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F",
+                     "*S-1-5-32-544:(OI)(CI)F", "pplx_test_worker:(OI)(CI)M"):
+            assert part in grants[0], "в выдаче прав нет " + part + ": " + grants[0]
+        undos = [ln[len("UNDOS="):] for ln in out.splitlines() if ln.startswith("UNDOS=")]
+        assert len(undos) == 1, "откат не отработал: " + out[-800:]
+        if state == "absent":
+            assert work in undos[0], "созданный каталог не зарегистрирован откатом: " + undos[0]
+        else:
+            assert undos[0] == "", "существующий каталог попал в откат: " + undos[0]
+        assert "EXISTS=True" in out, "каталога потоков нет после шага: " + out[-800:]

@@ -169,7 +169,7 @@
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-etap7-3-plaginy.md` | каталог задачи |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-etap8-inventarizaciya-ustanovshchika.md` | каталог задачи |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-etap8-ustanovshchik-fok.md` | каталог задачи |
-| `catalog/perpl-key-probe/flow.py` | `docs/perpl-karta-rabot.md` | каталог задачи |
+| `catalog/perpl-key-probe/flow.py` | `docs/perpl-karta-rabot.md` | полный путь |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-katalog-raskladka.md` | каталог задачи |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-okno-zhivogo-progona-fok.md` | полный путь |
 | `catalog/perpl-key-probe/flow.py` | `docs/perpl-plan-dovodki-laptop2.md` | каталог задачи |
